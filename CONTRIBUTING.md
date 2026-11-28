@@ -17,7 +17,23 @@ Running Mime requires x86_64 Linux with KVM enabled and RW access to `/dev/kvm`.
 #### Arch Linux
 
 ```sh
-sudo pacman -Syu --needed base-devel clang llvm lld cmake ninja wayland libxkbcommon libpipewire
+sudo pacman -Syu --needed base-devel clang llvm lld cmake ninja wayland libxkbcommon \
+  libpipewire curl vulkan-icd-loader
+```
+
+#### Debian and Ubuntu
+
+```sh
+sudo apt install clang lld llvm cmake ninja-build pkg-config libwayland-dev \
+  libwayland-bin libxkbcommon-dev libcurl4-openssl-dev libsystemd-dev \
+  libpipewire-0.3-dev libvulkan1
+```
+
+#### Fedora
+
+```sh
+sudo dnf install clang lld llvm cmake ninja-build pkgconf-pkg-config wayland-devel \
+  libxkbcommon-devel libcurl-devel systemd-devel pipewire-devel vulkan-loader
 ```
 
 #### NixOS
@@ -51,3 +67,11 @@ build/mime down
 | `~/.local/state/mime/vmm.log`     | Kernel and machine log.                |
 
 Each set of XDG directories gives a machine of its own, so machines started with another `XDG_*_HOME`/`XDG_RUNTIME_DIR` run side by side. Two starts on the same directories meet on the same lock, and one machine per set runs.
+
+## Issues or PRs
+
+If you're on GitHub, you should use [code.vexcited.com](https://code.vexcited.com/mime/mime/issues) instead. GitHub is a read-only mirror.
+
+## Commits
+
+You should absolutely follow [Conventional Commits](https://www.conventionalcommits.org).
