@@ -48,9 +48,11 @@ mime setup
 
 # the machine should be started as root.
 sudo mime up
+mime status
 
 mime run ~/program.exe
 mime run notepad
+mime run --admin cmd
 
 mime apps
 mime apps --installed
@@ -60,9 +62,16 @@ mime uninstall <id>
 
 mime features
 mime features enable <name>
+mime features disable <name>
+
+mime config
+mime config set locale fr-FR
 
 mime down
+mime down --force
 ```
+
+Every command is explained on [mime.vexcited.com/docs](https://mime.vexcited.com/docs/commands/).
 
 ## Configuration
 
@@ -79,7 +88,7 @@ protocols = true
 
 ### Keys
 
-| Section     | Key         | Type      | Default | Plaform | Description |
+| Section     | Key         | Type      | Default | Platform | Description |
 | ----------- | ----------- | --------- | ------- | ------- | ----------- |
 | `[desktop]` | `shortcuts` | `boolean` | `false` | Linux   | Exports the Start Menu and desktop shortcuts of Windows programs as `.desktop` entries in `$XDG_DATA_HOME/applications`, so launchers list them. Entries follow the shortcuts as programs are installed or removed. |
 | `[desktop]` | `protocols` | `boolean` | `true` | Linux   | Makes Mime the handler of the URL protocols that Windows programs register and that no program of the host answers, so a page of the host's browser can open them. A sign in that ends in the browser comes back to the program this way. With `shortcuts` on, a protocol goes on the entry of its program. A hidden entry is written for the others, and for all of them with `shortcuts` off. |
@@ -98,7 +107,7 @@ Windows programs load the system libraries of Windows 11, which Mime downloads f
 - The core libraries, like `ntdll.dll`, `kernel32.dll` and `user32.dll`, are Microsoft's own. Mime ships none of them: they are downloaded from Microsoft's servers on the first start and checked against their hashes.
 - The [Mime DLLs](guest/), cover what has to reach the host, like Direct3D, and the parts of Windows that are not system files.
 
-The guest kernel runs on the host's processor architecture. On arm64, Mime's `xta64.dll` translates x64 and x86 program code to run on arm64. On x86_64 Linux, x64 code runs directly and 32-bit x86 code runs directly through Mime's WOW64 layer, which adapts its system calls to the 64-bit kernel.
+The guest kernel runs on the host's processor architecture. On arm64, Mime's `xta64.dll` translates x64 and x86 program code to run on arm64. On x86_64 Linux, x64 code runs directly and 32-bit x86 code runs directly on the WOW64 layer of Microsoft, like on Windows.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for build instructions and contribution guidelines.
 
