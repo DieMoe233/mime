@@ -950,10 +950,16 @@ static HRESULT STDMETHODCALLTYPE aux_qi(XAux *a, REFIID riid, void **out)
 {
     if (!out)
         return E_POINTER;
-    if (IsEqualIID(riid, a->safety ? &IID_IObjectSafety : &IID_ISupportErrorInfo)) {
+    /* measured on windows 11: the error info side of a node is an object of its own, it gives nothing of the node. */
+    if (IsEqualIID(riid, a->safety ? &IID_IObjectSafety : &IID_ISupportErrorInfo) ||
+        (!a->safety && IsEqualIID(riid, &IID_IUnknown))) {
         InterlockedIncrement(&a->refs);
         *out = a;
         return S_OK;
+    }
+    if (!a->safety) {
+        *out = nullptr;
+        return E_NOINTERFACE;
     }
     return xn_query(a->node, riid, out);
 }
@@ -1035,8 +1041,9 @@ HRESULT xn_query(XNode *n, REFIID riid, void **out)
             ok = IsEqualIID(riid, &IID_IXMLDOMProcessingInstruction);
             break;
         case XN_DOCUMENT:
+            /* measured on windows 11: the third document interface is msxml6's alone. */
             ok = IsEqualIID(riid, &IID_IXMLDOMDocument) || IsEqualIID(riid, &IID_IXMLDOMDocument2) ||
-                 IsEqualIID(riid, &IID_IXMLDOMDocument3);
+                 ((n->doc->flags & XDF_V6) && IsEqualIID(riid, &IID_IXMLDOMDocument3));
             break;
         case XN_FRAGMENT:
             ok = IsEqualIID(riid, &IID_IXMLDOMDocumentFragment);
