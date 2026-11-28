@@ -3,13 +3,14 @@
   stdenv,
   fetchurl,
   autoPatchelfHook,
-  sdl3,
   wayland,
   libxkbcommon,
   pipewire,
   curl,
   systemdLibs,
   vulkan-loader,
+  xdg-utils,
+  desktop-file-utils,
 }:
 
 stdenv.mkDerivation (finalAttrs: {
@@ -25,8 +26,6 @@ stdenv.mkDerivation (finalAttrs: {
   nativeBuildInputs = [ autoPatchelfHook ];
 
   buildInputs = [
-    # the release above still links it.
-    sdl3
     wayland
     libxkbcommon
     curl
@@ -39,6 +38,11 @@ stdenv.mkDerivation (finalAttrs: {
     pipewire
   ];
 
+  propagatedUserEnvPkgs = [
+    xdg-utils
+    desktop-file-utils
+  ];
+
   installPhase = ''
     runHook preInstall
     install -Dm755 mime $out/bin/mime
@@ -46,7 +50,7 @@ stdenv.mkDerivation (finalAttrs: {
   '';
 
   meta = {
-    description = "Running Windows programs on Linux by reimplementing Windows";
+    description = "Running Windows programs on Linux by reimplementing Windows.";
     homepage = "https://code.vexcited.com/mime/mime";
     platforms = [ "x86_64-linux" ];
     sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];

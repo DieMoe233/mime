@@ -16,13 +16,12 @@ in
       type = lib.types.package;
       default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
       defaultText = lib.literalExpression "mime.packages.\${system}.default";
-      description = "The Mime package to use.";
+      description = "Mime build to use.";
     };
   };
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ cfg.package ];
-    # the vulkan drivers in /run/opengl-driver.
     hardware.graphics.enable = true;
   };
 }
