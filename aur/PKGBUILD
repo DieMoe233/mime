@@ -2,7 +2,7 @@
 
 _name=mime
 pkgname="$_name-bin"
-pkgver=0.0.2
+pkgver=0.1.0
 pkgrel=1
 pkgdesc='Running Windows programs on Linux by reimplementing Windows.'
 arch=('x86_64')
@@ -29,7 +29,7 @@ provides=("$_name")
 conflicts=("$_name")
 options=('!debug' '!strip')
 source=("$_name-$pkgver-x86_64-linux.tar.gz::https://github.com/vexcited/$_name/releases/download/$pkgver/$_name-x86_64-linux.tar.gz")
-sha256sums=('b2b69b4562a941f68aa9cbb972381f58cc58c54842b2c6be11df27ddce350534')
+sha256sums=('384a604a4b05a878ad213030557bec64e7414ff22f2ca4d7500b2929a7de8ae4')
 
 package() {
   install -Dm755 "$srcdir/$_name" "$pkgdir/usr/bin/$_name"
