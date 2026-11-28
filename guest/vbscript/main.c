@@ -108,8 +108,6 @@ static const struct {
      L"VBScript Language Encoding", TRUE},
 };
 
-#define REGEXP_CLSID L"{3F4DACA4-160D-11D2-A8E9-00104B365C9F}"
-
 static LONG set_value(HKEY root, PCWSTR path, PCWSTR name, PCWSTR value)
 {
     HKEY key;
@@ -126,47 +124,11 @@ static void make_path(WCHAR *out, SIZE_T size, PCWSTR format, PCWSTR a, PCWSTR b
     _snwprintf(out, size, format, a, b ? b : L"");
 }
 
-static LONG make_key(PCWSTR path)
-{
-    HKEY key;
-    LONG e = RegCreateKeyExW(HKEY_LOCAL_MACHINE, path, 0, nullptr, 0, KEY_WRITE, nullptr, &key, nullptr);
-    if (!e)
-        RegCloseKey(key);
-    return e;
-}
-
-/* measured on windows 11: the RegExp class has a program id of its own version and both libraries of the dll. */
-static LONG register_regexp(PCWSTR module)
-{
-    LONG e = set_value(HKEY_LOCAL_MACHINE, L"Software\\Classes\\CLSID\\" REGEXP_CLSID, nullptr, L"VBScript Regular Expression");
-    e |= set_value(HKEY_LOCAL_MACHINE, L"Software\\Classes\\CLSID\\" REGEXP_CLSID L"\\InprocServer32", nullptr, module);
-    e |= set_value(HKEY_LOCAL_MACHINE, L"Software\\Classes\\CLSID\\" REGEXP_CLSID L"\\InprocServer32", L"ThreadingModel",
-                   L"Apartment");
-    e |= make_key(L"Software\\Classes\\CLSID\\" REGEXP_CLSID L"\\OLEScript");
-    e |= set_value(HKEY_LOCAL_MACHINE, L"Software\\Classes\\CLSID\\" REGEXP_CLSID L"\\ProgID", nullptr, L"VBScript.RegExp");
-    e |= set_value(HKEY_LOCAL_MACHINE, L"Software\\Classes\\CLSID\\" REGEXP_CLSID L"\\TypeLib", nullptr,
-                   L"{3F4DACA7-160D-11D2-A8E9-00104B365C9F}");
-    e |= set_value(HKEY_LOCAL_MACHINE, L"Software\\Classes\\CLSID\\" REGEXP_CLSID L"\\Version", nullptr, L"5.5");
-    e |= set_value(HKEY_LOCAL_MACHINE, L"Software\\Classes\\VBScript.RegExp", nullptr, L"VBScript Regular Expression");
-    e |= set_value(HKEY_LOCAL_MACHINE, L"Software\\Classes\\VBScript.RegExp\\CLSID", nullptr, REGEXP_CLSID);
-    e |= make_key(L"Software\\Classes\\VBScript.RegExp\\OLEScript");
-    for (UINT resource = 2; resource <= 3; resource++) {
-        WCHAR path[MAX_PATH + 4];
-        _snwprintf(path, MAX_PATH + 4, L"%s\\%u", module, resource);
-        ITypeLib *library;
-        if (FAILED(LoadTypeLibEx(path, REGKIND_REGISTER, &library)))
-            e |= 1;
-        else
-            library->lpVtbl->Release(library);
-    }
-    return e;
-}
-
 DECLSPEC_EXPORT HRESULT WINAPI DllRegisterServer(void)
 {
     WCHAR module[MAX_PATH], path[400];
     GetModuleFileNameW(g_vbs_module, module, MAX_PATH);
-    LONG e = register_regexp(module);
+    LONG e = 0;
     for (UINT i = 0; i < sizeof(g_classes) / sizeof(g_classes[0]); i++) {
         make_path(path, 400, L"Software\\Classes\\CLSID\\%s%s", g_classes[i].Clsid, nullptr);
         e |= set_value(HKEY_LOCAL_MACHINE, path, nullptr, g_classes[i].Name);
@@ -215,12 +177,6 @@ DECLSPEC_EXPORT HRESULT WINAPI DllRegisterServer(void)
 DECLSPEC_EXPORT HRESULT WINAPI DllUnregisterServer(void)
 {
     WCHAR path[400];
-    RegDeleteTreeW(HKEY_LOCAL_MACHINE, L"Software\\Classes\\CLSID\\" REGEXP_CLSID);
-    RegDeleteTreeW(HKEY_LOCAL_MACHINE, L"Software\\Classes\\VBScript.RegExp");
-    static const GUID library = {0x3F4DACA7, 0x160D, 0x11D2, {0xA8, 0xE9, 0x00, 0x10, 0x4B, 0x36, 0x5C, 0x9F}};
-    SYSKIND kind = sizeof(void *) == 8 ? SYS_WIN64 : SYS_WIN32;
-    UnRegisterTypeLib(&library, 1, 0, 0, kind);
-    UnRegisterTypeLib(&library, 5, 5, 0, kind);
     for (UINT i = 0; i < sizeof(g_classes) / sizeof(g_classes[0]); i++) {
         make_path(path, 400, L"Software\\Classes\\CLSID\\%s%s", g_classes[i].Clsid, nullptr);
         RegDeleteTreeW(HKEY_LOCAL_MACHINE, path);
