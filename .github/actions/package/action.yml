@@ -2,8 +2,10 @@ name: Package
 description: Packs the built Mime binary.
 
 outputs:
+  directory:
+    value: dist
   tarball:
-    value: mime-x86_64-linux.tar.gz
+    value: dist/mime-x86_64-linux.tar.gz
 
 runs:
   using: composite
@@ -12,6 +14,11 @@ runs:
     - name: package
       shell: bash
       run: |
+        set -euo pipefail
+        stage=$(mktemp -d)
         mkdir -p dist
-        strip --strip-debug -o dist/mime build/mime
-        tar -C dist -czf mime-x86_64-linux.tar.gz mime
+
+        name="mime-x86_64-linux.tar.gz"
+        strip --strip-debug -o "$stage/mime" build/mime
+        tar -C "$stage" -czf "dist/$name" mime
+        (cd dist && sha256sum "$name" > "$name.sha256")
