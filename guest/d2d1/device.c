@@ -77,6 +77,8 @@ static HRESULT STDMETHODCALLTYPE dev_get_dxgi(ID2D1Device2 *This, IDXGIDevice **
 {
     DEV;
     *out = d->dxgi;
+    if (!d->dxgi)
+        return D2DERR_INVALID_CALL;
     D2D_ADDREF(*out);
     return S_OK;
 }
