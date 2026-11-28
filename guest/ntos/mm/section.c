@@ -713,8 +713,13 @@ static NTSTATUS image_protections(PSECTION s, const IMAGE_NT_HEADERS64 *nt)
  * instead. the steps of a dll are free
  * again when its section goes.
  *
- * only x64 images on an x64 machine are moved so far: 32-bit images and the images of other machines keep the base
- * they were built for, as before.
+ * a 32-bit dll packs down from 0x78000000 plus up to 16 MiB, drawn per boot, in a range of 640 MiB of its own
+ * (MiInitializeRelocations of ntoskrnl 26300), and a 32-bit program goes up to 16 MiB under its base. so a 32-bit
+ * library is at one address in every process too.
+ *
+ * an image without code gets no base: measured on windows 11, its views go where data would and are not relocated.
+ *
+ * only images of an x64 machine are moved so far, the images of other machines keep the base they were built for.
  */
 #define MI_IMAGE_STEP 0x10000ull
 #define MI_PROGRAM_LOWEST 0x7FF600000000ull
@@ -731,10 +736,13 @@ typedef struct {
     ULONG64 *Taken;
 } MI_DLL_RANGE;
 
-static ULONG64 g_dll_taken[(MI_DLL_SLOTS + 63) / 64], g_low_dll_taken[(MI_LOW_DLL_SLOTS + 63) / 64];
-static MI_DLL_RANGE g_dll_ranges[2] = {
+static ULONG64 g_dll_taken[(MI_DLL_SLOTS + 63) / 64], g_low_dll_taken[(MI_LOW_DLL_SLOTS + 63) / 64],
+    g_narrow_dll_taken[(MI_LOW_DLL_SLOTS + 63) / 64];
+static MI_DLL_RANGE g_dll_ranges[3] = {
     {MI_DLL_LOWEST, (ULONG)MI_DLL_SLOTS, 0, g_dll_taken},
     {MI_LOW_DLL_LOWEST, (ULONG)MI_LOW_DLL_SLOTS, 0, g_low_dll_taken},
+    /* the 32-bit dlls: the range is lifted by the draw of the boot when the first of them comes. */
+    {0, (ULONG)MI_LOW_DLL_SLOTS, (ULONG)MI_LOW_DLL_SLOTS, g_narrow_dll_taken},
 };
 static FAST_MUTEX g_image_base_lock;
 static ULONG64 g_image_base_seed;
@@ -797,20 +805,25 @@ static void select_image_base(PSECTION s)
 {
     const MI_IMAGE_INFO *image = &s->Image;
     s->BasedAddress = image->ImageBase;
-    if (MIME_NATIVE_MACHINE != IMAGE_FILE_MACHINE_AMD64 || image->Machine != IMAGE_FILE_MACHINE_AMD64 ||
-        !(image->DllCharacteristics & IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE) || !image->Relocatable)
+    BOOLEAN narrow = image->Machine == IMAGE_FILE_MACHINE_I386;
+    if (MIME_NATIVE_MACHINE != IMAGE_FILE_MACHINE_AMD64 || (image->Machine != IMAGE_FILE_MACHINE_AMD64 && !narrow) ||
+        !(image->DllCharacteristics & IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE) || !image->Relocatable ||
+        !image->ContainsCode)
         return;
     ULONG64 size = (s->Size + MI_IMAGE_STEP - 1) & ~(MI_IMAGE_STEP - 1);
-    BOOLEAN low = image->ImageBase < 0x100000000ull || s->BaseBelow4gb;
+    BOOLEAN low = narrow || image->ImageBase < 0x100000000ull || s->BaseBelow4gb;
     if (image->Characteristics & IMAGE_FILE_DLL) {
-        MI_DLL_RANGE *range = &g_dll_ranges[low];
+        ULONG which = narrow ? 2 : low;
+        MI_DLL_RANGE *range = &g_dll_ranges[which];
         ULONG slot = 0;
         ExAcquireFastMutex(&g_image_base_lock);
+        if (!range->Lowest)
+            range->Lowest = MI_LOW_DLL_LOWEST + (MiRandom() & 0xFF) * MI_IMAGE_STEP;
         BOOLEAN taken = take_dll_slots(range, (ULONG)(size / MI_IMAGE_STEP), &slot);
         ExReleaseFastMutex(&g_image_base_lock);
         if (!taken)
             return;
-        s->BaseRange = (ULONG)low + 1;
+        s->BaseRange = which + 1;
         s->BaseSlot = slot;
         s->BaseSlots = (ULONG)(size / MI_IMAGE_STEP);
         s->BasedAddress = range->Lowest + slot * MI_IMAGE_STEP;
@@ -1526,6 +1539,8 @@ NTSTATUS MiMapViewOfSectionEx(PSECTION s, PEPROCESS process, PVOID *base, ULONG6
             MiUnlockAddressSpace(as);
             return STATUS_MAPPED_ALIGNMENT;
         }
+        /* measured on windows 11: an image without code has no place of its own, its view goes where data would. */
+        BOOLEAN anywhere = !*base && !s->Image.ContainsCode;
         if (!va)
             va = s->BasedAddress;
         /*
@@ -1533,8 +1548,8 @@ NTSTATUS MiMapViewOfSectionEx(PSECTION s, PEPROCESS process, PVOID *base, ULONG6
          * as the loader does for the 64-bit libraries of such a program. an image based above it goes elsewhere.
          */
         ULONG_PTR highest = ext->Highest ? ext->Highest : as->AllocationLimit ? as->AllocationLimit - 1 : ~0ull;
-        if (va + bytes - 1 > highest || !MiRangeIsFree(as, va, va + bytes)) {
-            if (*base || !s->Image.Relocatable) {
+        if (anywhere || va + bytes - 1 > highest || !MiRangeIsFree(as, va, va + bytes)) {
+            if (!anywhere && (*base || !s->Image.Relocatable)) {
                 MiUnlockAddressSpace(as);
                 return STATUS_CONFLICTING_ADDRESSES;
             }
@@ -1544,12 +1559,12 @@ NTSTATUS MiMapViewOfSectionEx(PSECTION s, PEPROCESS process, PVOID *base, ULONG6
              * program keeps the search from above it had, and takes the base of another only below its own limit:
              * one that is large address aware leaves it above 2 GiB.
              */
-            if (s->RelocBase && (!as->AllocationLimit || s->RelocBase + bytes <= as->AllocationLimit) &&
+            if (!anywhere && s->RelocBase && (!as->AllocationLimit || s->RelocBase + bytes <= as->AllocationLimit) &&
                 MiRangeIsFree(as, s->RelocBase, s->RelocBase + bytes)) {
                 va = s->RelocBase;
             } else {
                 status = STATUS_NO_MEMORY;
-                if (!as->AllocationLimit && s->BasedAddress < 0x100000000ull)
+                if (!anywhere && !as->AllocationLimit && s->BasedAddress < 0x100000000ull)
                     status = MiFindFreeRangeEx(as, bytes, 0x10000, 0, 0xFFFFFFFFull, FALSE, &va);
                 if (!NT_SUCCESS(status))
                     status = MiFindFreeRange(as, bytes, 0x10000, as->AllocationLimit != 0, &va);
@@ -1562,7 +1577,7 @@ NTSTATUS MiMapViewOfSectionEx(PSECTION s, PEPROCESS process, PVOID *base, ULONG6
          * image that got none drawn is where its views went.
          */
         shown = !ext->AsSection ? va : s->RelocBase ? s->RelocBase : s->BasedAddress;
-        relocated = shown != s->Image.ImageBase;
+        relocated = shown != s->Image.ImageBase && s->Image.ContainsCode;
     } else if (replace) {
         va &= ~(ULONG_PTR)(PAGE_SIZE - 1);
         PMMVAD vad = MiFindVad(as, va);
