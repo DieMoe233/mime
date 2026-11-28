@@ -41,6 +41,9 @@ typedef struct CONNECTION {
     ERROR_LIST *Errors;
     ADOConnectionEventsVt *Sink;
     DWORD Cookie;
+    /* measured on windows 11: the class is registered for one apartment, and a thread of another still gets the
+       connection itself, not a proxy. the free threaded marshaler does that. */
+    IUnknown *Marshaler;
 } CONNECTION;
 
 struct STATEMENT {

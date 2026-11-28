@@ -4,6 +4,9 @@
  */
 #include "adoprivate.h"
 
+static const IID IID_IMarshal = {0x00000003, 0, 0, {0xC0, 0, 0, 0, 0, 0, 0, 0x46}};
+DECLSPEC_IMPORT HRESULT WINAPI CoCreateFreeThreadedMarshaler(IUnknown *outer, IUnknown **marshaler);
+
 #define CONNECTION_OF(p, member) ((CONNECTION *)((char *)(p) - offsetof(CONNECTION, member)))
 
 DISPATCH_STUBS(connection, ADOConnection)
@@ -278,6 +281,8 @@ LONG ConnectionRelease(CONNECTION *connection)
     connection_disconnect(connection);
     if (connection->Sink)
         connection->Sink->lpVtbl->Release(connection->Sink);
+    if (connection->Marshaler)
+        connection->Marshaler->lpVtbl->Release(connection->Marshaler);
     ErrorListRelease(connection->Errors);
     HeapFree(GetProcessHeap(), 0, connection->ConnectionString);
     HeapFree(GetProcessHeap(), 0, connection->Provider);
@@ -298,7 +303,17 @@ static HRESULT STDMETHODCALLTYPE connection_query_interface(ADOConnection *This,
         *object = &connection->Conn;
     else if (IsEqualIID(riid, &IID_IConnectionPointContainer))
         *object = &connection->Container;
-    else
+    else if (IsEqualIID(riid, &IID_IMarshal)) {
+        if (!connection->Marshaler) {
+            IUnknown *made = nullptr;
+            HRESULT hr = CoCreateFreeThreadedMarshaler((IUnknown *)&connection->Conn, &made);
+            if (FAILED(hr))
+                return hr;
+            if (InterlockedCompareExchangePointer((PVOID *)&connection->Marshaler, made, nullptr))
+                made->lpVtbl->Release(made);
+        }
+        return connection->Marshaler->lpVtbl->QueryInterface(connection->Marshaler, riid, object);
+    } else
         return E_NOINTERFACE;
     ConnectionAddRef(connection);
     return S_OK;
