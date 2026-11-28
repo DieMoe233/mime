@@ -844,6 +844,7 @@ typedef struct _MI_IMAGE_INFO {
     ULONG64 StackReserve;
     ULONG64 StackCommit;
     BOOLEAN Relocatable;
+    BOOLEAN ContainsCode;
     UCHAR BaseFieldWidth; /* the bytes the headers keep the base in, at BaseFieldRva. */
     ULONG BaseFieldRva;
 } MI_IMAGE_INFO;

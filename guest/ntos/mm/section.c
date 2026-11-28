@@ -553,6 +553,12 @@ NTSTATUS MiParseImageHeaders(const void *headers, SIZE_T length, MI_IMAGE_INFO *
     info->StackReserve = opt->SizeOfStackReserve;
     info->StackCommit = opt->SizeOfStackCommit;
     info->Relocatable = !(nt->FileHeader.Characteristics & IMAGE_FILE_RELOCS_STRIPPED);
+    /* ntoskrnl 26300, MiBuildImageControlArea and MiParseImageSectionHeaders: code is a size, an entry or a section. */
+    info->ContainsCode = nt->OptionalHeader.SizeOfCode != 0 || opt->AddressOfEntryPoint != 0;
+    const IMAGE_SECTION_HEADER *table =
+        (const void *)((const UCHAR *)&nt->OptionalHeader + nt->FileHeader.SizeOfOptionalHeader);
+    for (ULONG i = 0; i < nt->FileHeader.NumberOfSections; i++)
+        info->ContainsCode |= (table[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0;
     info->BaseFieldRva = (ULONG)dos->e_lfanew + (ULONG)offsetof(IMAGE_NT_HEADERS64, OptionalHeader) +
                          (pe32 ? (ULONG)offsetof(IMAGE_OPTIONAL_HEADER32, ImageBase)
                                : (ULONG)offsetof(IMAGE_OPTIONAL_HEADER64, ImageBase));
@@ -1693,7 +1699,16 @@ NTSTATUS MiMapViewOfSectionEx(PSECTION s, PEPROCESS process, PVOID *base, ULONG6
     *view_size = bytes;
     if (image && PspImageNotifyRegistered())
         PspNotifyImage(&s->FileName, process, (PVOID)va, bytes, s->File);
-    if (!image || va == s->BasedAddress)
+    if (!image)
+        return STATUS_SUCCESS;
+    /*
+     * ntoskrnl 26300, MiMapViewOfImageSection: the view of an image with code for another processor than the program's
+     * says so, wherever it is, and the loader refuses it. a 32-bit program maps the 64-bit libraries it runs on.
+     */
+    if (MIME_NATIVE_MACHINE == IMAGE_FILE_MACHINE_AMD64 && s->Image.ContainsCode && s->Image.Machine != process->Machine &&
+        !(PspIsWow64Process(process) && s->Image.Machine == IMAGE_FILE_MACHINE_AMD64))
+        return STATUS_IMAGE_MACHINE_TYPE_MISMATCH;
+    if (va == s->BasedAddress)
         return STATUS_SUCCESS;
     /*
      * measured on windows 11: a caller that lets the kernel move the image is told the view is
@@ -2195,7 +2210,7 @@ void MmGetSectionImageInformation(PSECTION s, SECTION_IMAGE_INFORMATION *image)
     image->ImageCharacteristics = s->Image.Characteristics;
     image->DllCharacteristics = s->Image.DllCharacteristics;
     image->Machine = s->Image.Machine;
-    image->ImageContainsCode = TRUE;
+    image->ImageContainsCode = s->Image.ContainsCode;
     /* measured on windows 11 26100: the version of the system the image asks for, the size of its file, and the flag
        of an image that is not at the base its headers name. */
     image->MajorOperatingSystemVersion = s->Image.OsMajor;
