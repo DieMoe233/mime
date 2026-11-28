@@ -888,6 +888,7 @@ typedef struct _FILE_FS_DEVICE_INFORMATION {
 #define MEM_WRITE_WATCH 0x00200000
 #define MEM_PHYSICAL 0x00400000
 #define MEM_ROTATE 0x00800000
+#define MEM_DIFFERENT_IMAGE_BASE_OK 0x00800000 /* of an image view: the kernel fixes the image for where it goes. */
 #define MEM_RESET_UNDO 0x01000000
 #define MEM_LARGE_PAGES 0x20000000
 #define MEM_IMAGE 0x01000000

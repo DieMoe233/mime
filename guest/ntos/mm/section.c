@@ -1517,6 +1517,7 @@ NTSTATUS MiMapViewOfSectionEx(PSECTION s, PEPROCESS process, PVOID *base, ULONG6
     MiLockAddressSpace(as);
     ULONG_PTR va = (ULONG_PTR)*base;
     BOOLEAN relocated = FALSE;
+    ULONG_PTR shown = 0;
     NTSTATUS status = STATUS_SUCCESS;
     PMMVAD placeholder = nullptr;
     if (image) {
@@ -1554,8 +1555,14 @@ NTSTATUS MiMapViewOfSectionEx(PSECTION s, PEPROCESS process, PVOID *base, ULONG6
                     status = MiFindFreeRange(as, bytes, 0x10000, as->AllocationLimit != 0, &va);
             }
         }
-        /* the pages are laid out for the preferred base: a view anywhere else shows them fixed for where it is. */
-        relocated = va != s->Image.ImageBase;
+        /*
+         * the pages are laid out for the preferred base: a view anywhere else shows them fixed for where it is.
+         * measured on windows 11: not the view a program did not let move. it shows the pages of the section's base,
+         * the base in the headers too, so a second view of a loaded library compares equal to it. the base of an
+         * image that got none drawn is where its views went.
+         */
+        shown = !ext->AsSection ? va : s->RelocBase ? s->RelocBase : s->BasedAddress;
+        relocated = shown != s->Image.ImageBase;
     } else if (replace) {
         va &= ~(ULONG_PTR)(PAGE_SIZE - 1);
         PMMVAD vad = MiFindVad(as, va);
@@ -1607,7 +1614,7 @@ NTSTATUS MiMapViewOfSectionEx(PSECTION s, PEPROCESS process, PVOID *base, ULONG6
     vad->RelocDelta = 0;
     if (lazy) {
         vad->Flags |= MM_VAD_RELOCATED;
-        vad->RelocDelta = (LONG64)(va - s->Image.ImageBase);
+        vad->RelocDelta = (LONG64)(shown - s->Image.ImageBase);
         if (!s->RelocBase) {
             s->RelocPages = ExAllocatePool2(POOL_FLAG_NON_PAGED, ((SIZE_T)s->PageCount + 1) * sizeof(ULONG64),
                                             KI_TAG('M', 'm', 'R', 's'));
@@ -1615,7 +1622,7 @@ NTSTATUS MiMapViewOfSectionEx(PSECTION s, PEPROCESS process, PVOID *base, ULONG6
             if (s->RelocPages)
                 s->RelocBase = s->BasedAddress != s->Image.ImageBase ? s->BasedAddress : va;
         }
-        if (s->RelocBase == va)
+        if (s->RelocBase == shown)
             vad->Flags |= MM_VAD_RELOCATED_SHARED;
     }
     ObReferenceObject(s);
@@ -1645,7 +1652,7 @@ NTSTATUS MiMapViewOfSectionEx(PSECTION s, PEPROCESS process, PVOID *base, ULONG6
             memcpy(HalPhysmap(private_pages[i]), HalPhysmap(src), PAGE_SIZE);
         }
         if (NT_SUCCESS(status))
-            apply_relocations(s, private_pages, va);
+            apply_relocations(s, private_pages, shown);
     }
 
     /* pages the section already holds are mapped now. the rest, and writable image pages that need a private copy, on first touch. */
@@ -2032,7 +2039,7 @@ NTSTATUS NTAPI NtMapViewOfSection(HANDLE section_handle, HANDLE process_handle, 
     else if (!view_protection_fits(section, protect))
         status = STATUS_SECTION_PROTECTION;
     else {
-        MI_EXTENDED ext = {.OnDemand = TRUE};
+        MI_EXTENDED ext = {.OnDemand = TRUE, .AsSection = !(allocation_type & MEM_DIFFERENT_IMAGE_BASE_OK)};
         status = MiMapViewOfSectionEx(section, process, &b, (ULONG64)off.QuadPart, &vs, protect, allocation_type,
                                       zero_bits, &ext);
     }
@@ -2091,6 +2098,7 @@ NTSTATUS NTAPI NtMapViewOfSectionEx(HANDLE section_handle, HANDLE process_handle
         status = STATUS_NOT_SUPPORTED;
     if (NT_SUCCESS(status) && !view_protection_fits(section, protect & ~(ULONG)PAGE_TARGETS_INVALID))
         status = STATUS_SECTION_PROTECTION;
+    ext.AsSection = !(allocation_type & MEM_DIFFERENT_IMAGE_BASE_OK);
     if (NT_SUCCESS(status))
         status = MiMapViewOfSectionEx(section, process, &b, (ULONG64)off.QuadPart, &vs,
                                       protect & ~(ULONG)PAGE_TARGETS_INVALID,

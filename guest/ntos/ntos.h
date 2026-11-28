@@ -1048,6 +1048,7 @@ typedef struct _MI_EXTENDED {
     HANDLE PhysicalHandle;
     USHORT Machine;
     BOOLEAN OnDemand; /* a program's view of data: its pages come in as they are touched, as on windows. */
+    BOOLEAN AsSection; /* a program's view of an image it wants at the image's base: moved, it still shows the image there. */
 } MI_EXTENDED;
 
 BOOLEAN MiProtectionIsValid(ULONG protect);

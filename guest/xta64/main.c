@@ -793,8 +793,8 @@ static NTSTATUS native_load(ULONG table, PCWSTR file_name, const char *export_na
         return status;
     PVOID base = nullptr;
     SIZE_T size = 0;
-    status = NtMapViewOfSection(section, NtCurrentProcess(), &base, 0, 0, nullptr, &size, ViewShare, 0,
-                                PAGE_EXECUTE_WRITECOPY);
+    status = NtMapViewOfSection(section, NtCurrentProcess(), &base, 0, 0, nullptr, &size, ViewShare,
+                                MEM_DIFFERENT_IMAGE_BASE_OK, PAGE_EXECUTE_WRITECOPY);
     NtClose(section);
     if (!NT_SUCCESS(status))
         return status;
@@ -1204,8 +1204,8 @@ static void map_x64_ntdll(void)
     if (!NT_SUCCESS(status))
         mx_fatal(status, "invalid x64 ntdll.dll");
     SIZE_T size = 0;
-    status = NtMapViewOfSection(section, NtCurrentProcess(), &base, 0, 0, nullptr, &size, ViewShare, 0,
-                                PAGE_EXECUTE_WRITECOPY);
+    status = NtMapViewOfSection(section, NtCurrentProcess(), &base, 0, 0, nullptr, &size, ViewShare,
+                                MEM_DIFFERENT_IMAGE_BASE_OK, PAGE_EXECUTE_WRITECOPY);
     NtClose(section);
     if (status == STATUS_IMAGE_NOT_AT_BASE && !g_guest.is32)
         relocate(base);
