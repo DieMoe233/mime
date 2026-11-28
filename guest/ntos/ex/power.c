@@ -1,9 +1,12 @@
 #include "ntos.h"
+#include "../se/se.h"
 
+#define SYSTEM_BATTERY_STATE_LEVEL 5
 #define POWER_REQUEST_CREATE 43
 #define POWER_REQUEST_ACTION 44
 #define POWER_REQUEST_KINDS 9 /* POWER_REQUEST_TYPE_INTERNAL up to the full screen video one. */
 #define POWER_REQUEST_INVALID_KINDS ((1u << 6) | (1u << 7)) /* PowerRequestInternalInvalid and Unknown. */
+#define SHUTDOWN_PRIVILEGE 19
 
 typedef struct POWER_REQUEST {
     LONG Counts[POWER_REQUEST_KINDS];
@@ -82,6 +85,38 @@ static NTSTATUS request_action(PVOID input, ULONG input_length)
 }
 
 /*
+ * measured on windows 11 without a battery: on the mains, every other field zero, so GetSystemPowerStatus of the
+ * genuine kernel32 reports no system battery. an input needs the shutdown privilege, as for most levels.
+ */
+static NTSTATUS battery_state(PVOID input, PVOID output, ULONG output_length)
+{
+    struct {
+        BOOLEAN AcOnLine;
+        BOOLEAN BatteryPresent;
+        BOOLEAN Charging;
+        BOOLEAN Discharging;
+        BOOLEAN Spare1[3];
+        UCHAR Tag;
+        ULONG MaxCapacity;
+        ULONG RemainingCapacity;
+        ULONG Rate;
+        ULONG EstimatedTime;
+        ULONG DefaultAlert1;
+        ULONG DefaultAlert2;
+    } state = {.AcOnLine = TRUE};
+    if (input && !SepSinglePrivilegeCheck(SHUTDOWN_PRIVILEGE, KeGetPreviousMode()))
+        return STATUS_PRIVILEGE_NOT_HELD;
+    if (!output || !output_length)
+        return STATUS_INVALID_PARAMETER;
+    if (output_length < sizeof(state))
+        return STATUS_BUFFER_TOO_SMALL;
+    if (KeGetPreviousMode() == UserMode)
+        return KiCopyToUser(output, &state, sizeof(state));
+    memcpy(output, &state, sizeof(state));
+    return STATUS_SUCCESS;
+}
+
+/*
  * power requests: what PowerCreateRequest and PowerSetRequest hand the kernel through NtPowerInformation. a request
  * counts the times each kind was set; mime keeps the machine awake anyway, so the counts only answer the program.
  * measured on windows 11: a request handle is a "PowerRequest" object granted no access, clearing a kind that is not
@@ -91,6 +126,8 @@ static NTSTATUS request_action(PVOID input, ULONG input_length)
 NTSTATUS NTAPI NtPowerInformation(ULONG level, PVOID input, ULONG input_length, PVOID output, ULONG output_length)
 {
     switch (level) {
+    case SYSTEM_BATTERY_STATE_LEVEL:
+        return battery_state(input, output, output_length);
     case POWER_REQUEST_CREATE:
         return create_request(input, input_length, output, output_length);
     case POWER_REQUEST_ACTION:
