@@ -752,7 +752,8 @@ static BOOL regex_exec(Regex *r, PCWSTR s, LONG len, LONG start, LONG *caps)
 enum { O_REGEXP, O_MATCHES, O_MATCH, O_SUBMATCHES, O_ENUM };
 
 typedef struct RObj {
-    IDispatch Dispatch;
+    IDispatch Dispatch; /* the newest interface of the kind, IRegExp2, IMatch2, IMatchCollection2 or ISubMatches. */
+    IDispatch Legacy;   /* IRegExp, IMatch and IMatchCollection, a pointer of their own. */
     IEnumVARIANT Enum;
     LONG Refs;
     int Kind;
@@ -772,13 +773,15 @@ typedef struct RObj {
     struct RObj *Owner;
 } RObj;
 
-extern const IDispatchVtbl g_robj_vtbl;
 extern const IEnumVARIANTVtbl g_renum_vtbl;
+static const IDispatchVtbl *vtbl_of(int kind);
+static const IDispatchVtbl *legacy_vtbl_of(int kind);
 
 static RObj *robj_new(int kind)
 {
     RObj *o = vbs_alloc(sizeof(RObj));
-    o->Dispatch.lpVtbl = &g_robj_vtbl;
+    o->Dispatch.lpVtbl = vtbl_of(kind);
+    o->Legacy.lpVtbl = legacy_vtbl_of(kind);
     o->Enum.lpVtbl = &g_renum_vtbl;
     o->Refs = 1;
     o->Kind = kind;
@@ -817,11 +820,32 @@ static ULONG STDMETHODCALLTYPE r_release(IDispatch *This)
     return refs;
 }
 
+#define REGEXP_IID(n) {0x3F4DAC00 + (n), 0x160D, 0x11D2, {0xA8, 0xE9, 0x00, 0x10, 0x4B, 0x36, 0x5C, 0x9F}}
+static const IID IID_IRegExp = REGEXP_IID(0xA0), IID_IMatch = REGEXP_IID(0xA1), IID_IMatchCollection = REGEXP_IID(0xA2),
+                 IID_IRegExp2 = REGEXP_IID(0xB0), IID_IMatch2 = REGEXP_IID(0xB1),
+                 IID_IMatchCollection2 = REGEXP_IID(0xB2), IID_ISubMatches = REGEXP_IID(0xB3);
+
+/* the interface of each kind of object, the newest and the first of version 1.0, which a kind may lack. */
+static const IID *interface_of(int kind, BOOL legacy)
+{
+    switch (kind) {
+    case O_REGEXP: return legacy ? &IID_IRegExp : &IID_IRegExp2;
+    case O_MATCH: return legacy ? &IID_IMatch : &IID_IMatch2;
+    case O_MATCHES: return legacy ? &IID_IMatchCollection : &IID_IMatchCollection2;
+    case O_SUBMATCHES: return legacy ? nullptr : &IID_ISubMatches;
+    }
+    return nullptr;
+}
+
 static HRESULT STDMETHODCALLTYPE r_qi(IDispatch *This, REFIID riid, void **object)
 {
     RObj *o = (RObj *)This;
-    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IDispatch)) {
+    const IID *newest = interface_of(o->Kind, FALSE), *legacy = interface_of(o->Kind, TRUE);
+    /* measured on windows 11: the dispatch is the newest interface and the unknown, the one of version 1.0 another. */
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IDispatch) || (newest && IsEqualIID(riid, newest))) {
         *object = &o->Dispatch;
+    } else if (legacy && IsEqualIID(riid, legacy)) {
+        *object = &o->Legacy;
     } else if (o->Kind == O_ENUM && IsEqualIID(riid, &IID_IEnumVARIANT)) {
         *object = &o->Enum;
     } else {
@@ -834,19 +858,47 @@ static HRESULT STDMETHODCALLTYPE r_qi(IDispatch *This, REFIID riid, void **objec
 
 static HRESULT STDMETHODCALLTYPE r_count(IDispatch *This, UINT *count)
 {
-    *count = 0;
+    *count = interface_of(((RObj *)This)->Kind, FALSE) ? 1 : 0;
     return S_OK;
 }
 
-static HRESULT STDMETHODCALLTYPE r_typeinfo(IDispatch *This, UINT i, LCID lcid, ITypeInfo **info)
+/* the type library 5.5 the dll carries as resource 3, loaded once. */
+static ITypeLib *regexp_library(void)
 {
-    *info = nullptr;
-    return DISP_E_BADINDEX;
+    static ITypeLib *library;
+    ITypeLib *found = __atomic_load_n(&library, __ATOMIC_ACQUIRE);
+    if (found)
+        return found;
+    WCHAR path[MAX_PATH + 4];
+    DWORD n = GetModuleFileNameW(g_vbs_module, path, MAX_PATH);
+    if (!n || n >= MAX_PATH)
+        return nullptr;
+    lstrcpyW(path + n, L"\\3");
+    if (FAILED(LoadTypeLibEx(path, REGKIND_NONE, &found)))
+        return nullptr;
+    ITypeLib *expected = nullptr;
+    if (!__atomic_compare_exchange_n(&library, &expected, found, FALSE, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        found->lpVtbl->Release(found);
+        found = expected;
+    }
+    return found;
 }
 
+/* measured on windows 11: the type of both interfaces of an object is the newest one. */
+static HRESULT STDMETHODCALLTYPE r_typeinfo(IDispatch *This, UINT i, LCID lcid, ITypeInfo **info)
+{
+    const IID *iid = interface_of(((RObj *)This)->Kind, FALSE);
+    *info = nullptr;
+    if (i || !iid)
+        return DISP_E_BADINDEX;
+    ITypeLib *library = regexp_library();
+    return library ? library->lpVtbl->GetTypeInfoOfGuid(library, iid, info) : TYPE_E_CANTLOADLIBRARY;
+}
+
+/* the member ids of the type library 5.5. */
 enum {
-    D_VALUE = 0, D_PATTERN = 10001, D_IGNORECASE = 10002, D_GLOBAL = 10003, D_MULTILINE = 10004, D_EXECUTE = 10005,
-    D_TEST = 10006, D_REPLACE = 10007, D_FIRSTINDEX = 10001, D_LENGTH = 10002, D_SUBMATCHES = 10003, D_COUNT = 1,
+    D_VALUE = 0, D_PATTERN = 10001, D_IGNORECASE = 10002, D_GLOBAL = 10003, D_EXECUTE = 10004, D_TEST = 10005,
+    D_REPLACE = 10006, D_MULTILINE = 10007, D_FIRSTINDEX = 10001, D_LENGTH = 10002, D_SUBMATCHES = 10003, D_COUNT = 1,
     D_ITEM = 0, D_NEWENUM = -4
 };
 
@@ -1195,7 +1247,7 @@ static HRESULT STDMETHODCALLTYPE r_invoke(IDispatch *This, DISPID id, REFIID rii
                     result->vt = VT_DISPATCH;
                     result->pdispVal = &o->Items[t.lVal]->Dispatch;
                     r_addref(result->pdispVal);
-                } else {
+                } else if (o->Present[t.lVal]) {
                     result->vt = VT_BSTR;
                     result->bstrVal = SysAllocStringLen(o->Texts[t.lVal], SysStringLen(o->Texts[t.lVal]));
                 }
@@ -1219,7 +1271,7 @@ static HRESULT STDMETHODCALLTYPE r_invoke(IDispatch *This, DISPID id, REFIID rii
 /* what TypeName says of these objects. */
 PCWSTR regexp_typename(IDispatch *object)
 {
-    if (object->lpVtbl != &g_robj_vtbl)
+    if (object->lpVtbl->Invoke != r_invoke)
         return nullptr;
     switch (((RObj *)object)->Kind) {
     case O_REGEXP: return L"IRegExp2";
@@ -1230,7 +1282,315 @@ PCWSTR regexp_typename(IDispatch *object)
     return nullptr;
 }
 
-const IDispatchVtbl g_robj_vtbl = {r_qi, r_addref, r_release, r_count, r_typeinfo, r_names, r_invoke};
+/* ------------------------------------------------------------------ the dual interfaces */
+
+/* a function of a dual interface is a call of the dispatch. the arguments go in the order of the function. */
+static HRESULT call(RObj *o, DISPID id, WORD flags, VARIANT *args, UINT argc, VARIANT *result)
+{
+    VARIANT reversed[2];
+    for (UINT i = 0; i < argc; i++)
+        reversed[i] = args[argc - 1 - i];
+    DISPID named = DISPID_PROPERTYPUT;
+    DISPPARAMS p = {reversed, nullptr, argc, 0};
+    if (flags & DISPATCH_PROPERTYPUT) {
+        p.rgdispidNamedArgs = &named;
+        p.cNamedArgs = 1;
+    }
+    EXCEPINFO ex;
+    memset(&ex, 0, sizeof(ex));
+    HRESULT hr = r_invoke(&o->Dispatch, id, &IID_NULL, LOCALE_USER_DEFAULT, flags, &p, result, &ex, nullptr);
+    if (hr == DISP_E_EXCEPTION) {
+        hr = ex.scode;
+        SysFreeString(ex.bstrSource);
+        SysFreeString(ex.bstrDescription);
+        SysFreeString(ex.bstrHelpFile);
+        /* measured on windows 11: an index out of range is a bad argument to the table. */
+        if (hr == (HRESULT)0x800A0005u)
+            hr = E_INVALIDARG;
+    }
+    return hr;
+}
+
+static HRESULT get_bstr(IDispatch *This, DISPID id, BSTR *out)
+{
+    VARIANT v;
+    HRESULT hr = call((RObj *)This, id, DISPATCH_PROPERTYGET, nullptr, 0, &v);
+    *out = hr == S_OK ? v.bstrVal : nullptr;
+    return hr;
+}
+
+static HRESULT get_bool(IDispatch *This, DISPID id, VARIANT_BOOL *out)
+{
+    VARIANT v;
+    HRESULT hr = call((RObj *)This, id, DISPATCH_PROPERTYGET, nullptr, 0, &v);
+    *out = hr == S_OK ? v.boolVal : VARIANT_FALSE;
+    return hr;
+}
+
+static HRESULT get_long(IDispatch *This, DISPID id, LONG *out)
+{
+    VARIANT v;
+    HRESULT hr = call((RObj *)This, id, DISPATCH_PROPERTYGET, nullptr, 0, &v);
+    *out = hr == S_OK ? v.lVal : 0;
+    return hr;
+}
+
+static HRESULT get_object(IDispatch *This, DISPID id, WORD flags, VARIANT *args, UINT argc, void **out)
+{
+    VARIANT v;
+    HRESULT hr = call((RObj *)This, id, flags, args, argc, &v);
+    *out = hr == S_OK ? (void *)v.pdispVal : nullptr;
+    return hr;
+}
+
+static HRESULT put_value(IDispatch *This, DISPID id, VARTYPE vt, const void *value)
+{
+    VARIANT v;
+    VariantInit(&v);
+    v.vt = vt;
+    if (vt == VT_BSTR)
+        v.bstrVal = *(BSTR *)value;
+    else
+        v.boolVal = *(const VARIANT_BOOL *)value;
+    return call((RObj *)This, id, DISPATCH_PROPERTYPUT, &v, 1, nullptr);
+}
+
+static VARIANT bstr_arg(BSTR s)
+{
+    VARIANT v;
+    VariantInit(&v);
+    v.vt = VT_BSTR;
+    v.bstrVal = s;
+    return v;
+}
+
+static VARIANT long_arg(LONG n)
+{
+    VARIANT v;
+    VariantInit(&v);
+    v.vt = VT_I4;
+    v.lVal = n;
+    return v;
+}
+
+static HRESULT STDMETHODCALLTYPE re_get_pattern(IDispatch *This, BSTR *out) { return get_bstr(This, D_PATTERN, out); }
+static HRESULT STDMETHODCALLTYPE re_put_pattern(IDispatch *This, BSTR value)
+{
+    return put_value(This, D_PATTERN, VT_BSTR, &value);
+}
+static HRESULT STDMETHODCALLTYPE re_get_ignorecase(IDispatch *This, VARIANT_BOOL *out)
+{
+    return get_bool(This, D_IGNORECASE, out);
+}
+static HRESULT STDMETHODCALLTYPE re_put_ignorecase(IDispatch *This, VARIANT_BOOL value)
+{
+    return put_value(This, D_IGNORECASE, VT_BOOL, &value);
+}
+static HRESULT STDMETHODCALLTYPE re_get_global(IDispatch *This, VARIANT_BOOL *out)
+{
+    return get_bool(This, D_GLOBAL, out);
+}
+static HRESULT STDMETHODCALLTYPE re_put_global(IDispatch *This, VARIANT_BOOL value)
+{
+    return put_value(This, D_GLOBAL, VT_BOOL, &value);
+}
+static HRESULT STDMETHODCALLTYPE re_get_multiline(IDispatch *This, VARIANT_BOOL *out)
+{
+    return get_bool(This, D_MULTILINE, out);
+}
+static HRESULT STDMETHODCALLTYPE re_put_multiline(IDispatch *This, VARIANT_BOOL value)
+{
+    return put_value(This, D_MULTILINE, VT_BOOL, &value);
+}
+
+static HRESULT STDMETHODCALLTYPE re_execute(IDispatch *This, BSTR source, IDispatch **out)
+{
+    VARIANT a = bstr_arg(source);
+    return get_object(This, D_EXECUTE, DISPATCH_METHOD, &a, 1, (void **)out);
+}
+
+static HRESULT STDMETHODCALLTYPE re_test(IDispatch *This, BSTR source, VARIANT_BOOL *out)
+{
+    VARIANT a = bstr_arg(source), v;
+    HRESULT hr = call((RObj *)This, D_TEST, DISPATCH_METHOD, &a, 1, &v);
+    *out = hr == S_OK ? v.boolVal : VARIANT_FALSE;
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE re_replace(IDispatch *This, BSTR source, VARIANT replacement, BSTR *out)
+{
+    VARIANT a[2] = {bstr_arg(source), replacement}, v;
+    HRESULT hr = call((RObj *)This, D_REPLACE, DISPATCH_METHOD, a, 2, &v);
+    *out = hr == S_OK ? v.bstrVal : nullptr;
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE re_replace_text(IDispatch *This, BSTR source, BSTR replacement, BSTR *out)
+{
+    return re_replace(This, source, bstr_arg(replacement), out);
+}
+
+static HRESULT STDMETHODCALLTYPE m_get_value(IDispatch *This, BSTR *out) { return get_bstr(This, D_VALUE, out); }
+static HRESULT STDMETHODCALLTYPE m_get_firstindex(IDispatch *This, LONG *out)
+{
+    return get_long(This, D_FIRSTINDEX, out);
+}
+static HRESULT STDMETHODCALLTYPE m_get_length(IDispatch *This, LONG *out) { return get_long(This, D_LENGTH, out); }
+
+static HRESULT STDMETHODCALLTYPE m_get_submatches(IDispatch *This, IDispatch **out)
+{
+    return get_object(This, D_SUBMATCHES, DISPATCH_PROPERTYGET, nullptr, 0, (void **)out);
+}
+
+static HRESULT STDMETHODCALLTYPE c_get_item(IDispatch *This, LONG index, IDispatch **out)
+{
+    VARIANT a = long_arg(index);
+    return get_object(This, D_ITEM, DISPATCH_PROPERTYGET, &a, 1, (void **)out);
+}
+
+static HRESULT STDMETHODCALLTYPE c_get_count(IDispatch *This, LONG *out) { return get_long(This, D_COUNT, out); }
+
+static HRESULT STDMETHODCALLTYPE c_get_newenum(IDispatch *This, IUnknown **out)
+{
+    return get_object(This, D_NEWENUM, DISPATCH_PROPERTYGET, nullptr, 0, (void **)out);
+}
+
+static HRESULT STDMETHODCALLTYPE s_get_item(IDispatch *This, LONG index, VARIANT *out)
+{
+    VARIANT a = long_arg(index);
+    return call((RObj *)This, D_ITEM, DISPATCH_PROPERTYGET, &a, 1, out);
+}
+
+#define DISPATCH_ENTRIES (void *)r_qi, (void *)r_addref, (void *)r_release, (void *)r_count, (void *)r_typeinfo,      \
+    (void *)r_names, (void *)r_invoke
+
+static void *const g_regexp2_vtbl[] = {DISPATCH_ENTRIES, (void *)re_get_pattern, (void *)re_put_pattern,
+                                       (void *)re_get_ignorecase, (void *)re_put_ignorecase, (void *)re_get_global,
+                                       (void *)re_put_global, (void *)re_get_multiline, (void *)re_put_multiline,
+                                       (void *)re_execute, (void *)re_test, (void *)re_replace};
+static void *const g_match2_vtbl[] = {DISPATCH_ENTRIES, (void *)m_get_value, (void *)m_get_firstindex,
+                                      (void *)m_get_length, (void *)m_get_submatches};
+static void *const g_matches2_vtbl[] = {DISPATCH_ENTRIES, (void *)c_get_item, (void *)c_get_count,
+                                        (void *)c_get_newenum};
+static void *const g_submatches_vtbl[] = {DISPATCH_ENTRIES, (void *)s_get_item, (void *)c_get_count,
+                                          (void *)c_get_newenum};
+static void *const g_enum_owner_vtbl[] = {DISPATCH_ENTRIES};
+
+/* the interfaces of version 1.0 are the same object behind a pointer of their own. */
+#define LEGACY_OBJ(p) ((IDispatch *)((BYTE *)(p) - offsetof(RObj, Legacy)))
+static HRESULT STDMETHODCALLTYPE l_qi(IDispatch *This, REFIID riid, void **object)
+{
+    return r_qi(LEGACY_OBJ(This), riid, object);
+}
+static ULONG STDMETHODCALLTYPE l_addref(IDispatch *This) { return r_addref(LEGACY_OBJ(This)); }
+static ULONG STDMETHODCALLTYPE l_release(IDispatch *This) { return r_release(LEGACY_OBJ(This)); }
+static HRESULT STDMETHODCALLTYPE l_count(IDispatch *This, UINT *count) { return r_count(LEGACY_OBJ(This), count); }
+static HRESULT STDMETHODCALLTYPE l_typeinfo(IDispatch *This, UINT i, LCID lcid, ITypeInfo **info)
+{
+    return r_typeinfo(LEGACY_OBJ(This), i, lcid, info);
+}
+
+static HRESULT STDMETHODCALLTYPE l_names(IDispatch *This, REFIID riid, LPOLESTR *names, UINT count, LCID lcid,
+                                         DISPID *ids)
+{
+    return r_names(LEGACY_OBJ(This), riid, names, count, lcid, ids);
+}
+
+static HRESULT STDMETHODCALLTYPE l_invoke(IDispatch *This, DISPID id, REFIID riid, LCID lcid, WORD flags, DISPPARAMS *p,
+                                          VARIANT *result, EXCEPINFO *ex, UINT *arg_err)
+{
+    return r_invoke(LEGACY_OBJ(This), id, riid, lcid, flags, p, result, ex, arg_err);
+}
+
+static HRESULT STDMETHODCALLTYPE l_re_get_pattern(IDispatch *This, BSTR *out)
+{
+    return re_get_pattern(LEGACY_OBJ(This), out);
+}
+static HRESULT STDMETHODCALLTYPE l_re_put_pattern(IDispatch *This, BSTR value)
+{
+    return re_put_pattern(LEGACY_OBJ(This), value);
+}
+static HRESULT STDMETHODCALLTYPE l_re_get_ignorecase(IDispatch *This, VARIANT_BOOL *out)
+{
+    return re_get_ignorecase(LEGACY_OBJ(This), out);
+}
+static HRESULT STDMETHODCALLTYPE l_re_put_ignorecase(IDispatch *This, VARIANT_BOOL value)
+{
+    return re_put_ignorecase(LEGACY_OBJ(This), value);
+}
+static HRESULT STDMETHODCALLTYPE l_re_get_global(IDispatch *This, VARIANT_BOOL *out)
+{
+    return re_get_global(LEGACY_OBJ(This), out);
+}
+static HRESULT STDMETHODCALLTYPE l_re_put_global(IDispatch *This, VARIANT_BOOL value)
+{
+    return re_put_global(LEGACY_OBJ(This), value);
+}
+static HRESULT STDMETHODCALLTYPE l_re_execute(IDispatch *This, BSTR source, IDispatch **out)
+{
+    return re_execute(LEGACY_OBJ(This), source, out);
+}
+static HRESULT STDMETHODCALLTYPE l_re_test(IDispatch *This, BSTR source, VARIANT_BOOL *out)
+{
+    return re_test(LEGACY_OBJ(This), source, out);
+}
+
+static HRESULT STDMETHODCALLTYPE l_re_replace(IDispatch *This, BSTR source, BSTR replacement, BSTR *out)
+{
+    return re_replace_text(LEGACY_OBJ(This), source, replacement, out);
+}
+
+static HRESULT STDMETHODCALLTYPE l_m_get_value(IDispatch *This, BSTR *out)
+{
+    return m_get_value(LEGACY_OBJ(This), out);
+}
+static HRESULT STDMETHODCALLTYPE l_m_get_firstindex(IDispatch *This, LONG *out)
+{
+    return m_get_firstindex(LEGACY_OBJ(This), out);
+}
+static HRESULT STDMETHODCALLTYPE l_m_get_length(IDispatch *This, LONG *out)
+{
+    return m_get_length(LEGACY_OBJ(This), out);
+}
+static HRESULT STDMETHODCALLTYPE l_c_get_item(IDispatch *This, LONG index, IDispatch **out)
+{
+    return c_get_item(LEGACY_OBJ(This), index, out);
+}
+static HRESULT STDMETHODCALLTYPE l_c_get_count(IDispatch *This, LONG *out)
+{
+    return c_get_count(LEGACY_OBJ(This), out);
+}
+static HRESULT STDMETHODCALLTYPE l_c_get_newenum(IDispatch *This, IUnknown **out)
+{
+    return c_get_newenum(LEGACY_OBJ(This), out);
+}
+
+#define LEGACY_ENTRIES (void *)l_qi, (void *)l_addref, (void *)l_release, (void *)l_count, (void *)l_typeinfo,        \
+    (void *)l_names, (void *)l_invoke
+
+static void *const g_regexp_vtbl[] = {LEGACY_ENTRIES, (void *)l_re_get_pattern, (void *)l_re_put_pattern,
+                                      (void *)l_re_get_ignorecase, (void *)l_re_put_ignorecase, (void *)l_re_get_global,
+                                      (void *)l_re_put_global, (void *)l_re_execute, (void *)l_re_test,
+                                      (void *)l_re_replace};
+static void *const g_match_vtbl[] = {LEGACY_ENTRIES, (void *)l_m_get_value, (void *)l_m_get_firstindex,
+                                     (void *)l_m_get_length};
+static void *const g_matches_vtbl[] = {LEGACY_ENTRIES, (void *)l_c_get_item, (void *)l_c_get_count,
+                                       (void *)l_c_get_newenum};
+
+static const IDispatchVtbl *vtbl_of(int kind)
+{
+    void *const *table = kind == O_REGEXP ? g_regexp2_vtbl : kind == O_MATCH ? g_match2_vtbl :
+                         kind == O_MATCHES ? g_matches2_vtbl : kind == O_SUBMATCHES ? g_submatches_vtbl :
+                         g_enum_owner_vtbl;
+    return (const IDispatchVtbl *)table;
+}
+
+static const IDispatchVtbl *legacy_vtbl_of(int kind)
+{
+    void *const *table = kind == O_REGEXP ? g_regexp_vtbl : kind == O_MATCH ? g_match_vtbl :
+                         kind == O_MATCHES ? g_matches_vtbl : g_enum_owner_vtbl;
+    return (const IDispatchVtbl *)table;
+}
 
 /* the enumerator over a collection. */
 #define ENUM_OBJ(p) ((RObj *)((BYTE *)(p) - offsetof(RObj, Enum)))
