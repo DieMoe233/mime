@@ -615,3 +615,33 @@
 @="JScript Language Encoding"
 [HKCR\JScript.Encode.1\CLSID]
 @="{F414C262-6AC0-11CF-B6D1-00AA00BBBB58}"
+
+; the new moniker of comsvcs, which CoGetObject and MkParseDisplayName make of "new:" followed by a class.
+[HKCR\new]
+@="New Moniker"
+[HKCR\new\CLSID]
+@="{ecabafc6-7f19-11d2-978e-0000f8757e2a}"
+[HKCR\CLSID\{ecabafc6-7f19-11d2-978e-0000f8757e2a}]
+@="New Moniker"
+[HKCR\CLSID\{ecabafc6-7f19-11d2-978e-0000f8757e2a}\InprocServer32]
+@="C:\\Windows\\System32\\comsvcs.dll"
+"ThreadingModel"="Both"
+[HKCR\CLSID\{ecabafc6-7f19-11d2-978e-0000f8757e2a}\ProgID]
+@="new"
+[HKCR\Wow6432Node\CLSID\{ecabafc6-7f19-11d2-978e-0000f8757e2a}]
+@="New Moniker"
+[HKCR\Wow6432Node\CLSID\{ecabafc6-7f19-11d2-978e-0000f8757e2a}\InprocServer32]
+@="C:\\Windows\\SysWOW64\\comsvcs.dll"
+"ThreadingModel"="Both"
+[HKCR\Wow6432Node\CLSID\{ecabafc6-7f19-11d2-978e-0000f8757e2a}\ProgID]
+@="new"
+
+; the class moniker of combase, which "clsid:" names: the program id clsid is the key CLSID itself, as on windows.
+[HKCR\CLSID\CLSID]
+@="{0000031A-0000-0000-C000-000000000046}"
+[HKCR\CLSID\{0000031A-0000-0000-C000-000000000046}]
+@="ClassMoniker"
+[HKCR\CLSID\{0000031A-0000-0000-C000-000000000046}\InprocServer32]
+@="combase.dll"
+[HKCR\CLSID\{0000031A-0000-0000-C000-000000000046}\ProgID]
+@="clsid"
