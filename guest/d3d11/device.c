@@ -546,7 +546,8 @@ static void srv_desc1(const D3D11_SHADER_RESOURCE_VIEW_DESC *desc, D3D11_SHADER_
         memcpy(&desc1->Texture2DArray, &desc->Texture2DArray, sizeof(desc->Texture2DArray));
         break;
     default:
-        memcpy(&desc1->Buffer, &desc->Buffer, sizeof(desc->BufferEx));
+        /* the largest of the others, a cube array with its four fields. */
+        memcpy(&desc1->Buffer, &desc->Buffer, sizeof(desc->TextureCubeArray));
         break;
     }
 }
