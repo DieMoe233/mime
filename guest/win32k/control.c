@@ -57,6 +57,24 @@ static void caret_restart(W32THREAD *t)
 }
 
 /* the blink of the system timer of the caret, which win32k answers itself and does not deliver. */
+/* a scroll of the window of the caret takes it off the screen, then shows it where its bits went. */
+void CaretHide(W32THREAD *t)
+{
+    caret_off(t);
+    t->Caret.Hide++;
+}
+
+void CaretShowMoved(W32THREAD *t, LONG dx, LONG dy, const RECT *scroll)
+{
+    RECT at = {t->Caret.X, t->Caret.Y, t->Caret.X + t->Caret.Width, t->Caret.Y + t->Caret.Height}, both;
+    if (RectIntersect(&both, &at, scroll)) {
+        t->Caret.X += dx;
+        t->Caret.Y += dy;
+    }
+    if (t->Caret.Hide > 0 && --t->Caret.Hide == 0)
+        caret_restart(t);
+}
+
 BOOLEAN CaretTimer(W32THREAD *t, HWND hwnd, UINT_PTR id)
 {
     if (id != CARET_TIMER || !t || hwnd != t->Caret.Hwnd)

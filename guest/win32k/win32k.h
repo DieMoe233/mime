@@ -879,6 +879,8 @@ void PaintSync(struct WND *w);
 /* control.c. */
 BOOLEAN CaretTimer(struct W32THREAD *t, HWND hwnd, UINT_PTR id);
 void CaretDestroyThread(struct W32THREAD *t);
+void CaretHide(struct W32THREAD *t);
+void CaretShowMoved(struct W32THREAD *t, LONG dx, LONG dy, const RECT *scroll);
 void DeskClassFreed(struct WND_CLASS *c);
 
 /* client.c: the calls into the genuine user32 of the program. */
@@ -1184,6 +1186,7 @@ void WndFullscreen(WND *w, BOOLEAN enter, const RECT *rect);
 BOOL WndSetPlacement(WND *w, const WINDOWPLACEMENT *placement);
 void WndInvalidate(WND *w, const RECT *client_rect, BOOLEAN erase, BOOLEAN children);
 void WndInvalidateRegion(WND *w, const REGION *screen_rgn, ULONG flags);
+void WndOffsetChildren(WND *w, LONG dx, LONG dy, const RECT *screen_hit);
 void WndValidate(WND *w, const RECT *client_rect);
 void WndUpdateHostConfig(WND *w, BOOLEAN activate);
 void WndEnsureSurface(WND *w); /* top level windows: creates or resizes the surface and the host window. */

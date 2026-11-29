@@ -464,6 +464,23 @@ static void offset_tree(WND *w, LONG dx, LONG dy)
 }
 
 /*
+ * OffsetChildren of win32kfull, measured on windows 11 through ScrollWindowEx: the children move with no message, and
+ * with a rectangle to hit only those that touch it, at every depth, so a child may move and leave a child of its own.
+ */
+void WndOffsetChildren(WND *w, LONG dx, LONG dy, const RECT *screen_hit)
+{
+    for (WND *c = w->FirstChild; c; c = c->Next) {
+        RECT touched;
+        if (screen_hit && !RectIntersect(&touched, &c->WindowRect, screen_hit))
+            continue;
+        RectOffset(WndEdit(c, WindowRect), dx, dy);
+        RectOffset(WndEdit(c, ClientRect), dx, dy);
+        RgnOffset(WndEdit(c, Update), dx, dy);
+        WndOffsetChildren(c, dx, dy, screen_hit);
+    }
+}
+
+/*
  * UpdateLayeredWindow moves and sizes the rectangles of the window and its client area by the same distances and
  * sends nothing: no WM_WINDOWPOSCHANGING, no WM_NCCALCSIZE, so a program may call it from a thread that does not own
  * the window while the owner is waiting for it. children move with the window and do not change size.
