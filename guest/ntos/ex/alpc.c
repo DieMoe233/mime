@@ -28,6 +28,7 @@
 #define LPC_REPLY 2
 #define LPC_DATAGRAM 3
 #define LPC_PORT_CLOSED 5
+#define LPC_KERNELMODE_MESSAGE 0x8000
 #define LPC_CONNECTION_REQUEST 10
 #define LPC_CONNECTION_REPLY 11
 #define LPC_CANCELED 12
@@ -207,6 +208,21 @@ static NTSTATUS write_caller(void *dst, const void *src, SIZE_T length)
  * layout of the 32-bit ntdll, with pointers and handles in four bytes.
  */
 #define ALPC_MSGFLG_WOW64_CALL 0x80000000u
+
+/*
+ * AlpcpProbeAndCaptureMessageHeader of ntoskrnl 26300: a wow64 call without 0x40000000 carries the PORT_MESSAGE of a
+ * 32-bit program, 0x18 bytes with the data after it, as the 32-bit ntdll sends windows error reporting its reports.
+ * rpcrt4 of SysWOW64 sets the bit and sends the 64-bit header.
+ */
+#define SHORT_HEADER(flags) (((flags) & 0xC0000000u) == ALPC_MSGFLG_WOW64_CALL)
+#define SHORT_HEADER_SIZE 0x18
+
+typedef struct ALPC_PORT_HEADER32 {
+    USHORT DataLength, TotalLength;
+    USHORT Type, DataInfoOffset;
+    ULONG Process, Thread;
+    ULONG MessageId, CallbackId;
+} ALPC_PORT_HEADER32;
 
 /* the size ntdll's AlpcGetHeaderSize gives the attributes before an attribute, from the bits above it. */
 static ULONG attributes_size(ULONG bits, BOOLEAN wow)
@@ -752,7 +768,11 @@ static NTSTATUS connect(PHANDLE handle, PUNICODE_STRING name, POBJECT_ATTRIBUTES
         ObReferenceObject(client);
         status = client_attributes && client_attributes->ObjectName
                      ? ObInsertObjectNamed(client, client_attributes, PORT_ALL_ACCESS, KernelMode, &h)
-                     : ObInsertObject(client, PORT_ALL_ACCESS, 0, &h);
+                     : ObInsertObject(client, PORT_ALL_ACCESS,
+                                      KeGetPreviousMode() == KernelMode && client_attributes
+                                          ? client_attributes->Attributes & OBJ_KERNEL_HANDLE
+                                          : 0,
+                                      &h);
         if (NT_SUCCESS(status)) {
             client->Context = h;
             status = ObStoreHandle(handle, h);
@@ -1337,7 +1357,7 @@ static NTSTATUS attach(ALPC_MESSAGE *m, ALPC_PORT *port, PVOID user, BOOLEAN wow
 
 /* writes a message and the attributes the receiver allocated for it into the receiver's buffers. */
 static NTSTATUS deliver(ALPC_PORT *port, ALPC_MESSAGE *m, ULONG id, ULONG callback, PVOID buffer, PVOID attributes,
-                        BOOLEAN wow)
+                        BOOLEAN wow, BOOLEAN short_header)
 {
     ALPC_PORT_HEADER out = {};
     out.DataLength = (USHORT)m->DataLength;
@@ -1347,9 +1367,18 @@ static NTSTATUS deliver(ALPC_PORT *port, ALPC_MESSAGE *m, ULONG id, ULONG callba
     out.Thread = m->Thread;
     out.MessageId = id;
     out.CallbackId = callback;
-    NTSTATUS status = write_caller(buffer, &out, sizeof(out));
-    if (NT_SUCCESS(status))
-        status = write_caller((PUCHAR)buffer + sizeof(out), m->Data, m->DataLength);
+    NTSTATUS status;
+    if (short_header) {
+        ALPC_PORT_HEADER32 small = {out.DataLength, (USHORT)(SHORT_HEADER_SIZE + m->DataLength), out.Type, 0,
+                                    (ULONG)out.Process, (ULONG)out.Thread, id, callback};
+        status = write_caller(buffer, &small, sizeof(small));
+        if (NT_SUCCESS(status))
+            status = write_caller((PUCHAR)buffer + SHORT_HEADER_SIZE, m->Data, m->DataLength);
+    } else {
+        status = write_caller(buffer, &out, sizeof(out));
+        if (NT_SUCCESS(status))
+            status = write_caller((PUCHAR)buffer + sizeof(out), m->Data, m->DataLength);
+    }
     if (!NT_SUCCESS(status) || !attributes)
         return status;
     ULONG allocated;
@@ -1448,8 +1477,9 @@ static NTSTATUS receive(ALPC_PORT *port, ULONG flags, PVOID buffer, PSIZE_T leng
             return status;
     }
     ALPC_MESSAGE *m = CONTAINING_RECORD(queue->Queue.Flink, ALPC_MESSAGE, Links);
-    if (room < sizeof(ALPC_PORT_HEADER) + m->DataLength) {
-        room = sizeof(ALPC_PORT_HEADER) + m->DataLength;
+    SIZE_T header = SHORT_HEADER(flags) ? SHORT_HEADER_SIZE : sizeof(ALPC_PORT_HEADER);
+    if (room < header + m->DataLength) {
+        room = header + m->DataLength;
         if (length)
             write_caller(length, &room, sizeof(room));
         return STATUS_BUFFER_TOO_SMALL;
@@ -1461,7 +1491,8 @@ static NTSTATUS receive(ALPC_PORT *port, ULONG flags, PVOID buffer, PSIZE_T leng
     m->Receiver = PsCurrentProcess();
     ULONG id = m->Id, callback = m->CallbackId;
     BOOLEAN tracked = message_find(id) == m;
-    NTSTATUS status = deliver(port, m, id, callback, buffer, attributes, (flags & ALPC_MSGFLG_WOW64_CALL) != 0);
+    NTSTATUS status = deliver(port, m, id, callback, buffer, attributes, (flags & ALPC_MSGFLG_WOW64_CALL) != 0,
+                              SHORT_HEADER(flags));
     /* a datagram, a reply or a notice is done once received. */
     if (!tracked || !(m->Type & LPC_CONTINUATION_REQUIRED))
         message_free(m);
@@ -1554,7 +1585,16 @@ NTSTATUS NTAPI NtAlpcSendWaitReceivePort(HANDLE handle, ULONG flags, PVOID send,
         return status;
     }
     ALPC_PORT_HEADER header;
-    status = read_caller(&header, send, sizeof(header));
+    ULONG header_size = SHORT_HEADER(flags) ? SHORT_HEADER_SIZE : sizeof(header);
+    if (SHORT_HEADER(flags)) {
+        ALPC_PORT_HEADER32 small;
+        status = read_caller(&small, send, sizeof(small));
+        header = (ALPC_PORT_HEADER){small.DataLength, (USHORT)(small.DataLength + sizeof(header)), small.Type,
+                                    small.DataInfoOffset, small.Process, small.Thread, small.MessageId, 0,
+                                    small.CallbackId};
+    } else {
+        status = read_caller(&header, send, sizeof(header));
+    }
     if (NT_SUCCESS(status) && header.TotalLength < sizeof(header) + header.DataLength)
         status = STATUS_INVALID_PARAMETER;
     if (NT_SUCCESS(status) && header.DataLength > port->Attributes.MaxMessageLength)
@@ -1562,7 +1602,7 @@ NTSTATUS NTAPI NtAlpcSendWaitReceivePort(HANDLE handle, ULONG flags, PVOID send,
     PUCHAR data = nullptr;
     if (NT_SUCCESS(status) && header.DataLength) {
         data = ExAllocatePool2(POOL_FLAG_NON_PAGED, header.DataLength, TAG_ALPC);
-        status = data ? read_caller(data, (PUCHAR)send + sizeof(header), header.DataLength)
+        status = data ? read_caller(data, (PUCHAR)send + header_size, header.DataLength)
                       : STATUS_INSUFFICIENT_RESOURCES;
     }
     if (!NT_SUCCESS(status)) {
@@ -1600,6 +1640,9 @@ NTSTATUS NTAPI NtAlpcSendWaitReceivePort(HANDLE handle, ULONG flags, PVOID send,
     m->DataLength = header.DataLength;
     /* every message waits for an answer but one sent as a datagram. */
     m->Type = (header.Type & 0xFF) == LPC_DATAGRAM ? LPC_DATAGRAM : LPC_REQUEST | LPC_CONTINUATION_REQUIRED;
+    /* the kernel tells its own kind, as DbgkpSendErrorMessage sends LPC_EXCEPTION with LPC_KERNELMODE_MESSAGE. */
+    if (KeGetPreviousMode() == KernelMode && (header.Type & LPC_KERNELMODE_MESSAGE))
+        m->Type = (header.Type & (LPC_KERNELMODE_MESSAGE | 0xFF)) | LPC_CONTINUATION_REQUIRED;
     m->Process = (ULONG64)PsCurrentProcess()->UniqueProcessId;
     m->Thread = (ULONG64)PsCurrentThread()->Cid.UniqueThread;
     m->From = port;
@@ -1647,12 +1690,12 @@ NTSTATUS NTAPI NtAlpcSendWaitReceivePort(HANDLE handle, ULONG flags, PVOID send,
             SIZE_T room = 0;
             if (length)
                 read_caller(&room, length, sizeof(room));
-            SIZE_T total = sizeof(ALPC_PORT_HEADER) + reply->DataLength;
+            SIZE_T total = (SHORT_HEADER(flags) ? SHORT_HEADER_SIZE : sizeof(ALPC_PORT_HEADER)) + reply->DataLength;
             if (length && room < total) {
                 status = STATUS_BUFFER_TOO_SMALL;
             } else {
                 status = deliver(port, reply, m->Id, m->CallbackId, receive_buffer, receive_attributes,
-                                 (flags & ALPC_MSGFLG_WOW64_CALL) != 0);
+                                 (flags & ALPC_MSGFLG_WOW64_CALL) != 0, SHORT_HEADER(flags));
                 if (NT_SUCCESS(status) && length)
                     write_caller(length, &total, sizeof(total));
             }
