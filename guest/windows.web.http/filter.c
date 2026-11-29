@@ -15,7 +15,8 @@ struct FILTER {
     IUnknown *ClientCertificate, *ProxyCredential, *ServerCredential, *Ignorable, *Cookies;
     WRT_EVENT Validation;
     HINTERNET Session;
-    BOOL SessionProxied;
+    BOOL SessionProxied, SessionHttp2, Closed;
+    HWND Window;
 };
 
 static FILTER *filter_of(void *iface)
@@ -515,7 +516,8 @@ static HRESULT last_error(void)
 static HINTERNET session_of(FILTER *f)
 {
     AcquireSRWLockExclusive(&f->Lock);
-    if (f->Session && f->SessionProxied != (BOOL)f->UseProxy) {
+    BOOL http2 = f->MaxVersion == 3;
+    if (f->Session && (f->SessionProxied != (BOOL)f->UseProxy || f->SessionHttp2 != http2)) {
         InternetCloseHandle(f->Session);
         f->Session = nullptr;
     }
@@ -523,6 +525,11 @@ static HINTERNET session_of(FILTER *f)
         f->Session = InternetOpenW(nullptr, f->UseProxy ? INTERNET_OPEN_TYPE_PRECONFIG : INTERNET_OPEN_TYPE_DIRECT,
                                    nullptr, nullptr, 0);
         f->SessionProxied = f->UseProxy;
+        f->SessionHttp2 = http2;
+        /* HttpSession::Initialize of genuine lets wininet speak http/2 when the filter allows it. */
+        DWORD protocols = HTTP_PROTOCOL_FLAG_HTTP2;
+        if (f->Session && http2)
+            InternetSetOptionW(f->Session, INTERNET_OPTION_ENABLE_HTTP_PROTOCOL, &protocols, sizeof(protocols));
     }
     HINTERNET session = f->Session;
     ReleaseSRWLockExclusive(&f->Lock);
@@ -557,13 +564,6 @@ static WCHAR *query_text(HINTERNET request, DWORD level)
     return text;
 }
 
-/* the headers of a content are those windows' content header collection has properties for. */
-static BOOL is_content_header(const WCHAR *name, SIZE_T length)
-{
-    return (length > 8 && !_wcsnicmp(name, L"Content-", 8)) || (length == 7 && !_wcsnicmp(name, L"Expires", 7)) ||
-           (length == 13 && !_wcsnicmp(name, L"Last-Modified", 13));
-}
-
 static void split_headers(const WCHAR *raw, HEADERS *response, HEADERS *content)
 {
     const WCHAR *line = wcsstr(raw, L"\r\n");
@@ -576,7 +576,7 @@ static void split_headers(const WCHAR *raw, HEADERS *response, HEADERS *content)
             colon++;
         if (colon > line && colon < line + length) {
             SIZE_T name_length = (SIZE_T)(colon - line);
-            HEADERS *to = is_content_header(line, name_length) ? content : response;
+            HEADERS *to = HttpIsContentHeader(line, name_length) ? content : response;
             HttpHeadersAppend(to, line, name_length, colon + 1, length - name_length - 1);
         }
         line = end;
@@ -622,7 +622,19 @@ static HRESULT apply_credential(HINTERNET request, IUnknown *credential, DWORD u
     return hr;
 }
 
-HRESULT HttpFilterApply(FILTER *f, HINTERNET request)
+/* ApplySecurityFlags of genuine: the security flags of the request with more set. */
+static HRESULT add_security_flags(HINTERNET request, DWORD flags)
+{
+    DWORD current = 0, size = sizeof(current);
+    if (!InternetQueryOptionW(request, INTERNET_OPTION_SECURITY_FLAGS, &current, &size))
+        return last_error();
+    current |= flags;
+    if (!InternetSetOptionW(request, INTERNET_OPTION_SECURITY_FLAGS, &current, size))
+        return last_error();
+    return S_OK;
+}
+
+HRESULT HttpFilterApply(FILTER *f, HINTERNET request, DWORD *ignorable)
 {
     INT32 *errors;
     UINT32 count;
@@ -644,13 +656,7 @@ HRESULT HttpFilterApply(FILTER *f, HINTERNET request)
             flags |= SECURITY_FLAG_IGNORE_REVOCATION;
     }
     HeapFree(GetProcessHeap(), 0, errors);
-    if (flags) {
-        DWORD current = 0, size = sizeof(current);
-        InternetQueryOptionW(request, INTERNET_OPTION_SECURITY_FLAGS, &current, &size);
-        current |= flags;
-        if (!InternetSetOptionW(request, INTERNET_OPTION_SECURITY_FLAGS, &current, sizeof(current)))
-            return last_error();
-    }
+    *ignorable = flags;
     AcquireSRWLockShared(&f->Lock);
     IUnknown *server = f->ServerCredential, *proxy = f->ProxyCredential;
     HttpAddRef(server);
@@ -877,9 +883,15 @@ static HRESULT send_request(SEND *send, WRT_ASYNC *operation, HTTP_PROGRESS *pro
     if (SUCCEEDED(hr) && f->AutomaticDecompression) {
         BOOL on = TRUE;
         InternetSetOptionW(transfer->Request, INTERNET_OPTION_HTTP_DECODING, &on, sizeof(on));
+        /* CreateInternalRequest of genuine asks for the codings in the headers of the message itself. */
+        WCHAR *codings = HttpHeadersFind(headers, L"Accept-Encoding");
+        if (!codings)
+            hr = HttpHeadersAppend(headers, L"Accept-Encoding", 15, L"gzip, deflate", 13);
+        HeapFree(GetProcessHeap(), 0, codings);
     }
+    DWORD ignorable = 0;
     if (SUCCEEDED(hr))
-        hr = HttpFilterApply(f, transfer->Request);
+        hr = HttpFilterApply(f, transfer->Request, &ignorable);
     if (SUCCEEDED(hr)) {
         text = HttpHeadersText(headers);
         if (!text)
@@ -893,10 +905,30 @@ static HRESULT send_request(SEND *send, WRT_ASYNC *operation, HTTP_PROGRESS *pro
                                 HTTP_ADDREQ_FLAG_ADD | HTTP_ADDREQ_FLAG_REPLACE))
         hr = last_error();
     report(operation, progress, STAGE_SENDING_HEADERS);
-    if (SUCCEEDED(hr) && body)
-        hr = send_body(transfer->Request, body_data, body_size, operation, progress);
-    else if (SUCCEEDED(hr) && !HttpSendRequestW(transfer->Request, nullptr, 0, nullptr, 0))
-        hr = last_error();
+    /*
+     * HandleWininetError of genuine: a failed revocation check is let through, the certificate errors the filter
+     * may ignore are ignored once they happen, and the request is sent again.
+     */
+    BOOL revocation_ignored = FALSE;
+    for (BOOL again = SUCCEEDED(hr); again;) {
+        again = FALSE;
+        if (body)
+            hr = send_body(transfer->Request, body_data, body_size, operation, progress);
+        else if (!HttpSendRequestW(transfer->Request, nullptr, 0, nullptr, 0))
+            hr = last_error();
+        if (hr == HRESULT_FROM_WIN32(ERROR_INTERNET_SEC_CERT_REV_FAILED) && !revocation_ignored &&
+            !canceled(operation)) {
+            revocation_ignored = TRUE;
+            again = SUCCEEDED(hr = add_security_flags(transfer->Request, SECURITY_FLAG_IGNORE_REVOCATION));
+        } else if (ignorable && !canceled(operation) &&
+                   (hr == HRESULT_FROM_WIN32(ERROR_INTERNET_SEC_CERT_DATE_INVALID) ||
+                    hr == HRESULT_FROM_WIN32(ERROR_INTERNET_SEC_CERT_CN_INVALID) ||
+                    hr == HRESULT_FROM_WIN32(ERROR_INTERNET_INVALID_CA) ||
+                    hr == HRESULT_FROM_WIN32(ERROR_INTERNET_SEC_CERT_ERRORS))) {
+            again = SUCCEEDED(hr = add_security_flags(transfer->Request, ignorable));
+            ignorable = 0;
+        }
+    }
     if (FAILED(hr) && canceled(operation))
         hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
     /* the content is read later, when the send is gone. */
@@ -963,27 +995,27 @@ static HRESULT send_request(SEND *send, WRT_ASYNC *operation, HTTP_PROGRESS *pro
 static const WRT_ASYNC_TYPE g_results[] = {
     [RESULT_RESPONSE] = {L"Windows.Foundation.IAsyncOperationWithProgress`2<Windows.Web.Http.HttpResponseMessage, "
                          L"Windows.Web.Http.HttpProgress>",
-                         &IID_IAsyncOperationWithProgress_Response, WRT_RESULT_OBJECT, TRUE},
+                         &IID_IAsyncOperationWithProgress_Response, WRT_RESULT_OBJECT, TRUE, &IID_Completed_Response, &IID_Progress_Response},
     [RESULT_BUFFER] = {L"Windows.Foundation.IAsyncOperationWithProgress`2<Windows.Storage.Streams.IBuffer, "
                        L"Windows.Web.Http.HttpProgress>",
-                       &IID_IAsyncOperationWithProgress_Buffer_HttpProgress, WRT_RESULT_OBJECT, TRUE},
+                       &IID_IAsyncOperationWithProgress_Buffer_HttpProgress, WRT_RESULT_OBJECT, TRUE, &IID_Completed_Buffer_HP, &IID_Progress_Buffer_HP},
     [RESULT_STREAM] = {L"Windows.Foundation.IAsyncOperationWithProgress`2<Windows.Storage.Streams.IInputStream, "
                        L"Windows.Web.Http.HttpProgress>",
-                       &IID_IAsyncOperationWithProgress_InputStream_HttpProgress, WRT_RESULT_OBJECT, TRUE},
+                       &IID_IAsyncOperationWithProgress_InputStream_HttpProgress, WRT_RESULT_OBJECT, TRUE, &IID_Completed_Stream_HP, &IID_Progress_Stream_HP},
     [RESULT_STRING] = {L"Windows.Foundation.IAsyncOperationWithProgress`2<String, Windows.Web.Http.HttpProgress>",
-                       &IID_IAsyncOperationWithProgress_String_HttpProgress, WRT_RESULT_STRING, TRUE},
+                       &IID_IAsyncOperationWithProgress_String_HttpProgress, WRT_RESULT_STRING, TRUE, &IID_Completed_String_HP, &IID_Progress_String_HP},
     [RESULT_TRY_RESPONSE] = {L"Windows.Foundation.IAsyncOperationWithProgress`2<Windows.Web.Http.HttpRequestResult, "
                              L"Windows.Web.Http.HttpProgress>",
-                             &IID_IAsyncOperationWithProgress_RequestResult, WRT_RESULT_OBJECT, TRUE},
+                             &IID_IAsyncOperationWithProgress_RequestResult, WRT_RESULT_OBJECT, TRUE, &IID_Completed_RequestResult, &IID_Progress_RequestResult},
     [RESULT_TRY_BUFFER] = {L"Windows.Foundation.IAsyncOperationWithProgress`2<Windows.Web.Http.HttpGetBufferResult, "
                            L"Windows.Web.Http.HttpProgress>",
-                           &IID_IAsyncOperationWithProgress_GetBufferResult, WRT_RESULT_OBJECT, TRUE},
+                           &IID_IAsyncOperationWithProgress_GetBufferResult, WRT_RESULT_OBJECT, TRUE, &IID_Completed_GetBufferResult, &IID_Progress_GetBufferResult},
     [RESULT_TRY_STREAM] = {L"Windows.Foundation.IAsyncOperationWithProgress`2<Windows.Web.Http."
                            L"HttpGetInputStreamResult, Windows.Web.Http.HttpProgress>",
-                           &IID_IAsyncOperationWithProgress_GetInputStreamResult, WRT_RESULT_OBJECT, TRUE},
+                           &IID_IAsyncOperationWithProgress_GetInputStreamResult, WRT_RESULT_OBJECT, TRUE, &IID_Completed_GetInputStreamResult, &IID_Progress_GetInputStreamResult},
     [RESULT_TRY_STRING] = {L"Windows.Foundation.IAsyncOperationWithProgress`2<Windows.Web.Http.HttpGetStringResult, "
                            L"Windows.Web.Http.HttpProgress>",
-                           &IID_IAsyncOperationWithProgress_GetStringResult, WRT_RESULT_OBJECT, TRUE},
+                           &IID_IAsyncOperationWithProgress_GetStringResult, WRT_RESULT_OBJECT, TRUE, &IID_Completed_GetStringResult, &IID_Progress_GetStringResult},
 };
 
 const WRT_ASYNC_TYPE *HttpSendOperationType(SEND_RESULT result)
@@ -1098,14 +1130,46 @@ static HRESULT STDMETHODCALLTYPE filter_close(void *This)
     AcquireSRWLockExclusive(&f->Lock);
     HINTERNET session = f->Session;
     f->Session = nullptr;
+    f->Closed = TRUE;
     ReleaseSRWLockExclusive(&f->Lock);
     if (session)
         InternetCloseHandle(session);
     return S_OK;
 }
 
+/* the window the prompts of the filter are owned by. */
+static HRESULT STDMETHODCALLTYPE filter_init_window(void *This, HWND window)
+{
+    FILTER *f = filter_of(This);
+    if (f->Closed)
+        return RO_E_CLOSED_;
+    if (!window)
+        return E_HANDLE;
+    f->Window = window;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE filter_init_core_window(void *This, IUnknown *window)
+{
+    FILTER *f = filter_of(This);
+    if (f->Closed)
+        return RO_E_CLOSED_;
+    if (!window)
+        return E_POINTER;
+    IUnknown *interop = nullptr;
+    HRESULT hr = window->lpVtbl->QueryInterface(window, &IID_ICoreWindowInterop, (void **)&interop);
+    if (SUCCEEDED(hr)) {
+        hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, HWND *))SLOT(interop, 3))(interop, &f->Window);
+        interop->lpVtbl->Release(interop);
+    }
+    return hr;
+}
+
 static const void *const g_http_filter_vtbl[] = {WRT_SLOTS_INSPECTABLE, filter_send};
 static const void *const g_closable_vtbl[] = {WRT_SLOTS_INSPECTABLE, filter_close};
+static const void *const g_init_core_window_vtbl[] = {WRT_SLOTS_INSPECTABLE, filter_init_core_window};
+static const void *const g_init_window_vtbl[] = {(const void *)WrtSlotQuery, (const void *)WrtSlotAddRef,
+                                                  (const void *)WrtSlotRelease, filter_init_window};
 
 static void filter_destroy(WRT_OBJECT *object)
 {
@@ -1122,11 +1186,13 @@ static void filter_destroy(WRT_OBJECT *object)
 }
 
 static const WRT_CLASS g_filter_class = {L"Windows.Web.Http.Filters.HttpBaseProtocolFilter",
-                                         7,
-                                         {&IID_IHttpBaseProtocolFilter, &IID_IHttpBaseProtocolFilter2,
-                                          &IID_IHttpBaseProtocolFilter3, &IID_IHttpBaseProtocolFilter4,
-                                          &IID_IHttpBaseProtocolFilter5, &IID_IHttpFilter, &IID_IClosable},
-                                         0,
+                                         10,
+                                         {&IID_IHttpBaseProtocolFilter, &IID_IWeakReferenceSource,
+                                          &IID_IHttpBaseProtocolFilter2, &IID_IHttpBaseProtocolFilter3,
+                                          &IID_IHttpBaseProtocolFilter4, &IID_IHttpBaseProtocolFilter5,
+                                          &IID_IHttpFilter, &IID_IInitializeWithCoreWindow, &IID_IClosable,
+                                          &IID_IInitializeWithWindow},
+                                         1u << 9,
                                          filter_destroy};
 
 HRESULT HttpFilterNew(FILTER **out)
@@ -1135,8 +1201,9 @@ HRESULT HttpFilterNew(FILTER **out)
     FILTER *f = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*f));
     if (!f)
         return E_OUTOFMEMORY;
-    const void *vtables[] = {g_filter_vtbl,  g_filter2_vtbl,     g_filter3_vtbl, g_filter4_vtbl,
-                             g_filter5_vtbl, g_http_filter_vtbl, g_closable_vtbl};
+    const void *vtables[] = {g_filter_vtbl,      &WrtWeakSourceVtbl,      g_filter2_vtbl,  g_filter3_vtbl,
+                             g_filter4_vtbl,     g_filter5_vtbl,          g_http_filter_vtbl, g_init_core_window_vtbl,
+                             g_closable_vtbl,    g_init_window_vtbl};
     WrtAgileInit(&f->Object, &g_filter_class, vtables);
     InitializeSRWLock(&f->Lock);
     f->AllowAutoRedirect = f->AllowUI = f->AutomaticDecompression = f->UseProxy = TRUE;

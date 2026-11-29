@@ -460,8 +460,9 @@ static void client_destroy(WRT_OBJECT *object)
 
 static const WRT_CLASS g_client_class = {
     L"Windows.Web.Http.HttpClient",
-    5,
-    {&IID_IHttpClient, &IID_IHttpClient2, &IID_IHttpClient3, &IID_IClosable, &IID_IWrtStringable},
+    6,
+    {&IID_IHttpClient, &IID_IWeakReferenceSource, &IID_IHttpClient2, &IID_IHttpClient3, &IID_IWrtStringable,
+     &IID_IClosable},
     0,
     client_destroy};
 
@@ -478,7 +479,8 @@ static HRESULT client_new(IUnknown *filter, void **out)
         http_filter->lpVtbl->Release(http_filter);
         return E_OUTOFMEMORY;
     }
-    const void *vtables[] = {g_client_vtbl, g_client2_vtbl, g_client3_vtbl, g_closable_vtbl, g_string_vtbl};
+    const void *vtables[] = {g_client_vtbl,  &WrtWeakSourceVtbl, g_client2_vtbl,
+                             g_client3_vtbl, g_string_vtbl,       g_closable_vtbl};
     WrtAgileInit(&c->Object, &g_client_class, vtables);
     InitializeSRWLock(&c->Lock);
     c->Filter = http_filter;

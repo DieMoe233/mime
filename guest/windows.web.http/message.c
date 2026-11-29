@@ -359,8 +359,9 @@ static void request_destroy(WRT_OBJECT *object)
 
 static const WRT_CLASS g_request_class = {
     L"Windows.Web.Http.HttpRequestMessage",
-    4,
-    {&IID_IHttpRequestMessage, &IID_IHttpRequestMessage2, &IID_IClosable, &IID_IWrtStringable},
+    5,
+    {&IID_IHttpRequestMessage, &IID_IWeakReferenceSource, &IID_IHttpRequestMessage2, &IID_IWrtStringable,
+     &IID_IClosable},
     0,
     request_destroy};
 
@@ -370,7 +371,8 @@ HRESULT HttpRequestNew(IUnknown *method, IUnknown *uri, REQUEST **out)
     REQUEST *r = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*r));
     if (!r)
         return E_OUTOFMEMORY;
-    const void *vtables[] = {g_request_vtbl, g_request2_vtbl, g_request_closable_vtbl, g_request_string_vtbl};
+    const void *vtables[] = {g_request_vtbl, &WrtWeakSourceVtbl, g_request2_vtbl, g_request_string_vtbl,
+                             g_request_closable_vtbl};
     WrtAgileInit(&r->Object, &g_request_class, vtables);
     InitializeSRWLock(&r->Lock);
     HRESULT hr = HttpHeadersNew(HEADERS_REQUEST, &r->Headers);
@@ -677,8 +679,9 @@ static void response_destroy(WRT_OBJECT *object)
 }
 
 static const WRT_CLASS g_response_class = {L"Windows.Web.Http.HttpResponseMessage",
-                                           3,
-                                           {&IID_IHttpResponseMessage, &IID_IClosable, &IID_IWrtStringable},
+                                           4,
+                                           {&IID_IHttpResponseMessage, &IID_IWeakReferenceSource, &IID_IWrtStringable,
+                                            &IID_IClosable},
                                            0,
                                            response_destroy};
 
@@ -688,7 +691,7 @@ HRESULT HttpResponseNew(UINT32 status, RESPONSE **out)
     RESPONSE *r = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*r));
     if (!r)
         return E_OUTOFMEMORY;
-    const void *vtables[] = {g_response_vtbl, g_response_closable_vtbl, g_response_string_vtbl};
+    const void *vtables[] = {g_response_vtbl, &WrtWeakSourceVtbl, g_response_string_vtbl, g_response_closable_vtbl};
     WrtAgileInit(&r->Object, &g_response_class, vtables);
     InitializeSRWLock(&r->Lock);
     r->Status = status;

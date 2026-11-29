@@ -162,8 +162,9 @@ static void cookie_destroy(WRT_OBJECT *object)
     HeapFree(GetProcessHeap(), 0, c);
 }
 
-static const WRT_CLASS g_cookie_class = {L"Windows.Web.Http.HttpCookie", 2, {&IID_IHttpCookie, &IID_IWrtStringable},
-                                         0, cookie_destroy};
+static const WRT_CLASS g_cookie_class = {
+    L"Windows.Web.Http.HttpCookie", 3, {&IID_IHttpCookie, &IID_IWeakReferenceSource, &IID_IWrtStringable}, 0,
+    cookie_destroy};
 
 static HRESULT cookie_new(const WCHAR *name, SIZE_T n, const WCHAR *domain, SIZE_T d, const WCHAR *path, SIZE_T p,
                           COOKIE **out)
@@ -172,7 +173,7 @@ static HRESULT cookie_new(const WCHAR *name, SIZE_T n, const WCHAR *domain, SIZE
     COOKIE *c = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*c));
     if (!c)
         return E_OUTOFMEMORY;
-    const void *vtables[] = {g_cookie_vtbl, g_cookie_string_vtbl};
+    const void *vtables[] = {g_cookie_vtbl, &WrtWeakSourceVtbl, g_cookie_string_vtbl};
     WrtAgileInit(&c->Object, &g_cookie_class, vtables);
     InitializeSRWLock(&c->Lock);
     HRESULT hr = HttpString(name, n, &c->Name);
@@ -589,15 +590,15 @@ static void manager_destroy(WRT_OBJECT *object)
     HeapFree(GetProcessHeap(), 0, object);
 }
 
-static const WRT_CLASS g_manager_class = {L"Windows.Web.Http.HttpCookieManager", 1,
-                                          {&IID_IHttpCookieManager}, 0, manager_destroy};
+static const WRT_CLASS g_manager_class = {L"Windows.Web.Http.HttpCookieManager", 2,
+                                          {&IID_IHttpCookieManager, &IID_IWeakReferenceSource}, 0, manager_destroy};
 
 HRESULT HttpCookieManagerNew(void **out)
 {
     WRT_AGILE *m = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*m));
     if (!m)
         return E_OUTOFMEMORY;
-    const void *vtables[] = {g_manager_vtbl};
+    const void *vtables[] = {g_manager_vtbl, &WrtWeakSourceVtbl};
     WrtAgileInit(m, &g_manager_class, vtables);
     *out = WrtAgileIface(m);
     return S_OK;

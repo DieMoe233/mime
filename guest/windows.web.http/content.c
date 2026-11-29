@@ -42,18 +42,18 @@ struct CONTENT {
 
 static const WRT_ASYNC_TYPE g_uint64_op = {
     L"Windows.Foundation.IAsyncOperationWithProgress`2<UInt64, UInt64>", &IID_IAsyncOperationWithProgress_UInt64_UInt64,
-    WRT_RESULT_UINT64, TRUE};
+    WRT_RESULT_UINT64, TRUE, &IID_Completed_U64_U64, &IID_Progress_U64_U64};
 static const WRT_ASYNC_TYPE g_buffer_op = {
     L"Windows.Foundation.IAsyncOperationWithProgress`2<Windows.Storage.Streams.IBuffer, UInt64>",
-    &IID_IAsyncOperationWithProgress_Buffer_UInt64, WRT_RESULT_OBJECT, TRUE};
+    &IID_IAsyncOperationWithProgress_Buffer_UInt64, WRT_RESULT_OBJECT, TRUE, &IID_Completed_Buffer_U64, &IID_Progress_Buffer_U64};
 static const WRT_ASYNC_TYPE g_stream_op = {
     L"Windows.Foundation.IAsyncOperationWithProgress`2<Windows.Storage.Streams.IInputStream, UInt64>",
-    &IID_IAsyncOperationWithProgress_InputStream_UInt64, WRT_RESULT_OBJECT, TRUE};
+    &IID_IAsyncOperationWithProgress_InputStream_UInt64, WRT_RESULT_OBJECT, TRUE, &IID_Completed_Stream_U64, &IID_Progress_Stream_U64};
 static const WRT_ASYNC_TYPE g_string_op = {L"Windows.Foundation.IAsyncOperationWithProgress`2<String, UInt64>",
-                                           &IID_IAsyncOperationWithProgress_String_UInt64, WRT_RESULT_STRING, TRUE};
+                                           &IID_IAsyncOperationWithProgress_String_UInt64, WRT_RESULT_STRING, TRUE, &IID_Completed_String_U64, &IID_Progress_String_U64};
 static const WRT_ASYNC_TYPE g_read_op = {
     L"Windows.Foundation.IAsyncOperationWithProgress`2<Windows.Storage.Streams.IBuffer, UInt32>",
-    &IID_IAsyncOperationWithProgress_Buffer_UInt32, WRT_RESULT_OBJECT, TRUE};
+    &IID_IAsyncOperationWithProgress_Buffer_UInt32, WRT_RESULT_OBJECT, TRUE, &IID_Completed_Buffer_U32, &IID_Progress_Buffer_U32};
 
 static CONTENT *content_of(void *iface)
 {
@@ -1038,23 +1038,24 @@ static void content_destroy(WRT_OBJECT *object)
     HeapFree(GetProcessHeap(), 0, c);
 }
 
-#define CONTENT_IIDS &IID_IHttpContent, &IID_IClosable, &IID_IWrtStringable
+/*
+ * the interfaces in the order GetIids of genuine gives them, IHttpContent twice as WRL lists it: once for the class
+ * and once for the base it implements. a multipart content starts with its own interface.
+ */
+#define CONTENT_IIDS &IID_IHttpContent, &IID_IWeakReferenceSource, &IID_IHttpContent, &IID_IWrtStringable, &IID_IClosable
+#define MULTIPART_IIDS(own)                                                                                          \
+    own, &IID_IWeakReferenceSource, &IID_IHttpContent, &IID_IIterable_IHttpContent, &IID_IHttpContent,              \
+        &IID_IWrtStringable, &IID_IClosable
 static const WRT_CLASS g_classes[] = {
-    [KIND_RESPONSE] = {L"Windows.Web.Http.HttpStreamContent", 3, {CONTENT_IIDS}, 0, content_destroy},
-    [KIND_STRING] = {L"Windows.Web.Http.HttpStringContent", 3, {CONTENT_IIDS}, 0, content_destroy},
-    [KIND_BUFFER] = {L"Windows.Web.Http.HttpBufferContent", 3, {CONTENT_IIDS}, 0, content_destroy},
-    [KIND_STREAM] = {L"Windows.Web.Http.HttpStreamContent", 3, {CONTENT_IIDS}, 0, content_destroy},
-    [KIND_FORM] = {L"Windows.Web.Http.HttpFormUrlEncodedContent", 3, {CONTENT_IIDS}, 0, content_destroy},
-    [KIND_MULTIPART] = {L"Windows.Web.Http.HttpMultipartContent",
-                        5,
-                        {CONTENT_IIDS, &IID_IHttpMultipartContent, &IID_IIterable_IHttpContent},
-                        0,
+    [KIND_RESPONSE] = {L"Windows.Web.Http.HttpStreamContent", 5, {CONTENT_IIDS}, 0, content_destroy},
+    [KIND_STRING] = {L"Windows.Web.Http.HttpStringContent", 5, {CONTENT_IIDS}, 0, content_destroy},
+    [KIND_BUFFER] = {L"Windows.Web.Http.HttpBufferContent", 5, {CONTENT_IIDS}, 0, content_destroy},
+    [KIND_STREAM] = {L"Windows.Web.Http.HttpStreamContent", 5, {CONTENT_IIDS}, 0, content_destroy},
+    [KIND_FORM] = {L"Windows.Web.Http.HttpFormUrlEncodedContent", 5, {CONTENT_IIDS}, 0, content_destroy},
+    [KIND_MULTIPART] = {L"Windows.Web.Http.HttpMultipartContent", 7, {MULTIPART_IIDS(&IID_IHttpMultipartContent)}, 0,
                         content_destroy},
-    [KIND_FORM_DATA] = {L"Windows.Web.Http.HttpMultipartFormDataContent",
-                        5,
-                        {CONTENT_IIDS, &IID_IHttpMultipartFormDataContent, &IID_IIterable_IHttpContent},
-                        0,
-                        content_destroy},
+    [KIND_FORM_DATA] = {L"Windows.Web.Http.HttpMultipartFormDataContent", 7,
+                        {MULTIPART_IIDS(&IID_IHttpMultipartFormDataContent)}, 0, content_destroy},
 };
 
 static HRESULT content_new(CONTENT_KIND kind, CONTENT **out)
@@ -1063,8 +1064,12 @@ static HRESULT content_new(CONTENT_KIND kind, CONTENT **out)
     CONTENT *c = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*c));
     if (!c)
         return E_OUTOFMEMORY;
-    const void *vtables[] = {g_content_vtbl, g_content_closable_vtbl, g_content_string_vtbl,
-                             kind == KIND_FORM_DATA ? g_form_data_vtbl : g_multipart_vtbl, g_parts_vtbl};
+    const void *multipart = kind == KIND_FORM_DATA ? g_form_data_vtbl : g_multipart_vtbl;
+    const void *plain[] = {g_content_vtbl, &WrtWeakSourceVtbl, g_content_vtbl, g_content_string_vtbl,
+                           g_content_closable_vtbl};
+    const void *parts[] = {multipart,     &WrtWeakSourceVtbl,    g_content_vtbl,         g_parts_vtbl,
+                           g_content_vtbl, g_content_string_vtbl, g_content_closable_vtbl};
+    const void *const *vtables = kind == KIND_MULTIPART || kind == KIND_FORM_DATA ? parts : plain;
     WrtAgileInit(&c->Object, &g_classes[kind], vtables);
     InitializeCriticalSection(&c->Lock);
     InitializeSRWLock(&c->TransferLock);
@@ -1091,8 +1096,11 @@ HRESULT HttpContentNew(TRANSFER *transfer, CONTENT **out)
     return S_OK;
 }
 
+/* IHttpContent of a content, which a multipart content has after its own interface. */
 IInspectable *HttpContentIface(CONTENT *c)
 {
+    if (c->Kind == KIND_MULTIPART || c->Kind == KIND_FORM_DATA)
+        return (IInspectable *)&c->Object.Base.Ifaces[2];
     return WrtAgileIface(&c->Object);
 }
 
@@ -1147,7 +1155,7 @@ static HRESULT finish_new(CONTENT *c, HRESULT hr, void **out)
         HttpRelease(HttpContentIface(c));
         return hr;
     }
-    *out = HttpContentIface(c);
+    *out = WrtAgileIface(&c->Object);
     return S_OK;
 }
 
@@ -1345,11 +1353,11 @@ static HRESULT STDMETHODCALLTYPE form_create(void *This, IUnknown *pairs, void *
     *out = nullptr;
     if (!pairs)
         return E_INVALIDARG;
-    IUnknown *iterable = nullptr, *it = nullptr;
-    HRESULT hr = pairs->lpVtbl->QueryInterface(pairs, &IID_IIterable_Pair_String_String, (void **)&iterable);
-    if (FAILED(hr))
-        return hr;
-    CONTENT *c;
+    /* RuntimeClassInitialize of genuine takes the argument as the IIterable it is declared as, without asking for it. */
+    IUnknown *iterable = pairs, *it = nullptr;
+    iterable->lpVtbl->AddRef(iterable);
+    HRESULT hr;
+    CONTENT *c = nullptr;
     hr = content_new(KIND_FORM, &c);
     if (SUCCEEDED(hr))
         hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, IUnknown **))SLOT(iterable, 6))(iterable, &it);
