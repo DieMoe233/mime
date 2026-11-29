@@ -383,14 +383,20 @@ NTSTATUS NTAPI NtSetInformationWorkerFactory(HANDLE handle, ULONG klass, PVOID i
     case 5:
         factory->ThreadMaximum = number;
         break;
-    case 9: /* a worker is asked for */
+    case 9:
+        /*
+         * the goal of the pool, as NtSetInformationWorkerFactory of ntoskrnl 26300 takes it: 1 asks for a worker now,
+         * made by the caller while the workers and the pending ones stay under the maximum, whether others wait or
+         * start; 2 and 3 tell of a worker that leaves its work, which makes none.
+         */
         if (!number) {
             status = STATUS_UNSUCCESSFUL;
             break;
         }
-        if (!factory->Waiting && !factory->Starting)
+        if (number == 1) {
             factory->Requests++;
-        check = TRUE;
+            check = TRUE;
+        }
         break;
     case 10:
         factory->StackReserve = value[0];
