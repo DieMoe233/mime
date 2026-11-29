@@ -313,8 +313,10 @@ WINCRYPTNETAPI BOOL WINAPI CertDllVerifyRevocation(DWORD dwEncodingType, DWORD d
     }
     BOOL valid_time = TRUE;
     crl = stored_crl(&s, urls, para.hCrlStore, TRUE);
+    /* MicrosoftCertDllVerifyRevocation of windows: without a place to fetch from, the check is offline, or the cache has no answer. */
     if (!crl && !urls) {
-        error = (DWORD)CRYPT_E_NO_REVOCATION_CHECK;
+        error = (dwFlags & CERT_VERIFY_CACHE_ONLY_BASED_REVOCATION) ? (DWORD)CRYPT_E_NOT_IN_REVOCATION_DATABASE
+                                                                     : (DWORD)CRYPT_E_REVOCATION_OFFLINE;
         goto done;
     }
     if (!crl && !(dwFlags & CERT_VERIFY_CACHE_ONLY_BASED_REVOCATION)) {

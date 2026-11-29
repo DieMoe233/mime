@@ -315,6 +315,30 @@ static BOOL authority_key_id(PCCERT_CONTEXT cert, BYTE *id, DWORD *size)
     return ok;
 }
 
+/* an authority key identifier naming the issuer of the issuer and its serial matches it exactly. */
+static BOOL exact_issuer(PCCERT_CONTEXT subject, PCCERT_CONTEXT issuer)
+{
+    const CERT_INFO *info = subject->pCertInfo;
+    PCERT_EXTENSION ext = CertFindExtension(szOID_AUTHORITY_KEY_IDENTIFIER2, info->cExtension, info->rgExtension);
+    if (!ext)
+        return FALSE;
+    DWORD n;
+    CERT_AUTHORITY_KEY_ID2_INFO *aki = CrDecodeAlloc(X509_AUTHORITY_KEY_ID2, ext->Value.pbData, ext->Value.cbData, 0, &n);
+    if (!aki)
+        return FALSE;
+    BOOL exact = FALSE;
+    if (aki->AuthorityCertSerialNumber.cbData &&
+        CertCompareIntegerBlob(&aki->AuthorityCertSerialNumber, &issuer->pCertInfo->SerialNumber))
+        for (DWORD i = 0; i < aki->AuthorityCertIssuer.cAltEntry && !exact; i++) {
+            CERT_ALT_NAME_ENTRY *entry = &aki->AuthorityCertIssuer.rgAltEntry[i];
+            exact = entry->dwAltNameChoice == CERT_ALT_NAME_DIRECTORY_NAME &&
+                    CertCompareCertificateName(X509_ASN_ENCODING, &entry->DirectoryName,
+                                               &issuer->pCertInfo->Issuer);
+        }
+    CrFree(aki);
+    return exact;
+}
+
 /* unsupported signature algorithms must fail chain verification. */
 static DWORD check_signature(PCCERT_CONTEXT subject, PCCERT_CONTEXT issuer)
 {
@@ -376,6 +400,8 @@ static PCCERT_CONTEXT find_issuer(HCERTSTORE store, cr_engine *engine, PCCERT_CO
                 score += 4;
                 status = CERT_TRUST_HAS_KEY_MATCH_ISSUER;
             }
+            if (exact_issuer(subject, candidate))
+                status = CERT_TRUST_HAS_EXACT_MATCH_ISSUER;
         }
         if (!check_signature(subject, candidate))
             score += 8;
@@ -494,7 +520,15 @@ static DWORD build(cr_engine *engine, PCCERT_CONTEXT cert, const FILETIME *time,
         PCCERT_CONTEXT cur = certs[count - 1];
         if (CrIsSelfIssued(cur)) {
             DWORD error = check_signature(cur, cur);
-            infos[count - 1] |= CERT_TRUST_HAS_NAME_MATCH_ISSUER | CERT_TRUST_HAS_PREFERRED_ISSUER;
+            /* measured on windows 11: a root tells how its own key identifier names it, as an issuer would. */
+            BYTE want[CR_MAX_HASH], id[CR_MAX_HASH];
+            DWORD want_size = 0, size = 0;
+            DWORD match = exact_issuer(cur, cur) ? CERT_TRUST_HAS_EXACT_MATCH_ISSUER
+                          : authority_key_id(cur, want, &want_size) && key_id_of(cur, id, &size) && size == want_size &&
+                                    !memcmp(id, want, size)
+                              ? CERT_TRUST_HAS_KEY_MATCH_ISSUER
+                              : CERT_TRUST_HAS_NAME_MATCH_ISSUER;
+            infos[count - 1] |= match | CERT_TRUST_HAS_PREFERRED_ISSUER;
             if (!error)
                 infos[count - 1] |= CERT_TRUST_IS_SELF_SIGNED;
             else
@@ -794,6 +828,9 @@ static BOOL first_error(PCCERT_CHAIN_CONTEXT chain, DWORD mask, LONG *chain_inde
  * an unknown revocation status counts unless the flag of its element's place ignores it: the end certificate, a
  * root, or an authority between them. an element that was offline wins over one where no check was possible.
  */
+/* measured on windows 11: SECURITY_FLAG_IGNORE_REVOCATION of the ssl policy lets an unknown status pass, not an offline one. */
+#define SSL_IGNORE_REVOCATION 0x40000000
+
 static DWORD revocation_policy(PCCERT_CHAIN_CONTEXT chain, DWORD flags, LONG *chain_index, LONG *element_index)
 {
     if ((flags & CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS) == CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS)
@@ -811,6 +848,8 @@ static DWORD revocation_policy(PCCERT_CHAIN_CONTEXT chain, DWORD flags, LONG *ch
                            : c ? CERT_CHAIN_POLICY_IGNORE_CTL_SIGNER_REV_UNKNOWN_FLAG
                                : CERT_CHAIN_POLICY_IGNORE_END_REV_UNKNOWN_FLAG;
             if (flags & ignore)
+                continue;
+            if ((flags & SSL_IGNORE_REVOCATION) && !(element->TrustStatus.dwErrorStatus & CERT_TRUST_IS_OFFLINE_REVOCATION))
                 continue;
             DWORD result = element->pRevocationInfo &&
                                    element->pRevocationInfo->dwRevocationResult == (DWORD)CRYPT_E_NO_REVOCATION_CHECK
@@ -946,7 +985,7 @@ BOOL WINAPI CertVerifyCertificateChainPolicy(LPCSTR pszPolicyOID, PCCERT_CHAIN_C
         if (checks & SECURITY_FLAG_IGNORE_WRONG_USAGE)
             flags |= CERT_CHAIN_POLICY_IGNORE_WRONG_USAGE_FLAG;
         if (checks & SECURITY_FLAG_IGNORE_REVOCATION)
-            flags |= CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS;
+            flags |= SSL_IGNORE_REVOCATION;
         error = base_policy(pChainContext, flags, &chain_index, &element_index);
         if (!error && ssl && ssl->pwszServerName && ssl->pwszServerName[0] &&
             ssl->dwAuthType != AUTHTYPE_CLIENT && !(checks & SECURITY_FLAG_IGNORE_CERT_CN_INVALID) &&
