@@ -2199,6 +2199,15 @@ static void execute_one(Exec *ex, uint8_t op)
         gs->instruct_control = (gs->instruct_control & ~bit) | (uint32_t)value;
         return;
     }
+    case 0x91: {
+        /* itrp_GETVARIATION: the place of the instance on each axis as 2.14, zeros at the default, for a font with axes. */
+        const MimeTtfFont *font = ex->h->font;
+        if (!font->var_axes)
+            break;
+        for (uint32_t a = 0; a < font->var_axes; a++)
+            push(ex, font->varied ? font->var_coords[a] >> 2 : 0);
+        return;
+    }
     default:
         break;
     }
@@ -2585,7 +2594,7 @@ static void phantom_points(const MimeTtfHinter *h, uint16_t glyph, MimeTtfTable 
 {
     const MimeTtfFont *f = h->font;
     int adv, lsb;
-    mime_ttf_glyph_hmetrics(f, glyph, &adv, &lsb);
+    mime_ttf_hmtx(f, glyph, &adv, &lsb);
     int xmin = 0, ymax = 0;
     if (gd.size >= 10) {
         xmin = (int16_t)be16(gd.data + 2);
@@ -2622,6 +2631,25 @@ static void phantom_points(const MimeTtfHinter *h, uint16_t glyph, MimeTtfTable 
     }
     g->orus[n + 2] = (V2){adv >> 1, ymax + tsb};
     g->orus[n + 3] = (V2){adv >> 1, ymax + tsb - vadv};
+}
+
+/* the points and the phantom points of a glyph of a varied font move by the deltas of its instance. */
+static void vary_points(const MimeTtfHinter *h, uint16_t glyph, HGlyph *g)
+{
+    if (!h->font->varied)
+        return;
+    uint32_t total = g->n + 4;
+    int32_t *d = halloc(h, (size_t)total * 2 * sizeof(int32_t));
+    if (!d)
+        return;
+    if (mime_ttf_var_deltas(h->font, glyph, total, &g->orus[0].x, g->ends, g->contours, d)) {
+        for (uint32_t i = 0; i < total; i++) {
+            g->orus[i].x += d[2 * i];
+            g->orus[i].y += d[2 * i + 1];
+        }
+        g->adv_fu = g->orus[g->n + 1].x - g->orus[g->n].x;
+    }
+    mime_free(&h->alloc, d);
 }
 
 /* the side bearing points go to a sixteenth of a pixel along x with cleartype and to the pixel without. */
@@ -2663,6 +2691,7 @@ static bool load_simple(const MimeTtfHinter *h, uint16_t glyph, MimeTtfTable gd,
         if (!hglyph_alloc(h, out, 0, 0))
             return false;
         phantom_points(h, glyph, gd, out, false);
+        vary_points(h, glyph, out);
         scale_and_round_phantoms(h, out, false);
         return true;
     }
@@ -2735,6 +2764,8 @@ static bool load_simple(const MimeTtfHinter *h, uint16_t glyph, MimeTtfTable gd,
         }
         out->orus[i].y = y;
     }
+    phantom_points(h, glyph, gd, out, true);
+    vary_points(h, glyph, out);
     for (uint32_t i = 0; i < points; i++) {
         out->tag[i] = fl[i] & TAG_ON;
         out->on[i] = fl[i] & 1;
@@ -2742,7 +2773,6 @@ static bool load_simple(const MimeTtfHinter *h, uint16_t glyph, MimeTtfTable gd,
         out->org[i].y = scale_fu_y(h, out->orus[i].y);
         out->pts[i] = out->org[i];
     }
-    phantom_points(h, glyph, gd, out, true);
     scale_and_round_phantoms(h, out, false);
     Code prog = {gd.data + ins_off + 2, ins_len};
     if (hint && ins_off + 2 + ins_len <= gd.size)
@@ -2766,6 +2796,8 @@ static bool load_composite(const MimeTtfHinter *h, uint16_t glyph, MimeTtfTable 
     memset(parts, 0, sizeof(Part) * MAX_PARTS);
     uint32_t nparts = 0, total_points = 0, total_contours = 0;
     bool ok = false;
+    uint32_t moved_count = 0;
+    int32_t *moved = mime_ttf_var_composite(h->font, glyph, gd, &moved_count);
     uint64_t off = 10;
     uint32_t flags;
     int32_t metrics_from = -1;
@@ -2836,6 +2868,10 @@ static bool load_composite(const MimeTtfHinter *h, uint16_t glyph, MimeTtfTable 
         if (flags & 0x200)
             metrics_from = (int32_t)nparts;
         if (flags & 2) {
+            if (moved && nparts < moved_count) {
+                a1 += moved[2 * nparts];
+                a2 += moved[2 * nparts + 1];
+            }
             int32_t dx = scale_fu_x(h, a1), dy = scale_fu_y(h, a2);
             /* an offset that scales with the component is made larger by the larger entry of each row of the matrix. */
             if ((flags & 0x800) && !(flags & 0x1000) && transformed) {
@@ -2897,6 +2933,13 @@ static bool load_composite(const MimeTtfHinter *h, uint16_t glyph, MimeTtfTable 
         }
         /* the composite's own phantom points, or those of the component that asked to be used. */
         phantom_points(h, glyph, gd, out, true);
+        if (moved) {
+            for (uint32_t i = 0; i < 4; i++) {
+                out->orus[out->n + i].x += moved[2 * (moved_count + i)];
+                out->orus[out->n + i].y += moved[2 * (moved_count + i) + 1];
+            }
+            out->adv_fu = out->orus[out->n + 1].x - out->orus[out->n].x;
+        }
         scale_and_round_phantoms(h, out, true);
         if (metrics_from >= 0) {
             HGlyph *mg = &parts[metrics_from].g;
@@ -2926,6 +2969,8 @@ done:
     for (uint32_t k = 0; k <= nparts && k < MAX_PARTS; k++)
         hglyph_free(h, &parts[k].g);
     mime_free(&h->alloc, parts);
+    if (moved)
+        mime_free(&h->font->var_alloc, moved);
     return ok;
 }
 

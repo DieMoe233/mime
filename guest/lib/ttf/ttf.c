@@ -211,6 +211,10 @@ bool mime_ttf_open(MimeTtfFont *font, const void *data, size_t size, unsigned fa
         case TAG('g', 'a', 's', 'p'): font->gasp = t; break;
         case TAG('v', 'h', 'e', 'a'): font->vhea = t; break;
         case TAG('v', 'm', 't', 'x'): font->vmtx = t; break;
+        case TAG('f', 'v', 'a', 'r'): font->fvar = t; break;
+        case TAG('a', 'v', 'a', 'r'): font->avar = t; break;
+        case TAG('g', 'v', 'a', 'r'): font->gvar = t; break;
+        case TAG('H', 'V', 'A', 'R'): font->hvar = t; break;
         default: break;
         }
     }
@@ -331,6 +335,13 @@ uint16_t mime_ttf_glyph_index(const MimeTtfFont *font, uint32_t codepoint)
 }
 
 void mime_ttf_glyph_hmetrics(const MimeTtfFont *font, uint16_t glyph, int *advance, int *left_bearing)
+{
+    mime_ttf_hmtx(font, glyph, advance, left_bearing);
+    if (font && font->varied && advance && glyph < font->num_glyphs)
+        *advance += mime_ttf_var_advance(font, glyph);
+}
+
+void mime_ttf_hmtx(const MimeTtfFont *font, uint16_t glyph, int *advance, int *left_bearing)
 {
     int adv = 0, lsb = 0;
     if (font && font->num_hmetrics && glyph < font->num_glyphs) {
@@ -739,7 +750,55 @@ static void capture_end(void *ctx)
 
 static bool walk_glyph(const Walk *w, uint16_t glyph, const Xform *m, unsigned depth, uint32_t component_limit);
 
-static bool walk_simple(const Walk *w, MimeTtfTable g, uint32_t contours, const Xform *m)
+/* the deltas of the points of a simple glyph of a varied font, null when it has none. */
+static int32_t *simple_deltas(const MimeTtfFont *font, uint16_t glyph, MimeTtfTable g, uint64_t p, uint64_t px, uint64_t py,
+                              uint32_t points, uint32_t contours)
+{
+    size_t total = (size_t)points + 4;
+    int32_t *block = mime_alloc(&font->var_alloc, total * 4 * sizeof(int32_t) + contours * sizeof(uint16_t));
+    if (!block)
+        return nullptr;
+    int32_t *xy = block + 2 * total;
+    uint16_t *ends = (uint16_t *)(xy + 2 * total);
+    for (uint32_t i = 0; i < contours; i++)
+        ends[i] = u16(g, 10 + 2ull * i);
+    uint8_t fl = 0;
+    uint32_t repeat = 0;
+    int32_t x = 0, y = 0;
+    for (uint32_t i = 0; i < points; i++) {
+        if (repeat) {
+            repeat--;
+        } else {
+            fl = g.data[p++];
+            if (fl & 8)
+                repeat = g.data[p++];
+        }
+        if (fl & 2) {
+            int v = g.data[px++];
+            x += (fl & 16) ? v : -v;
+        } else if (!(fl & 16)) {
+            x += (int16_t)((g.data[px] << 8) | g.data[px + 1]);
+            px += 2;
+        }
+        if (fl & 4) {
+            int v = g.data[py++];
+            y += (fl & 32) ? v : -v;
+        } else if (!(fl & 32)) {
+            y += (int16_t)((g.data[py] << 8) | g.data[py + 1]);
+            py += 2;
+        }
+        xy[2 * i] = x;
+        xy[2 * i + 1] = y;
+    }
+    __builtin_memset(xy + 2 * points, 0, 8 * sizeof(int32_t));
+    if (!mime_ttf_var_deltas(font, glyph, (uint32_t)total, xy, ends, contours, block)) {
+        mime_free(&font->var_alloc, block);
+        return nullptr;
+    }
+    return block;
+}
+
+static bool walk_simple(const Walk *w, uint16_t glyph, MimeTtfTable g, uint32_t contours, const Xform *m)
 {
     if (contours == 0)
         return true;
@@ -782,6 +841,8 @@ static bool walk_simple(const Walk *w, MimeTtfTable g, uint32_t contours, const 
     if (!has(g, py, y_bytes))
         return false;
 
+    /* a varied font needs every point before the first one goes out: its deltas are worked out over the contours. */
+    int32_t *varied = w->font->varied ? simple_deltas(w->font, glyph, g, flags, px, py, points, contours) : nullptr;
     p = flags;
     uint8_t fl = 0;
     uint32_t repeat = 0;
@@ -810,7 +871,7 @@ static bool walk_simple(const Walk *w, MimeTtfTable g, uint32_t contours, const 
             y += (int16_t)((g.data[py] << 8) | g.data[py + 1]);
             py += 2;
         }
-        float fx = (float)x, fy = (float)y;
+        float fx = (float)(x + (varied ? varied[2 * i] : 0)), fy = (float)(y + (varied ? varied[2 * i + 1] : 0));
         w->sink->point(w->sink->ctx, m->a * fx + m->c * fy + m->e, m->b * fx + m->d * fy + m->f, fl & 1);
         if (i == next_end) {
             w->sink->end(w->sink->ctx);
@@ -818,6 +879,8 @@ static bool walk_simple(const Walk *w, MimeTtfTable g, uint32_t contours, const 
                 next_end = u16(g, ends + 2ull * contour);
         }
     }
+    if (varied)
+        mime_free(&w->font->var_alloc, varied);
     return true;
 }
 
@@ -846,25 +909,27 @@ static bool walk_composite(const Walk *w, uint16_t self, MimeTtfTable g, const X
         return false;
     uint64_t off = 10;
     uint16_t flags;
-    uint32_t index = 0;
+    uint32_t index = 0, moved_count = 0;
+    int32_t *moved = mime_ttf_var_composite(w->font, self, g, &moved_count);
+    bool ok = false;
     do {
         if (index >= component_limit)
             break;
         if (!has(g, off, 4))
-            return false;
+            goto out;
         flags = u16(g, off);
         uint16_t child = u16(g, off + 2);
         off += 4;
         int32_t arg1, arg2;
         if (flags & 0x0001) {
             if (!has(g, off, 4))
-                return false;
+                goto out;
             arg1 = (flags & 0x0002) ? s16(g, off) : u16(g, off);
             arg2 = (flags & 0x0002) ? s16(g, off + 2) : u16(g, off + 2);
             off += 4;
         } else {
             if (!has(g, off, 2))
-                return false;
+                goto out;
             arg1 = (flags & 0x0002) ? (int8_t)u8(g, off) : u8(g, off);
             arg2 = (flags & 0x0002) ? (int8_t)u8(g, off + 1) : u8(g, off + 1);
             off += 2;
@@ -872,18 +937,18 @@ static bool walk_composite(const Walk *w, uint16_t self, MimeTtfTable g, const X
         Xform local = {1, 0, 0, 1, 0, 0};
         if (flags & 0x0008) {
             if (!has(g, off, 2))
-                return false;
+                goto out;
             local.a = local.d = f2dot14(g, off);
             off += 2;
         } else if (flags & 0x0040) {
             if (!has(g, off, 4))
-                return false;
+                goto out;
             local.a = f2dot14(g, off);
             local.d = f2dot14(g, off + 2);
             off += 4;
         } else if (flags & 0x0080) {
             if (!has(g, off, 8))
-                return false;
+                goto out;
             local.a = f2dot14(g, off);
             local.b = f2dot14(g, off + 2);
             local.c = f2dot14(g, off + 4);
@@ -892,6 +957,10 @@ static bool walk_composite(const Walk *w, uint16_t self, MimeTtfTable g, const X
         }
 
         if (flags & 0x0002) {
+            if (moved && index < moved_count) {
+                arg1 += moved[2 * index];
+                arg2 += moved[2 * index + 1];
+            }
             float dx = (float)arg1, dy = (float)arg2;
             if ((flags & 0x0800) && !(flags & 0x1000)) {
                 local.e = local.a * dx + local.c * dy;
@@ -906,7 +975,7 @@ static bool walk_composite(const Walk *w, uint16_t self, MimeTtfTable g, const X
             float px, py, cx, cy;
             if (!find_point(w, self, &identity, depth + 1, index, (uint32_t)arg1, &px, &py) ||
                 !find_point(w, child, &local, depth + 1, 0xffffffffu, (uint32_t)arg2, &cx, &cy))
-                return false;
+                goto out;
             local.e = px - cx;
             local.f = py - cy;
         }
@@ -919,10 +988,14 @@ static bool walk_composite(const Walk *w, uint16_t self, MimeTtfTable g, const X
         total.e = m->a * local.e + m->c * local.f + m->e;
         total.f = m->b * local.e + m->d * local.f + m->f;
         if (!walk_glyph(w, child, &total, depth + 1, 0xffffffffu))
-            return false;
+            goto out;
         index++;
     } while (flags & 0x0020);
-    return true;
+    ok = true;
+out:
+    if (moved)
+        mime_free(&w->font->var_alloc, moved);
+    return ok;
 }
 
 static bool walk_glyph(const Walk *w, uint16_t glyph, const Xform *m, unsigned depth, uint32_t component_limit)
@@ -939,7 +1012,7 @@ static bool walk_glyph(const Walk *w, uint16_t glyph, const Xform *m, unsigned d
         return false;
     int contours = s16(g, 0);
     if (contours >= 0)
-        return walk_simple(w, g, (uint32_t)contours, m);
+        return walk_simple(w, glyph, g, (uint32_t)contours, m);
     return walk_composite(w, glyph, g, m, depth, component_limit);
 }
 

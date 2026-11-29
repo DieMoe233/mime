@@ -16,6 +16,8 @@
 
 #include "../alloc.h"
 
+#define MIME_TTF_MAX_AXES 8
+
 typedef struct MimeTtfTable {
     const uint8_t *data;
     uint32_t size;
@@ -27,6 +29,7 @@ typedef struct MimeTtfFont {
     size_t size;
     MimeTtfTable head, hhea, hmtx, maxp, loca, glyf, cmap, kern, os2, name, post;
     MimeTtfTable fpgm, prep, cvt, hdmx, ltsh, vdmx, gasp, vhea, vmtx;
+    MimeTtfTable fvar, avar, gvar, hvar;
     MimeTtfTable cmap_sub;
     MimeTtfTable kern_pairs;
     uint32_t kern_count;
@@ -37,7 +40,19 @@ typedef struct MimeTtfFont {
     uint16_t num_hmetrics;
     uint16_t units_per_em;
     int16_t loca_format;
+    /* the instance chosen of a variable font: the place on each axis from -1 to 1 in 16.16, none when not varied. */
+    bool varied;
+    uint16_t var_axes;
+    int32_t var_coords[MIME_TTF_MAX_AXES];
+    MimeAllocator var_alloc;
 } MimeTtfFont;
+
+/* a named instance of a variable font. */
+typedef struct MimeTtfInstance {
+    uint16_t name_id; /* its style name in the name table. */
+    int weight, width; /* where it lies on the weight and width axes, 0 without that axis. */
+    bool is_default;   /* every axis at its default: the outlines as they are in the file. */
+} MimeTtfInstance;
 
 struct MimeTtfHinter;
 
@@ -86,6 +101,12 @@ unsigned mime_ttf_face_count(const void *data, size_t size);
 
 /* parses face face_index of a ttf, otf or ttc file. */
 bool mime_ttf_open(MimeTtfFont *font, const void *data, size_t size, unsigned face_index);
+
+/* the named instances of a variable font, 0 for another font. */
+unsigned mime_ttf_instance_count(const MimeTtfFont *font);
+bool mime_ttf_instance(const MimeTtfFont *font, unsigned index, MimeTtfInstance *out);
+/* outlines and advances are those of the instance from now on. the allocator serves the work of each glyph. */
+bool mime_ttf_set_instance(MimeTtfFont *font, const MimeAllocator *alloc, unsigned index);
 
 uint16_t mime_ttf_glyph_count(const MimeTtfFont *font);
 
