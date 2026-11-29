@@ -1,5 +1,6 @@
 LIBRARY urlmon.dll
 EXPORTS
+    AsyncGetClassBits=_AsyncGetClassBits@44
     CoInternetCombineIUri=_CoInternetCombineIUri@20
     CoInternetCombineUrl=_CoInternetCombineUrl@28
     CoInternetCompareUrl=_CoInternetCompareUrl@12
