@@ -10,6 +10,7 @@
  */
 #include "explorerframe_private.h"
 #include <mime/win32/shldisp.h>
+#include <mime/win32/shlfolder.h>
 
 extern HINSTANCE g_explorerframe;
 
@@ -54,6 +55,10 @@ typedef struct DESKTOP {
     IServiceProvider Service;
     IShellBrowser Browser;
     IShellView View;
+    IFolderView Folder;
+    struct {
+        const void *const *lpVtbl;
+    } Legacy;
     LONG Refs;
     HWND Window;
 } DESKTOP;
@@ -76,6 +81,16 @@ static DESKTOP *desktop_from_browser(IShellBrowser *This)
 static DESKTOP *desktop_from_view(IShellView *This)
 {
     return (DESKTOP *)((PUCHAR)This - offsetof(DESKTOP, View));
+}
+
+static DESKTOP *desktop_from_folder(IFolderView *This)
+{
+    return (DESKTOP *)((PUCHAR)This - offsetof(DESKTOP, Folder));
+}
+
+static DESKTOP *desktop_from_legacy(void *This)
+{
+    return (DESKTOP *)((PUCHAR)This - offsetof(DESKTOP, Legacy));
 }
 
 static HRESULT desktop_query(DESKTOP *desktop, REFIID riid, void **object)
@@ -308,16 +323,24 @@ static const IShellBrowserVtbl g_browser_vtbl = {
     db_set_toolbar_items,
 };
 
+MIME_DEFINE_GUID(IID_IShellFolderView_, 0x37A378C0, 0xF82D, 0x11CE, 0xAE, 0x65, 0x08, 0x00, 0x2B, 0x2E, 0x12, 0x62);
+
 /* IShellView: the desktop has the background, which scripts get as the view of a folder. */
 static HRESULT STDMETHODCALLTYPE dv_query_interface(IShellView *This, REFIID riid, void **object)
 {
     if (!object)
         return SW_E_POINTER;
     *object = nullptr;
-    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IShellView) && !IsEqualIID(riid, &IID_IOleWindow))
+    DESKTOP *desktop = desktop_from_view(This);
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IShellView) || IsEqualIID(riid, &IID_IOleWindow))
+        *object = This;
+    else if (IsEqualIID(riid, &IID_IFolderView))
+        *object = &desktop->Folder;
+    else if (IsEqualIID(riid, &IID_IShellFolderView_))
+        *object = &desktop->Legacy;
+    else
         return E_NOINTERFACE;
-    *object = This;
-    InterlockedIncrement(&desktop_from_view(This)->Refs);
+    InterlockedIncrement(&desktop->Refs);
     return S_OK;
 }
 
@@ -390,7 +413,23 @@ static HRESULT STDMETHODCALLTYPE dv_select_item(IShellView *This, PCUITEMID_CHIL
     return E_NOTIMPL;
 }
 
-/* the background of the view is the automation view of the folder, which shell32 makes. */
+MIME_DEFINE_GUID(IID_IShellService, 0x5836FB00, 0x8187, 0x11CF, 0xA1, 0x2B, 0x00, 0xAA, 0x00, 0x4A, 0xE8, 0x37);
+typedef struct IShellService IShellService;
+typedef struct IShellServiceVtbl {
+    HRESULT(STDMETHODCALLTYPE *QueryInterface)(IShellService *This, REFIID riid, void **object);
+    ULONG(STDMETHODCALLTYPE *AddRef)(IShellService *This);
+    ULONG(STDMETHODCALLTYPE *Release)(IShellService *This);
+    HRESULT(STDMETHODCALLTYPE *SetOwner)(IShellService *This, IUnknown *owner);
+} IShellServiceVtbl;
+struct IShellService {
+    const IShellServiceVtbl *lpVtbl;
+};
+
+/*
+ * the background of the view is the automation view of the folder, which shell32 makes. as the view of Windows' desktop
+ * does, the view is its owner: shell32 keeps its IShellFolderView and asks that for the folder view, and the folder
+ * view for the folder it shows, when a script asks for the folder or the shell.
+ */
 static HRESULT STDMETHODCALLTYPE dv_get_item_object(IShellView *This, UINT item, REFIID riid, void **object)
 {
     if (!object)
@@ -398,7 +437,18 @@ static HRESULT STDMETHODCALLTYPE dv_get_item_object(IShellView *This, UINT item,
     *object = nullptr;
     if ((item & SVGIO_TYPE_MASK) != SVGIO_BACKGROUND)
         return E_NOINTERFACE;
-    return CoCreateInstance(&CLSID_ShellFolderView, nullptr, CLSCTX_INPROC_SERVER, riid, object);
+    IUnknown *view;
+    HRESULT hr = CoCreateInstance(&CLSID_ShellFolderView, nullptr, CLSCTX_INPROC_SERVER, &IID_IUnknown, (void **)&view);
+    if (FAILED(hr))
+        return hr;
+    IShellService *service;
+    if (SUCCEEDED(view->lpVtbl->QueryInterface(view, &IID_IShellService, (void **)&service))) {
+        service->lpVtbl->SetOwner(service, (IUnknown *)This);
+        service->lpVtbl->Release(service);
+    }
+    hr = view->lpVtbl->QueryInterface(view, riid, object);
+    view->lpVtbl->Release(view);
+    return hr;
 }
 
 static const IShellViewVtbl g_view_vtbl = {
@@ -418,6 +468,188 @@ static const IShellViewVtbl g_view_vtbl = {
     dv_not_implemented,
     dv_select_item,
     dv_get_item_object,
+};
+
+/* IFolderView: the folder of the view is the desktop's. the items are not listed, nothing is shown. */
+static HRESULT STDMETHODCALLTYPE df_query_interface(IFolderView *This, REFIID riid, void **object)
+{
+    return dv_query_interface(&desktop_from_folder(This)->View, riid, object);
+}
+
+static ULONG STDMETHODCALLTYPE df_add_ref(IFolderView *This)
+{
+    return (ULONG)InterlockedIncrement(&desktop_from_folder(This)->Refs);
+}
+
+static ULONG STDMETHODCALLTYPE df_release(IFolderView *This)
+{
+    return desktop_release(desktop_from_folder(This));
+}
+
+static HRESULT STDMETHODCALLTYPE df_get_current_view_mode(IFolderView *This, UINT *mode)
+{
+    if (!mode)
+        return SW_E_POINTER;
+    *mode = FVM_ICON;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE df_set_current_view_mode(IFolderView *This, UINT mode)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE df_get_folder(IFolderView *This, REFIID riid, void **folder)
+{
+    if (!folder)
+        return SW_E_POINTER;
+    *folder = nullptr;
+    IShellFolder *desktop;
+    HRESULT hr = SHGetDesktopFolder(&desktop);
+    if (FAILED(hr))
+        return hr;
+    hr = desktop->lpVtbl->QueryInterface(desktop, riid, folder);
+    desktop->lpVtbl->Release(desktop);
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE df_item(IFolderView *This, int index, PITEMID_CHILD *pidl)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE df_item_count(IFolderView *This, UINT flags, int *count)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE df_items(IFolderView *This, UINT flags, REFIID riid, void **items)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE df_get_index(IFolderView *This, int *index)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE df_get_item_position(IFolderView *This, PCUITEMID_CHILD pidl, POINT *point)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE df_get_spacing(IFolderView *This, POINT *spacing)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE df_get_auto_arrange(IFolderView *This)
+{
+    return S_FALSE;
+}
+
+static HRESULT STDMETHODCALLTYPE df_select_item(IFolderView *This, int index, DWORD flags)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE df_select_and_position_items(IFolderView *This, UINT count, PCUITEMID_CHILD *items,
+                                                              POINT *points, DWORD flags)
+{
+    return E_NOTIMPL;
+}
+
+static const IFolderViewVtbl g_folder_vtbl = {
+    df_query_interface,
+    df_add_ref,
+    df_release,
+    df_get_current_view_mode,
+    df_set_current_view_mode,
+    df_get_folder,
+    df_item,
+    df_item_count,
+    df_items,
+    df_get_index,
+    df_get_index,
+    df_get_item_position,
+    df_get_spacing,
+    df_get_spacing,
+    df_get_auto_arrange,
+    df_select_item,
+    df_select_and_position_items,
+};
+
+/*
+ * IShellFolderView, the interface the automation view of shell32 keeps of its owner and asks for the folder view.
+ * nothing is shown, so its methods have nothing to do; each takes the arguments of its method, which x86 pops.
+ */
+static HRESULT STDMETHODCALLTYPE dl_query_interface(void *This, REFIID riid, void **object)
+{
+    return dv_query_interface(&desktop_from_legacy(This)->View, riid, object);
+}
+
+static ULONG STDMETHODCALLTYPE dl_add_ref(void *This)
+{
+    return (ULONG)InterlockedIncrement(&desktop_from_legacy(This)->Refs);
+}
+
+static ULONG STDMETHODCALLTYPE dl_release(void *This)
+{
+    return desktop_release(desktop_from_legacy(This));
+}
+
+static HRESULT STDMETHODCALLTYPE dl_none0(void *This)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dl_none1(void *This, ULONG_PTR a)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dl_none2(void *This, ULONG_PTR a, ULONG_PTR b)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT STDMETHODCALLTYPE dl_none3(void *This, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c)
+{
+    return E_NOTIMPL;
+}
+
+static const void *const g_legacy_vtbl[] = {
+    dl_query_interface,
+    dl_add_ref,
+    dl_release,
+    dl_none1, /* Rearrange */
+    dl_none1, /* GetArrangeParam */
+    dl_none0, /* ArrangeGrid */
+    dl_none0, /* AutoArrange */
+    dl_none0, /* GetAutoArrange */
+    dl_none2, /* AddObject */
+    dl_none2, /* GetObject */
+    dl_none2, /* RemoveObject */
+    dl_none1, /* GetObjectCount */
+    dl_none2, /* SetObjectCount */
+    dl_none3, /* UpdateObject */
+    dl_none2, /* RefreshObject */
+    dl_none1, /* SetRedraw */
+    dl_none1, /* GetSelectedCount */
+    dl_none2, /* GetSelectedObjects */
+    dl_none1, /* IsDropOnSource */
+    dl_none1, /* GetDragPoint */
+    dl_none1, /* GetDropPoint */
+    dl_none1, /* MoveIcons */
+    dl_none2, /* SetItemPos */
+    dl_none1, /* IsBkDropTarget */
+    dl_none1, /* SetClipboard */
+    dl_none1, /* SetPoints */
+    dl_none1, /* GetItemSpacing */
+    dl_none2, /* SetCallback */
+    dl_none1, /* Select */
+    dl_none1, /* QuerySupport */
+    dl_none1, /* SetAutomationObject */
 };
 
 static LRESULT CALLBACK desktop_window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
@@ -446,6 +678,8 @@ static DESKTOP *create_desktop(void)
     desktop->Service.lpVtbl = &g_service_vtbl;
     desktop->Browser.lpVtbl = &g_browser_vtbl;
     desktop->View.lpVtbl = &g_view_vtbl;
+    desktop->Folder.lpVtbl = &g_folder_vtbl;
+    desktop->Legacy.lpVtbl = g_legacy_vtbl;
     desktop->Refs = 1;
     desktop->Window = create_desktop_window();
     return desktop;
