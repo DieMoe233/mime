@@ -108,6 +108,8 @@ bool mime_ttf_vdmx(const MimeTtfFont *font, int x_ratio, int y_ratio, int ppem, 
 /* the first ppem of the VDMX table whose ascent and descent make a cell of the height, as the windows driver looks. */
 bool mime_ttf_vdmx_cell(const MimeTtfFont *font, int x_ratio, int y_ratio, int height, int *ppem, int *y_max, int *y_min);
 
+/* whether the head flags say the instructions leave the advance widths alone, so they scale linearly. */
+bool mime_ttf_linear_advances(const MimeTtfFont *font);
 /* gasp behavior flags for a ppem, 0xffff when the table is absent. */
 unsigned mime_ttf_gasp(const MimeTtfFont *font, int ppem);
 /* whether the gasp table has one of the flags at any size, true when the table is absent. */
