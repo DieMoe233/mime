@@ -1295,6 +1295,8 @@ NTSTATUS SeSdAppendAllowAce(const SD_BLOB *sd, const UCHAR *sid, ACCESS_MASK mas
 #define SE_BOOT_PLAIN_SYSTEM 3 /* the system and the administrators only. */
 #define SE_BOOT_RPC_CONTROL 4  /* \RPC Control, whose entries pass to the endpoints made in it. */
 NTSTATUS SeSdBootDefault(SD_MAPPING mapping, BOOLEAN container, ULONG kind, SD_BLOB **out);
+/* the descriptor of an object the shell of the user made at the start of the session, see ob/security.c. */
+NTSTATUS ObSetSessionSecurity(PVOID object, const UCHAR *user);
 /* for an object nobody gave a descriptor: the system and the administrators own it. */
 NTSTATUS SeSdSystemDefault(SD_MAPPING mapping, BOOLEAN container, SD_BLOB **out);
 /* applies the parts named by information, with the kernel's checks for a user mode caller. */

@@ -251,6 +251,25 @@ NTSTATUS ObSetInteractiveSecurity(PVOID object, BOOLEAN everyone)
     return status;
 }
 
+/* an object the shell of the user made: everyone reaches it as at the interactive desktop, and the user fully. */
+NTSTATUS ObSetSessionSecurity(PVOID object, const UCHAR *user)
+{
+    OBJECT_HEADER *h = OBJECT_TO_HEADER(object);
+    const OBJECT_TYPE *type = h->Type;
+    SD_BLOB *sd, *owned;
+    NTSTATUS status = SeSdBootDefault(mapping_of(type), FALSE, SE_BOOT_INTERACTIVE, &sd);
+    if (!NT_SUCCESS(status))
+        return status;
+    status = SeSdAppendAllowAce(sd, user, mapping_of(type)[3], 0, &owned);
+    SeSdDereference(sd);
+    if (!NT_SUCCESS(status))
+        return status;
+    h->Flags &= ~(ULONG)OB_SD_PENDING;
+    status = ObStoreSecurity(object, owned);
+    SeSdDereference(owned);
+    return status;
+}
+
 NTSTATUS ObAssignSecurity(PVOID object, const OBJECT_ATTRIBUTES *attributes, PVOID parent, KPROCESSOR_MODE mode)
 {
     OBJECT_HEADER *h = OBJECT_TO_HEADER(object);
