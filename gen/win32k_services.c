@@ -484,6 +484,7 @@ void NtGdiGetPublicFontTableChangeCookie(void);
 void NtUserChangeWindowMessageFilterEx(void);
 void NtUserChildWindowFromPointEx(void);
 void NtUserGetKeyboardLayoutName(void);
+void NtUserGetKeyboardType(void);
 void NtUserGetPointerDevices(void);
 void NtUserGetWindowDisplayAffinity(void);
 void NtUserPostQuitMessage(void);
@@ -2807,6 +2808,11 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtUserGetKeyboardLayoutName & 0xFFF] = (SERVICE){(void *)NtUserGetKeyboardLayoutName, STACK_ARGS(1), 1, 0};
 #else
 #warning "NtUserGetKeyboardLayoutName has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserGetKeyboardType
+    table[MIME_SVC_NtUserGetKeyboardType & 0xFFF] = (SERVICE){(void *)NtUserGetKeyboardType, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserGetKeyboardType has no syscall number"
 #endif
 #ifdef MIME_SVC_NtUserGetPointerDevices
     table[MIME_SVC_NtUserGetPointerDevices & 0xFFF] = (SERVICE){(void *)NtUserGetPointerDevices, STACK_ARGS(2), 1, 0};
