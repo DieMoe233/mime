@@ -73,6 +73,8 @@
 #define WND_BAND 0xec
 #define WND_DPI 0x11c
 #define WND_EXTRA_BYTES 0x128
+#define WND_DPI_HOSTING 0x124 /* what GetWindowDpiHostingBehavior reads. */
+#define WND_CONTROL_DPI 0x130 /* DCDC_*, which GetDialogControlDpiChangeBehavior reads. */
 #define WND_ID 0x140
 #define WND_TID 0x148
 #define WND_PID 0x14c
@@ -545,6 +547,8 @@ static void write_window(WND *w)
     *(PULONG64)(image + WND_EXTRA_SIZE) = w->ExtraSize;
     *(PULONG64)(image + WND_USER_DATA) = (ULONG64)w->UserData;
     *(PULONG)(image + WND_DPI) = w->Dpi ? w->Dpi : 96;
+    *(PUSHORT)(image + WND_CONTROL_DPI) = w->ControlDpi;
+    *(PULONG)(image + WND_DPI_HOSTING) = w->Hosting;
     /* ZBID_DESKTOP, the band of every window of a desktop program. GetWindow of user32 skips a window of no band. */
     *(PULONG)(image + WND_BAND) = 1;
     /*

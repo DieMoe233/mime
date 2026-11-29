@@ -24,6 +24,12 @@
 #define CI_FLAGS 0x00
 #define CI_CALLBACK_WND 0x40
 #define CI_INITTHREAD 0x8u
+/*
+ * what SetThreadDpiAwarenessContext and SetThreadDpiHostingBehavior of user32 26300 write, each a value and then a word
+ * that it was set. a context of 0 is the one of the process.
+ */
+#define CI_DPI_CONTEXT 0xe8
+#define CI_DPI_HOSTING 0xf0
 
 /* the indexes of apfnDispatch. */
 enum {
@@ -200,6 +206,23 @@ static NTSTATUS call_client(WND *w, ULONG index, PVOID message, ULONG length, CA
 }
 
 /* ------------------------------------------------------------------ the thread */
+
+/* the dpi awareness context the calling thread set in its client information, 0 for none. */
+ULONG ClientDpiContext(void)
+{
+    PUCHAR ci = client_info();
+    ULONG context;
+    return ci && NT_SUCCESS(MimeCopyFromUser(&context, ci + CI_DPI_CONTEXT, sizeof(context))) ? context : 0;
+}
+
+/* the dpi hosting behavior of the calling thread, which user32 keeps in its client information. */
+ULONG ClientDpiHosting(ULONG fallback)
+{
+    PUCHAR ci = client_info();
+    ULONG hosting;
+    return ci && NT_SUCCESS(MimeCopyFromUser(&hosting, ci + CI_DPI_HOSTING, sizeof(hosting))) && hosting <= 1 ? hosting
+                                                                                                             : fallback;
+}
 
 /*
  * xxxCreateThreadInfo calls ClientThreadSetup of user32 when a thread of a program becomes one of the window

@@ -887,6 +887,8 @@ void DeskClassFreed(struct WND_CLASS *c);
 
 /* client.c: the calls into the genuine user32 of the program. */
 void ClientThreadSetup(void);
+ULONG ClientDpiHosting(ULONG fallback);
+ULONG ClientDpiContext(void);
 ULONG64 ClientPfn(ULONG index);
 WPARAM ClientCharFromAnsi(UINT msg, WPARAM wparam);
 HMODULE ClientLoadLibrary(PCWSTR library, PCWSTR init);
@@ -1116,7 +1118,7 @@ typedef struct WND {
     HWND InheritMonitor; /* the window whose monitor this one follows instead of its own, NtUserInheritWindowMonitor. */
     USHORT DeferredDpi; /* the dpi the program was last told of while its changes are deferred, else 0. */
     UCHAR Hosting;    /* the DPI hosting behavior of its thread when it was created, 1 is mixed. */
-    UCHAR ControlDpi; /* DCDC_*, what a dialog does to this control when the dpi changes. */
+    const UCHAR ControlDpi; /* DCDC_*, what a dialog does to this control when the dpi changes. */
     POINT MinTrack, MaxTrack; /* from the last WM_GETMINMAXINFO, 0 until there was one. */
     HICON HostIcon;
     ULONG HostStateRequest;

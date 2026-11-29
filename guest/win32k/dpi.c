@@ -10,6 +10,14 @@ ULONG DpiThreadAwareness(const W32THREAD *t)
     if (!t)
         return DPI_AWARE_UNAWARE;
     ULONG awareness = t->DpiOverride ? t->DpiOverride - 1 : t->Process->DpiAwareness;
+    /* the context user32 keeps for the thread: 0x6010 unaware, 0x11 system, 0x12 and 0x22 per monitor, gdi scaled. */
+    ULONG context = t == W32GetThread() ? ClientDpiContext() : 0;
+    if (context)
+        awareness = context & 0x40000000 ? DPI_AWARE_GDISCALED
+                    : (context & 0xff) == 0x22 ? DPI_AWARE_PER_MONITOR_V2
+                    : (context & 0xff) == 0x12 ? DPI_AWARE_PER_MONITOR
+                    : (context & 0xff) == 0x11 ? DPI_AWARE_SYSTEM
+                                               : DPI_AWARE_UNAWARE;
     if (awareness == DPI_AWARE_GDISCALED)
         awareness = DPI_AWARE_UNAWARE;
     /* a host that cannot stretch windows shows every program at the display's dpi. */

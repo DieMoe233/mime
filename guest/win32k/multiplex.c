@@ -411,6 +411,8 @@ BOOL NTAPI NtUserGetCursorInfo(PCURSORINFO user_info)
     ci.ptScreenPos = InputCursorPos;
     DpiPixelConvert(&ci.ptScreenPos, DPI_PHYSICAL, DpiThreadAwareness(t));
     UserLeave();
+    /* _GetCursorInfo of win32kfull fills the whole structure, cbSize with 0: the caller has to set it again. */
+    ci.cbSize = 0;
     if (!NT_SUCCESS(MimeCopyToUser(user_info, &ci, sizeof(ci)))) {
         W32SetLastError(ERROR_NOACCESS);
         return FALSE;

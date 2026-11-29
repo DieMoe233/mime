@@ -1752,7 +1752,7 @@ void WndNotifyDpiChanged(WND *w, UINT old, const RECT *suggested)
 
 /*
  * a per monitor aware window that moved mostly onto a monitor of another dpi follows it. the program is asked for
- * the size at the new dpi while the window still has the old one.
+ * the size once the window has the new dpi, as xxxNotifyMonitorChanged does: measured on windows 11.
  */
 void WndCheckMonitorDpi(WND *w)
 {
@@ -1772,11 +1772,10 @@ void WndCheckMonitorDpi(WND *w)
         set_tree_dpi(w, dpi);
         *WndEdit(w, Flags) |= WNDF_DPI_PENDING;
     } else {
+        set_tree_dpi(w, dpi);
         RECT suggested = dpi_candidate_rect(w, old, dpi);
-        if (alive(w)) {
-            set_tree_dpi(w, dpi);
+        if (alive(w))
             WndNotifyDpiChanged(w, old, &suggested);
-        }
     }
     if (alive(w))
         WndUpdateHostConfig(w, FALSE);
@@ -1824,7 +1823,7 @@ static BOOLEAN valid_plateau(UINT dpi)
 
 /*
  * the dpi of the window tree is forced, as if the window moved to a monitor of that dpi. the program is asked for
- * the size while the window still has the old dpi, as a move does it.
+ * the size at the new dpi, as a move does it.
  */
 BOOLEAN WndForceDpi(WND *w, UINT dpi)
 {
@@ -1836,11 +1835,10 @@ BOOLEAN WndForceDpi(WND *w, UINT dpi)
         set_tree_dpi(w, dpi);
         *WndEdit(w, Flags) |= WNDF_DPI_PENDING;
     } else {
+        set_tree_dpi(w, dpi);
         RECT suggested = dpi_candidate_rect(w, old, dpi);
-        if (alive(w)) {
-            set_tree_dpi(w, dpi);
+        if (alive(w))
             WndNotifyDpiChanged(w, old, &suggested);
-        }
     }
     if (alive(w))
         WndUpdateHostConfig(w, FALSE);
@@ -3165,7 +3163,7 @@ static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR ver
      * a child works in the pixels of its parent, unless the parent was made by a thread that hosts windows of any
      * awareness and the child is not more aware than it, and a top level window in those of its thread.
      */
-    w->Hosting = (UCHAR)t->DpiHosting;
+    w->Hosting = (UCHAR)(t == W32GetThread() ? ClientDpiHosting(t->DpiHosting) : t->DpiHosting);
     *WndEdit(w, Awareness) = (UCHAR)(parent != desktop && !DpiChildIsolated(parent, DpiThreadAwareness(t)) ? parent->Awareness
                                                                                                 : DpiThreadAwareness(t));
     *WndEdit(w, Dpi) = parent != desktop && w->Awareness == parent->Awareness ? parent->Dpi : DpiScaleOf(w->Awareness);
@@ -5675,7 +5673,7 @@ ULONG_PTR NTAPI NtUserCallHwndParam(HWND hwnd, ULONG_PTR param, ULONG routine)
         /* only a window of the program can be changed. */
         if (w->Thread && w->Thread->Process == W32GetProcess()) {
             UCHAR mask = (UCHAR)(param & 3);
-            w->ControlDpi = (UCHAR)(((param >> 8) & mask) | (w->ControlDpi & ~mask));
+            *WndEdit(w, ControlDpi) = (UCHAR)(((param >> 8) & mask) | (w->ControlDpi & ~mask));
             r = 1;
         } else {
             W32SetLastError(ERROR_ACCESS_DENIED);
@@ -5870,4 +5868,62 @@ BOOL NTAPI NtUserIsWindowBroadcastingDpiToChildren(HWND hwnd)
     BOOL r = w && WndIsTopLevel(w) && WndBroadcastsDpi(w);
     UserLeave();
     return r;
+}
+
+/*
+ * xxxEnableNonClientDpiScaling: a top level window of a per monitor program scales its frame with the dpi from now on,
+ * which a per monitor v2 window always did. another awareness, a child or a window of another thread gets FALSE.
+ */
+BOOL NTAPI NtUserEnableNonClientDpiScaling(HWND hwnd)
+{
+    UserEnter();
+    WND *w = WndLookup(hwnd);
+    BOOL ok = FALSE;
+    if (!w) {
+        W32SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    } else if (w->Thread != W32GetThread()) {
+        W32SetLastError(ERROR_ACCESS_DENIED);
+    } else if (WndIsTopLevel(w) && w->Awareness >= DPI_AWARE_PER_MONITOR) {
+        if (w->Awareness == DPI_AWARE_PER_MONITOR && !(w->Flags & WNDF_NCDPI)) {
+            *WndEdit(w, Flags) |= WNDF_NCDPI;
+            if (w->Flags & WNDF_SENT_CREATE)
+                WndSetPos(w, nullptr, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+        ok = TRUE;
+    }
+    UserLeave();
+    return ok;
+}
+
+/* IsTopLevelWindow of win32kfull: a child of the desktop, which a message window is not. */
+BOOL NTAPI NtUserIsTopLevelWindow(HWND hwnd)
+{
+    UserEnter();
+    WND *w = WndLookup(hwnd);
+    if (!w)
+        W32SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    BOOL top = w && WndIsTopLevel(w) && !is_message_window(w);
+    UserLeave();
+    return top;
+}
+
+/*
+ * SetDialogControlDpiChangeBehavior, as win32kfull 26300 does it: the bits of the mask take the values, for a window of
+ * the caller.
+ */
+BOOL NTAPI NtUserSetDialogControlDpiChangeBehavior(HWND hwnd, UINT mask, UINT values)
+{
+    UserEnter();
+    WND *w = WndLookup(hwnd);
+    BOOL ok = FALSE;
+    if (!w) {
+        W32SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    } else if (!w->Thread || w->Thread->Process != W32GetProcess()) {
+        W32SetLastError(ERROR_ACCESS_DENIED);
+    } else {
+        *WndEdit(w, ControlDpi) = (UCHAR)((values & mask & 3) | (w->ControlDpi & ~(mask & 3)));
+        ok = TRUE;
+    }
+    UserLeave();
+    return ok;
 }

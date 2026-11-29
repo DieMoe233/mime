@@ -32,6 +32,9 @@ void NtGdiDdDDIOpenAdapterFromDeviceName(void);
 void NtGdiDdDDIEnumAdapters2(void);
 void NtGdiDdDDIEnumAdapters(void);
 void NtGdiCreateClientObj(void);
+void NtUserEnableNonClientDpiScaling(void);
+void NtUserIsTopLevelWindow(void);
+void NtUserSetDialogControlDpiChangeBehavior(void);
 void NtGdiDeleteClientObj(void);
 void NtUserSetShellWindowEx(void);
 void NtUserGetTitleBarInfo(void);
@@ -2952,6 +2955,21 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtGdiDdDDIEnumAdapters & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIEnumAdapters, STACK_ARGS(1), 1, 0};
 #else
 #warning "NtGdiDdDDIEnumAdapters has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserEnableNonClientDpiScaling
+    table[MIME_SVC_NtUserEnableNonClientDpiScaling & 0xFFF] = (SERVICE){(void *)NtUserEnableNonClientDpiScaling, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserEnableNonClientDpiScaling has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserIsTopLevelWindow
+    table[MIME_SVC_NtUserIsTopLevelWindow & 0xFFF] = (SERVICE){(void *)NtUserIsTopLevelWindow, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserIsTopLevelWindow has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserSetDialogControlDpiChangeBehavior
+    table[MIME_SVC_NtUserSetDialogControlDpiChangeBehavior & 0xFFF] = (SERVICE){(void *)NtUserSetDialogControlDpiChangeBehavior, STACK_ARGS(3), 1, 0};
+#else
+#warning "NtUserSetDialogControlDpiChangeBehavior has no syscall number"
 #endif
 #ifdef MIME_SVC_NtGdiCreateClientObj
     table[MIME_SVC_NtGdiCreateClientObj & 0xFFF] = (SERVICE){(void *)NtGdiCreateClientObj, STACK_ARGS(1), 1, 0};
