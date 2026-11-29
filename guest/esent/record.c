@@ -853,7 +853,7 @@ JET_ERR ese_prepare(CURSOR *cur, ULONG prep)
             CELL *cell = ese_cell_w(copy, i);
             if (col->grbit & JET_bitColumnAutoincrement) {
                 col->autoinc++;
-                ULONG size = col->coltyp == JET_coltypCurrency ? 8 : 4;
+                ULONG size = col->coltyp == JET_coltypLong ? 4 : 8;
                 LONGLONG value = col->autoinc;
                 cell->vals = ese_alloc(sizeof(VAL));
                 cell->vals[0].cb = size;
@@ -924,7 +924,7 @@ JET_ERR ese_prepare(CURSOR *cur, ULONG prep)
             if (col->grbit & JET_bitColumnAutoincrement) {
                 CELL *cell = ese_cell_w(cur->copy, i);
                 col->autoinc++;
-                ULONG size = col->coltyp == JET_coltypCurrency ? 8 : 4;
+                ULONG size = col->coltyp == JET_coltypLong ? 4 : 8;
                 LONGLONG value = col->autoinc;
                 set_cell_values(cell, ese_alloc(sizeof(VAL)), 1);
                 cell->vals[0].cb = size;
