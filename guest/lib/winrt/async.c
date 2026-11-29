@@ -11,8 +11,9 @@ typedef struct ASYNC {
     BOOL Closed;
     IAsyncCompletedHandler *Handler;
     IUnknown *Progress;
-    UINT32 Value;
+    UINT64 Value;
     IUnknown *Result;
+    HSTRING String;
 } ASYNC;
 
 /* IAsyncOperationWithProgress: the progress handler comes before the completed one. */
@@ -27,6 +28,13 @@ typedef struct IWrtAsyncProgress IWrtAsyncProgress;
 MIME_COM_INTERFACE(IWrtAsyncProgress)
 
 static volatile LONG g_ids;
+
+/* strings belong to combase, which not every library linking this one imports. */
+static FARPROC combase_proc(LPCSTR name)
+{
+    HMODULE combase = LoadLibraryW(L"combase.dll");
+    return combase ? GetProcAddress(combase, name) : nullptr;
+}
 
 static ASYNC *async_of(void *iface)
 {
@@ -144,7 +152,9 @@ static HRESULT get_results(ASYNC *a, void *result)
         *(BOOLEAN *)result = FALSE;
     else if (kind == WRT_RESULT_UINT32)
         *(UINT32 *)result = 0;
-    else if (kind == WRT_RESULT_OBJECT)
+    else if (kind == WRT_RESULT_UINT64)
+        *(UINT64 *)result = 0;
+    else if (kind == WRT_RESULT_OBJECT || kind == WRT_RESULT_STRING)
         *(void **)result = nullptr;
     AcquireSRWLockShared(&a->Lock);
     HRESULT hr = live(a);
@@ -154,8 +164,14 @@ static HRESULT get_results(ASYNC *a, void *result)
         if (kind == WRT_RESULT_BOOL)
             *(BOOLEAN *)result = a->Value != 0;
         else if (kind == WRT_RESULT_UINT32)
-            *(UINT32 *)result = a->Value;
-        else if (kind == WRT_RESULT_OBJECT && a->Result) {
+            *(UINT32 *)result = (UINT32)a->Value;
+        else if (kind == WRT_RESULT_UINT64)
+            *(UINT64 *)result = a->Value;
+        else if (kind == WRT_RESULT_STRING && a->String) {
+            typedef HRESULT(WINAPI * DUPLICATE)(HSTRING, HSTRING *);
+            DUPLICATE duplicate = (DUPLICATE)(void *)combase_proc("WindowsDuplicateString");
+            hr = duplicate ? duplicate(a->String, (HSTRING *)result) : E_FAIL;
+        } else if (kind == WRT_RESULT_OBJECT && a->Result) {
             a->Result->lpVtbl->AddRef(a->Result);
             *(void **)result = a->Result;
         }
@@ -260,17 +276,29 @@ static void async_destroy(WRT_OBJECT *object)
         a->Progress->lpVtbl->Release(a->Progress);
     if (a->Result)
         a->Result->lpVtbl->Release(a->Result);
+    if (a->String) {
+        typedef HRESULT(WINAPI * DELETE_STRING)(HSTRING);
+        DELETE_STRING delete_string = (DELETE_STRING)(void *)combase_proc("WindowsDeleteString");
+        if (delete_string)
+            delete_string(a->String);
+    }
     HeapFree(GetProcessHeap(), 0, a);
 }
 
-HRESULT WrtAsyncCompleted(const WRT_ASYNC_TYPE *type, HRESULT error, UINT32 value, IUnknown *object,
-                          void **operation)
+static HRESULT completed(const WRT_ASYNC_TYPE *type, HRESULT error, UINT64 value, IUnknown *object, HSTRING string,
+                         void **operation)
 {
     *operation = nullptr;
     ASYNC *a = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*a));
     if (!a) {
         if (object)
             object->lpVtbl->Release(object);
+        if (string) {
+            typedef HRESULT(WINAPI * DELETE_STRING)(HSTRING);
+            DELETE_STRING delete_string = (DELETE_STRING)(void *)combase_proc("WindowsDeleteString");
+            if (delete_string)
+                delete_string(string);
+        }
         return E_OUTOFMEMORY;
     }
     /* each object carries its class, which names the operation it is. */
@@ -287,6 +315,23 @@ HRESULT WrtAsyncCompleted(const WRT_ASYNC_TYPE *type, HRESULT error, UINT32 valu
     a->Error = error;
     a->Value = value;
     a->Result = object;
+    a->String = string;
     *operation = WrtAgileIface(&a->Object);
     return S_OK;
+}
+
+HRESULT WrtAsyncCompleted(const WRT_ASYNC_TYPE *type, HRESULT error, UINT32 value, IUnknown *object,
+                          void **operation)
+{
+    return completed(type, error, value, object, nullptr, operation);
+}
+
+HRESULT WrtAsyncCompleted64(const WRT_ASYNC_TYPE *type, HRESULT error, UINT64 value, void **operation)
+{
+    return completed(type, error, value, nullptr, nullptr, operation);
+}
+
+HRESULT WrtAsyncCompletedString(const WRT_ASYNC_TYPE *type, HRESULT error, HSTRING string, void **operation)
+{
+    return completed(type, error, 0, nullptr, string, operation);
 }

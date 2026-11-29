@@ -111,7 +111,9 @@ typedef enum WRT_RESULT_KIND {
     WRT_RESULT_NONE,
     WRT_RESULT_BOOL,
     WRT_RESULT_UINT32,
+    WRT_RESULT_UINT64,
     WRT_RESULT_OBJECT,
+    WRT_RESULT_STRING,
 } WRT_RESULT_KIND;
 
 typedef struct WRT_ASYNC_TYPE {
@@ -121,8 +123,26 @@ typedef struct WRT_ASYNC_TYPE {
     BOOL Progress;
 } WRT_ASYNC_TYPE;
 
-/* the object, when there is one, is taken over even on failure. */
+/* the object or the string, when there is one, is taken over even on failure. */
 HRESULT WrtAsyncCompleted(const WRT_ASYNC_TYPE *type, HRESULT error, UINT32 value, IUnknown *object,
                           void **operation);
+HRESULT WrtAsyncCompleted64(const WRT_ASYNC_TYPE *type, HRESULT error, UINT64 value, void **operation);
+HRESULT WrtAsyncCompletedString(const WRT_ASYNC_TYPE *type, HRESULT error, HSTRING string, void **operation);
+
+/*
+ * vtables written as arrays: the entries of IInspectable for an object built on WRT_AGILE, and the answer of a
+ * method that is not served. a caller cleans the stack on x64, so one function stands for any signature.
+ */
+HRESULT STDMETHODCALLTYPE WrtSlotQuery(void *This, REFIID riid, void **object);
+ULONG STDMETHODCALLTYPE WrtSlotAddRef(void *This);
+ULONG STDMETHODCALLTYPE WrtSlotRelease(void *This);
+HRESULT STDMETHODCALLTYPE WrtSlotGetIids(void *This, ULONG *count, IID **iids);
+HRESULT STDMETHODCALLTYPE WrtSlotGetRuntimeClassName(void *This, HSTRING *name);
+HRESULT STDMETHODCALLTYPE WrtSlotGetTrustLevel(void *This, TrustLevel *level);
+HRESULT STDMETHODCALLTYPE WrtSlotNotImplemented(void);
+#define WRT_SLOTS_INSPECTABLE                                                                                          \
+    (const void *)WrtSlotQuery, (const void *)WrtSlotAddRef, (const void *)WrtSlotRelease,                             \
+        (const void *)WrtSlotGetIids, (const void *)WrtSlotGetRuntimeClassName, (const void *)WrtSlotGetTrustLevel
+#define WRT_SLOT_NONE ((const void *)WrtSlotNotImplemented)
 
 #endif
