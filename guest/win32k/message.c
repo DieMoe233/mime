@@ -1493,6 +1493,38 @@ static LRESULT deliver(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, ULONG kin
     return send_to_window(w, msg, wparam, lparam, kind, size, opts);
 }
 
+static BOOLEAN asks_text_length(const WND *w, UINT msg)
+{
+    if (msg == WM_GETTEXTLENGTH)
+        return TRUE;
+    if (msg != LB_GETTEXTLEN && msg != CB_GETLBTEXTLEN)
+        return FALSE;
+    /* an owner drawn list with no strings holds values, not text. */
+    return (w->Style & (msg == CB_GETLBTEXTLEN ? 0x200u : 0x40u)) || !(w->Style & 0x30);
+}
+
+/*
+ * NtUserfnGETDBCSTEXTLENGTHS: an ansi sender is told the bytes the text takes in its code page, so the window is
+ * asked for the text after its length, with room for that length and the end.
+ */
+static LRESULT ansi_text_length(WND *w, UINT msg, WPARAM wparam, LRESULT chars)
+{
+    ULONG size = ((ULONG)chars + 1) * sizeof(WCHAR);
+    PWSTR text = W32Alloc(size);
+    if (!text)
+        return chars;
+    memset(text, 0, size);
+    LRESULT n;
+    if (msg == WM_GETTEXTLENGTH)
+        n = send_to_window(w, WM_GETTEXT, (WPARAM)chars + 1, (LPARAM)text, MIME_LPARAM_INOUT, size, nullptr);
+    else
+        n = send_to_window(w, msg == LB_GETTEXTLEN ? LB_GETTEXT : CB_GETLBTEXT, wparam, (LPARAM)text, MIME_LPARAM_INOUT,
+                           size, nullptr);
+    W32Free(text);
+    /* a character is a byte in the code pages this kernel converts to. */
+    return n > 0 && n <= chars ? n : chars;
+}
+
 /* returns the window procedure result for a synchronous send; *ok supplies the SendMessageTimeout success flag. */
 static LRESULT send_one(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, DWORD type, SEND_OPTS *opts, BOOLEAN *ok)
 {
@@ -1527,6 +1559,8 @@ static LRESULT send_one(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, DWORD ty
         if (cross_thread && !local_pointers_usable(rule, wparam, lparam))
             return 0;
         r = deliver(w, msg, wparam, lparam, MIME_LPARAM_VALUE, 0, type, &local);
+        if (self && self->SendAnsi && type == MIME_MSGCALL_SEND && r > 0 && r < 0x10000 && asks_text_length(w, msg))
+            r = ansi_text_length(w, msg, wparam, r);
     } else {
         LONG hint = -1;
         if (rule.Class == MC_ITEM_OUT) {
