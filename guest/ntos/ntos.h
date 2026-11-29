@@ -604,6 +604,8 @@ void KiDeliverApcs(KPROCESSOR_MODE mode, PKTRAP_FRAME frame);
 void PspCheckForSuspendApc(PKTHREAD thread);
 NTSTATUS PspWaitForSuspension(PETHREAD thread);
 NTSTATUS PspSuspendThread(PETHREAD thread);
+/* every thread of the process but the caller stopped before user mode, or let go again. */
+void PspFreezeOtherThreads(PEPROCESS process, BOOLEAN freeze);
 void PspResumeThread(PETHREAD thread);
 NTSTATUS PsGetUserContextThread(PETHREAD thread, CONTEXT *ctx, PULONG report);
 NTSTATUS PsSetUserContextThread(PETHREAD thread, const CONTEXT *ctx, ULONG parts);
@@ -1565,6 +1567,11 @@ typedef struct _EPROCESS {
     BOOLEAN ServiceController; /* services.exe, which shutdown gives the services' time. */
     ULONG SessionId;           /* from the creation token, 0 for the services and the system. */
     BOOLEAN CsrConnected;      /* it holds its connection to the api port, and a second one is refused. */
+    /* dbgk/debug.c: the debug object that debugs it, referenced, whether its children escape it, whether its creation
+     * was told. */
+    PVOID DebugPort;
+    BOOLEAN NoDebugInherit;
+    BOOLEAN DebugCreateReported;
 } EPROCESS;
 
 extern LIST_ENTRY PsActiveProcessHead;
@@ -2102,6 +2109,20 @@ void ExpInitializeAtoms(void);
 void ExpInitializeWnf(void);
 void ExpInitializeEtw(void);
 void ExpStartEtw(void);
+/* dbgk/debug.c: user mode debugging. */
+extern POBJECT_TYPE DbgkDebugObjectType;
+extern const ULONG DbgkObjectSize;
+void DbgkInitialize(void);
+void DbgkInitializeObject(PVOID body, ULONG flags);
+void DbgkCloseObject(PEPROCESS owner, PVOID object, ULONG handle_count);
+void DbgkCreateThread(void);
+void DbgkExitThread(NTSTATUS status, BOOLEAN last);
+void DbgkMapViewOfSection(PVOID base);
+void DbgkUnMapViewOfSection(PVOID base);
+BOOLEAN DbgkForwardException(PEXCEPTION_RECORD record, BOOLEAN second_chance);
+NTSTATUS DbgkSetProcessDebugObject(PEPROCESS process, HANDLE handle, BOOLEAN no_inherit);
+void DbgkInheritDebugPort(PEPROCESS process, PEPROCESS parent);
+void DbgkProcessDelete(PEPROCESS process);
 /* ex/errorport.c: the event and the port name of windows error reporting. */
 void ExpInitializeErrorPort(void);
 NTSTATUS ExpSetErrorPort(PVOID info, ULONG length);

@@ -632,6 +632,19 @@ volatile LONG KeExceptionDispatchCount;
 BOOLEAN KiDispatchUserException(PEXCEPTION_RECORD record, PKTRAP_FRAME frame)
 {
     __atomic_add_fetch(&KeExceptionDispatchCount, 1, __ATOMIC_RELAXED);
+    /*
+     * a debugger hears of it before the handlers. measured on windows 11 26300: at an int3 it sees the address after
+     * the breakpoint and the thread goes on from there when it continues; the handlers see the breakpoint itself.
+     */
+    if (PsCurrentProcess()->DebugPort) {
+        BOOLEAN past = record->ExceptionCode == STATUS_BREAKPOINT && KI_TRAP_PC(frame) == (ULONG_PTR)record->ExceptionAddress;
+        if (past)
+            KI_TRAP_PC(frame)++;
+        if (DbgkForwardException(record, FALSE))
+            return TRUE;
+        if (past && KI_TRAP_PC(frame) == (ULONG_PTR)record->ExceptionAddress + 1)
+            KI_TRAP_PC(frame)--;
+    }
     PPSP_SYSTEM_DLL dll = current_system_dll();
     if (!dll || !dll->KiUserExceptionDispatcher)
         return FALSE;
@@ -654,6 +667,11 @@ NTSTATUS NTAPI NtRaiseException(PEXCEPTION_RECORD record, PCONTEXT context, BOOL
     if (!first_chance)
         __atomic_add_fetch(&KeExceptionDispatchCount, 1, __ATOMIC_RELAXED);
     if (first_chance && KiDispatchUserException(&rec, frame)) {
+        KiExitToUserMode(frame);
+        KiEnterUserMode(frame);
+    }
+    /* no handler took it: the debugger has its second chance. */
+    if (!first_chance && DbgkForwardException(&rec, TRUE)) {
         KiExitToUserMode(frame);
         KiEnterUserMode(frame);
     }

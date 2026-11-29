@@ -213,6 +213,7 @@ static void user_thread_startup(PVOID context)
         /* like windows, a thread of a process with an instrumentation callback starts there, r10 the thunk. */
         thread->InstrumentReturn = TRUE;
     }
+    DbgkCreateThread();
     KiExitToUserMode(frame);
     KiEnterUserMode(frame);
 }
@@ -716,6 +717,9 @@ void PspExitThread(NTSTATUS status)
     }
     KiReleaseDispatcherLock(s);
 
+    /* the debugger hears of the end of a thread, or of the process from its last thread, as DbgkExitThread does. */
+    if (!process->SystemProcess && process->DebugPort)
+        DbgkExitThread(status, last);
     if (last && !process->SystemProcess)
         PspProcessExit(process);
 
@@ -982,6 +986,34 @@ NTSTATUS NTAPI NtSuspendThread(HANDLE handle, PULONG previous)
         status = KiCopyToUser(previous, &old, sizeof(old));
     ObDereferenceObject(thread);
     return status;
+}
+
+void PspFreezeOtherThreads(PEPROCESS process, BOOLEAN freeze)
+{
+    PETHREAD self = PsCurrentThread();
+    ULONG64 state = KiAcquireDispatcherLock();
+    for (PLIST_ENTRY e = process->ThreadListHead.Flink; e != &process->ThreadListHead; e = e->Flink) {
+        PETHREAD thread = CONTAINING_RECORD(e, ETHREAD, ThreadListEntry);
+        if (thread == self || thread->SystemThread)
+            continue;
+        ULONG old = thread->Tcb.SuspendCount;
+        if (freeze) {
+            if (old >= 127)
+                continue;
+            thread->Tcb.SuspendCount++;
+            if (!old)
+                KeClearEvent(&thread->Tcb.SuspendEvent);
+            PspCheckForSuspendApc(&thread->Tcb);
+        } else if (old) {
+            thread->Tcb.SuspendCount--;
+            if (old == 1) {
+                KeSetEvent(&thread->Tcb.SuspendEvent, 0, FALSE);
+                if (thread->Tcb.Suspended)
+                    KeReleaseSemaphore(&thread->Tcb.SuspendSemaphore, 0, 1, FALSE);
+            }
+        }
+    }
+    KiReleaseDispatcherLock(state);
 }
 
 /* suspends or resumes every thread of a process once more, as debuggers do. */

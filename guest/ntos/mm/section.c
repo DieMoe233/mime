@@ -2066,6 +2066,8 @@ NTSTATUS NTAPI NtMapViewOfSection(HANDLE section_handle, HANDLE process_handle, 
         KiCopyToUser(base, &b, sizeof(b));
         if (view_size)
             KiCopyToUser(view_size, &vs, sizeof(vs));
+        if ((section->Flags & SEC_IMAGE) && process == PsCurrentProcess())
+            DbgkMapViewOfSection(b);
     }
     ObDereferenceObject(process);
     ObDereferenceObject(section);
@@ -2125,6 +2127,8 @@ NTSTATUS NTAPI NtMapViewOfSectionEx(HANDLE section_handle, HANDLE process_handle
     if (NT_SUCCESS(status)) {
         KiCopyToUser(base, &b, sizeof(b));
         KiCopyToUser(view_size, &vs, sizeof(vs));
+        if (image && process == PsCurrentProcess())
+            DbgkMapViewOfSection(b);
     }
     ObDereferenceObject(process);
     ObDereferenceObject(section);
@@ -2152,13 +2156,27 @@ NTSTATUS NTAPI ZwMapViewOfSection(HANDLE section, HANDLE process, PVOID *base, U
     return status;
 }
 
+/* whether an image view starts at the address, which a debugger hears of when it goes. */
+static BOOLEAN image_view_at(PEPROCESS process, PVOID base)
+{
+    PMMADDRESS_SPACE as = &process->AddressSpace;
+    MiLockAddressSpace(as);
+    PMMVAD vad = MiFindVad(as, (ULONG_PTR)base);
+    BOOLEAN image = vad && vad->Type == MiVadImage && vad->StartVa == (ULONG_PTR)base;
+    MiUnlockAddressSpace(as);
+    return image;
+}
+
 NTSTATUS NTAPI NtUnmapViewOfSection(HANDLE process_handle, PVOID base)
 {
     PEPROCESS process;
     NTSTATUS status = PsReferenceProcessHandle(process_handle, PROCESS_VM_OPERATION, &process);
     if (!NT_SUCCESS(status))
         return status;
+    BOOLEAN told = process == PsCurrentProcess() && process->DebugPort && image_view_at(process, base);
     status = MiUnmapViewOfSection(process, base);
+    if (NT_SUCCESS(status) && told)
+        DbgkUnMapViewOfSection(base);
     ObDereferenceObject(process);
     return status;
 }
@@ -2202,7 +2220,10 @@ NTSTATUS NTAPI NtUnmapViewOfSectionEx(HANDLE process_handle, PVOID base, ULONG f
     NTSTATUS status = PsReferenceProcessHandle(process_handle, PROCESS_VM_OPERATION, &process);
     if (!NT_SUCCESS(status))
         return status;
+    BOOLEAN told = process == PsCurrentProcess() && process->DebugPort && image_view_at(process, base);
     status = MiUnmapViewOfSectionEx(process, base, flags);
+    if (NT_SUCCESS(status) && told)
+        DbgkUnMapViewOfSection(base);
     ObDereferenceObject(process);
     return status;
 }

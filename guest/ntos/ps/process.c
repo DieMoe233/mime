@@ -167,6 +167,7 @@ static void process_delete(PVOID object)
 {
     PEPROCESS process = object;
     MimeSessionUserProgramGone(process);
+    DbgkProcessDelete(process);
     MmFreeAddressSpaceRoot(&process->AddressSpace);
     if (process->MmLockedRanges)
         ExFreePool(process->MmLockedRanges);
@@ -814,6 +815,8 @@ static NTSTATUS query_process(HANDLE handle, PROCESSINFOCLASS klass, PVOID info,
         size = MmQueryVmCounters(process, out.bytes, length);
         break;
     case ProcessDebugPort:
+        /* windows tells only whether there is one. */
+        out.ptr = process->DebugPort ? ~(ULONG_PTR)0 : 0;
         size = sizeof(ULONG_PTR);
         break;
     case ProcessHandleCount:
@@ -827,11 +830,15 @@ static NTSTATUS query_process(HANDLE handle, PROCESSINFOCLASS klass, PVOID info,
         size = sizeof(ULONG_PTR);
         break;
     case ProcessDebugObjectHandle: {
-        /* mime has no debug objects, so no process has a debugger: a null handle and no port, as windows answers. */
+        /* a handle of the debug object, or a null handle and no port, as windows answers without a debugger. */
         HANDLE none = nullptr;
         size = sizeof(HANDLE);
         status = length != size ? STATUS_INFO_LENGTH_MISMATCH : STATUS_PORT_NOT_SET;
-        if (status == STATUS_PORT_NOT_SET) {
+        PVOID port = status == STATUS_PORT_NOT_SET ? process->DebugPort : nullptr;
+        if (port && NT_SUCCESS(ObOpenObjectByPointer(port, 0, nullptr, 0x1F000F, DbgkDebugObjectType,
+                                                     KeGetPreviousMode(), &none)))
+            status = STATUS_SUCCESS;
+        if (status == STATUS_PORT_NOT_SET || status == STATUS_SUCCESS) {
             if (KeGetPreviousMode() != UserMode)
                 *(PHANDLE)info = none;
             else if (!NT_SUCCESS(KiCopyToUser(info, &none, size)))
@@ -847,7 +854,8 @@ static NTSTATUS query_process(HANDLE handle, PROCESSINFOCLASS klass, PVOID info,
         return status;
     }
     case ProcessDebugFlags:
-        out.u32[0] = 1;
+        /* PROCESS_DEBUG_INHERIT, clear for a process started with DEBUG_ONLY_THIS_PROCESS. */
+        out.u32[0] = !process->NoDebugInherit;
         size = sizeof(ULONG);
         break;
     case ProcessDefaultHardErrorMode:
