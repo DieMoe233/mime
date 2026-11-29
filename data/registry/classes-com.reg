@@ -44,6 +44,30 @@
 @=expand:"%SystemRoot%\\system32\\onecoreuapcommonproxystub.dll"
 "ThreadingModel"="Both"
 
+; the statics of HttpDiagnosticProvider and the handlers of its events go through the proxies of
+; Windows.Web.Diagnostics.dll, Windows.Web.Http.Diagnostics.ProxyStubFactory.
+[HKCR\Interface\{5B824EC1-6A6C-47CC-AFEC-1E86BC26053B}]
+@="IHttpDiagnosticProviderStatics"
+[HKCR\Interface\{5B824EC1-6A6C-47CC-AFEC-1E86BC26053B}\ProxyStubClsid32]
+@="{EA92B647-F9C1-48ED-A0FF-433E54FF0D73}"
+[HKCR\Interface\{f8e10321-47bd-526a-a9b2-3bf12f725f8b}]
+@="HttpDiagnosticProviderRequestSentEventHandler"
+[HKCR\Interface\{f8e10321-47bd-526a-a9b2-3bf12f725f8b}\ProxyStubClsid32]
+@="{EA92B647-F9C1-48ED-A0FF-433E54FF0D73}"
+[HKCR\Interface\{2eef1846-8176-52af-8d2b-e0c932512e9f}]
+@="HttpDiagnosticProviderResponseReceivedEventHandler"
+[HKCR\Interface\{2eef1846-8176-52af-8d2b-e0c932512e9f}\ProxyStubClsid32]
+@="{EA92B647-F9C1-48ED-A0FF-433E54FF0D73}"
+[HKCR\Interface\{2281ad23-9c8d-5d82-9b20-bcf157b04fd9}]
+@="HttpDiagnosticProviderRequestResponseCompletedEventHandler"
+[HKCR\Interface\{2281ad23-9c8d-5d82-9b20-bcf157b04fd9}\ProxyStubClsid32]
+@="{EA92B647-F9C1-48ED-A0FF-433E54FF0D73}"
+[HKCR\CLSID\{EA92B647-F9C1-48ED-A0FF-433E54FF0D73}]
+@="Windows.Web.Http.Diagnostics.ProxyStubFactory"
+[HKCR\CLSID\{EA92B647-F9C1-48ED-A0FF-433E54FF0D73}\InprocServer32]
+@=expand:"%SystemRoot%\\system32\\Windows.Web.Diagnostics.dll"
+"ThreadingModel"="Both"
+
 ; IShellWindows is in the library of the internet controls.
 [HKCR\Interface\{85CB6900-4D95-11CF-960C-0080C7F4EE85}\ProxyStubClsid32]
 @="{00020424-0000-0000-C000-000000000046}"

@@ -86,10 +86,8 @@ HRESULT WINAPI DllCanUnloadNow(void)
     return S_FALSE;
 }
 
-/* windows' library serves the proxies of its interfaces here; its objects are agile and never need them. */
+/* the proxies and stubs of the statics and of the handlers of the events, Windows.Web.Http.Diagnostics.ProxyStubFactory. */
 HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void **object)
 {
-    if (object)
-        *object = nullptr;
-    return CLASS_E_CLASSNOTAVAILABLE;
+    return DiagProxyGetClassObject(clsid, riid, object);
 }

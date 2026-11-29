@@ -74,6 +74,103 @@ static const struct {
     {&g_mshtml, 0x2000000000ULL},
 };
 
+/* IAgileReference of combase: a handler of an apartment called back from any thread through its proxy. */
+typedef struct IAgileReference_ IAgileReference_;
+typedef struct IAgileReference_Vtbl {
+    HRESULT(STDMETHODCALLTYPE *QueryInterface)(IAgileReference_ *This, REFIID riid, void **object);
+    ULONG(STDMETHODCALLTYPE *AddRef)(IAgileReference_ *This);
+    ULONG(STDMETHODCALLTYPE *Release)(IAgileReference_ *This);
+    HRESULT(STDMETHODCALLTYPE *Resolve)(IAgileReference_ *This, REFIID riid, void **object);
+} IAgileReference_Vtbl;
+struct IAgileReference_ {
+    const IAgileReference_Vtbl *lpVtbl;
+};
+
+DECLSPEC_IMPORT HRESULT WINAPI RoGetAgileReference(ULONG options, REFIID riid, IUnknown *object,
+                                                   IAgileReference_ **reference);
+
+MIME_DEFINE_GUID(IID_HttpDiagnosticProviderRequestSentEventHandler, 0xF8E10321, 0x47BD, 0x526A, 0xA9, 0xB2, 0x3B, 0xF1,
+                 0x2F, 0x72, 0x5F, 0x8B);
+MIME_DEFINE_GUID(IID_HttpDiagnosticProviderResponseReceivedEventHandler, 0x2EEF1846, 0x8176, 0x52AF, 0x8D, 0x2B, 0xE0,
+                 0xC9, 0x32, 0x51, 0x2E, 0x9F);
+MIME_DEFINE_GUID(IID_HttpDiagnosticProviderRequestResponseCompletedEventHandler, 0x2281AD23, 0x9C8D, 0x5D82, 0x9B,
+                 0x20, 0xBC, 0xF1, 0x57, 0xB0, 0x4F, 0xD9);
+
+typedef struct AGILE_HANDLER {
+    IWrtEventHandler Iface;
+    volatile LONG Refs;
+    const IID *Iid;
+    IAgileReference_ *Reference;
+} AGILE_HANDLER;
+
+static HRESULT STDMETHODCALLTYPE agile_query(IWrtEventHandler *This, REFIID riid, void **object)
+{
+    AGILE_HANDLER *h = (AGILE_HANDLER *)This;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IAgileObject) || IsEqualIID(riid, h->Iid)) {
+        InterlockedIncrement(&h->Refs);
+        *object = This;
+        return S_OK;
+    }
+    *object = nullptr;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE agile_add_ref(IWrtEventHandler *This)
+{
+    return (ULONG)InterlockedIncrement(&((AGILE_HANDLER *)This)->Refs);
+}
+
+static ULONG STDMETHODCALLTYPE agile_release(IWrtEventHandler *This)
+{
+    AGILE_HANDLER *h = (AGILE_HANDLER *)This;
+    LONG refs = InterlockedDecrement(&h->Refs);
+    if (!refs) {
+        h->Reference->lpVtbl->Release(h->Reference);
+        HeapFree(GetProcessHeap(), 0, h);
+    }
+    return (ULONG)refs;
+}
+
+static HRESULT STDMETHODCALLTYPE agile_invoke(IWrtEventHandler *This, IInspectable *sender, IInspectable *args)
+{
+    AGILE_HANDLER *h = (AGILE_HANDLER *)This;
+    IWrtEventHandler *handler = nullptr;
+    HRESULT hr = h->Reference->lpVtbl->Resolve(h->Reference, h->Iid, (void **)&handler);
+    if (SUCCEEDED(hr)) {
+        hr = handler->lpVtbl->Invoke(handler, sender, args);
+        handler->lpVtbl->Release(handler);
+    }
+    return hr;
+}
+
+static const IWrtEventHandlerVtbl g_agile_vtbl = {agile_query, agile_add_ref, agile_release, agile_invoke};
+
+/* a handler that is not agile is kept as an agile reference and called in its apartment, as windows' event sources do. */
+static HRESULT add_handler(WRT_EVENT *event, const IID *iid, IWrtEventHandler *handler, EventRegistrationToken *token)
+{
+    if (!handler || !token)
+        return WrtEventAdd(event, handler, token);
+    IUnknown *agile = nullptr;
+    if (SUCCEEDED(handler->lpVtbl->QueryInterface(handler, &IID_IAgileObject, (void **)&agile))) {
+        agile->lpVtbl->Release(agile);
+        return WrtEventAdd(event, handler, token);
+    }
+    AGILE_HANDLER *h = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*h));
+    if (!h)
+        return E_OUTOFMEMORY;
+    HRESULT hr = RoGetAgileReference(0, iid, (IUnknown *)handler, &h->Reference);
+    if (FAILED(hr)) {
+        HeapFree(GetProcessHeap(), 0, h);
+        return hr;
+    }
+    h->Iface.lpVtbl = &g_agile_vtbl;
+    h->Refs = 1;
+    h->Iid = iid;
+    hr = WrtEventAdd(event, &h->Iface, token);
+    agile_release(&h->Iface);
+    return hr;
+}
+
 static HRESULT from_win32(ULONG error)
 {
     return error ? HRESULT_FROM_WIN32(error) : S_OK;
@@ -301,7 +398,7 @@ static HRESULT STDMETHODCALLTYPE provider_stop(void *This)
 
 static HRESULT STDMETHODCALLTYPE provider_add_sent(void *This, IWrtEventHandler *handler, EventRegistrationToken *token)
 {
-    return WrtEventAdd(&provider_of(This)->Sent, handler, token);
+    return add_handler(&provider_of(This)->Sent, &IID_HttpDiagnosticProviderRequestSentEventHandler, handler, token);
 }
 
 static HRESULT STDMETHODCALLTYPE provider_remove_sent(void *This, EventRegistrationToken token)
@@ -312,7 +409,8 @@ static HRESULT STDMETHODCALLTYPE provider_remove_sent(void *This, EventRegistrat
 static HRESULT STDMETHODCALLTYPE provider_add_received(void *This, IWrtEventHandler *handler,
                                                        EventRegistrationToken *token)
 {
-    return WrtEventAdd(&provider_of(This)->Received, handler, token);
+    return add_handler(&provider_of(This)->Received, &IID_HttpDiagnosticProviderResponseReceivedEventHandler, handler,
+                       token);
 }
 
 static HRESULT STDMETHODCALLTYPE provider_remove_received(void *This, EventRegistrationToken token)
@@ -323,7 +421,8 @@ static HRESULT STDMETHODCALLTYPE provider_remove_received(void *This, EventRegis
 static HRESULT STDMETHODCALLTYPE provider_add_completed(void *This, IWrtEventHandler *handler,
                                                         EventRegistrationToken *token)
 {
-    return WrtEventAdd(&provider_of(This)->Completed, handler, token);
+    return add_handler(&provider_of(This)->Completed, &IID_HttpDiagnosticProviderRequestResponseCompletedEventHandler,
+                       handler, token);
 }
 
 static HRESULT STDMETHODCALLTYPE provider_remove_completed(void *This, EventRegistrationToken token)

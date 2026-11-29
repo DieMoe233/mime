@@ -51,6 +51,7 @@ ROAPI BOOL WINAPI RoOriginateErrorW(HRESULT error, UINT length, LPCWSTR message)
 HRESULT STDMETHODCALLTYPE DiagPartialTrust(void *This, TrustLevel *level);
 
 HRESULT ProviderFactory(IActivationFactory **out);
+HRESULT DiagProxyGetClassObject(REFCLSID clsid, REFIID riid, void **object);
 
 /* a request or a response as the events show it: the times of its phases, its headers and its bodies. */
 typedef struct DIAG_ACCESS DIAG_ACCESS;

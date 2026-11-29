@@ -840,7 +840,7 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
     set(objects_windows.web.diagnostics ${arch}-lib-winrt)
     set(includes_windows.web.diagnostics guest/lib)
     set(libs_windows.web.diagnostics ${MIME_LIB_${arch}}/combase.lib ${MIME_LIB_${arch}}/advapi32.lib
-        ${MIME_LIB_${arch}}/tdh.lib)
+        ${MIME_LIB_${arch}}/tdh.lib ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/rpcrt4.lib)
     set(objects_windows.graphics ${arch}-lib-winrt)
     set(includes_windows.graphics guest/lib)
     set(libs_windows.graphics ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/combase.lib ${MIME_LIB_${arch}}/shcore.lib
@@ -1445,7 +1445,7 @@ list(APPEND MIME_X86_DLLS vaultcli:0x1B800000:vaultcli_imports)
 set(objects_vaultcli x86-lib-winrt)
 set(includes_vaultcli guest/lib)
 set(system_diagnostics_imports ntdll kernel32 user32 gdi32 win32u combase)
-set(web_diagnostics_imports ntdll kernel32 user32 gdi32 win32u combase advapi32 tdh)
+set(web_diagnostics_imports ntdll kernel32 user32 gdi32 win32u combase advapi32 tdh ole32 rpcrt4)
 list(APPEND MIME_X86_DLLS windows.system.diagnostics:0x1BC00000:system_diagnostics_imports
     windows.web.diagnostics:0x1C400000:web_diagnostics_imports)
 foreach(runtime windows.system.diagnostics windows.web.diagnostics)
