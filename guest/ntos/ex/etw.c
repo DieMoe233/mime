@@ -2181,6 +2181,18 @@ static NTSTATUS write_event(ETW_REGISTRATION *r, PVOID object, const UCHAR *bloc
     return status;
 }
 
+/* an event of a provider the kernel writes with no registration and no data, as EtwWrite of a provider it registers. */
+void EtwWriteProviderEvent(const GUID *provider)
+{
+    ETW_REGISTRATION r = {};
+    r.Provider = *provider;
+    PEPROCESS process = PsCurrentProcess();
+    r.Wow64 = PspIsWow64Process(process);
+    r.ProcessId = PsGetCurrentProcessId();
+    UCHAR block[TE_SIZE] = {};
+    write_event(&r, nullptr, block);
+}
+
 /* ------------------------------------------------------------------ */
 
 void ExpInitializeEtw(void)

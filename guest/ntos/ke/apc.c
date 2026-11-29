@@ -637,7 +637,9 @@ BOOLEAN KiDispatchUserException(PEXCEPTION_RECORD record, PKTRAP_FRAME frame)
      * the breakpoint and the thread goes on from there when it continues; the handlers see the breakpoint itself.
      */
     if (PsCurrentProcess()->DebugPort) {
-        BOOLEAN past = record->ExceptionCode == STATUS_BREAKPOINT && KI_TRAP_PC(frame) == (ULONG_PTR)record->ExceptionAddress;
+        /* STATUS_WX86_BREAKPOINT, the int3 of 32-bit code. */
+        BOOLEAN past = (record->ExceptionCode == STATUS_BREAKPOINT || record->ExceptionCode == (NTSTATUS)0x4000001FL) &&
+                       KI_TRAP_PC(frame) == (ULONG_PTR)record->ExceptionAddress;
         if (past)
             KI_TRAP_PC(frame)++;
         if (DbgkForwardException(record, FALSE))
@@ -675,6 +677,9 @@ NTSTATUS NTAPI NtRaiseException(PEXCEPTION_RECORD record, PCONTEXT context, BOOL
         KiExitToUserMode(frame);
         KiEnterUserMode(frame);
     }
+    /* then windows error reporting hears of it, as KiDispatchException sends it to the error port. */
+    if (!first_chance)
+        DbgkReportError(&rec);
     PEPROCESS process = PsCurrentProcess();
     KiLogPrintf("unhandled exception %08x at %p in process %u (%s)", rec.ExceptionCode, rec.ExceptionAddress,
                 (ULONG)(ULONG_PTR)process->UniqueProcessId, process->ImageFileName);

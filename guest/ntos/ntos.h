@@ -2126,6 +2126,9 @@ void DbgkProcessDelete(PEPROCESS process);
 /* ex/errorport.c: the event and the port name of windows error reporting. */
 void ExpInitializeErrorPort(void);
 NTSTATUS ExpSetErrorPort(PVOID info, ULONG length);
+/* the report of an exception no handler of the program took, to the error port of windows error reporting. */
+void DbgkReportError(PEXCEPTION_RECORD record);
+void EtwWriteProviderEvent(const GUID *provider);
 /* ex/firmware.c: the variable store of the firmware, and the firmware type system information reports. */
 void ExpInitializeFirmware(void);
 /* ex/power.c: the PowerRequest objects of NtPowerInformation. */

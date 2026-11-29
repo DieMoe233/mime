@@ -334,6 +334,15 @@ static void user_exception(PKTRAP_FRAME frame)
                     (ULONG)(ULONG_PTR)process->UniqueProcessId, process->ImageFileName);
         KiDumpTrapFrame("user context", frame);
         KiTraceUserFrames(frame);
+        /*
+         * measured on windows 11 26300: a debugger has it as a second chance that cannot be continued, its one parameter
+         * the code, then windows error reporting hears of it through the error port.
+         */
+        EXCEPTION_RECORD fail = {.ExceptionCode = STATUS_STACK_BUFFER_OVERRUN, .ExceptionFlags = EXCEPTION_NONCONTINUABLE,
+                                 .ExceptionAddress = (PVOID)frame->Rip, .NumberParameters = 1};
+        fail.ExceptionInformation[0] = frame->Rcx;
+        DbgkForwardException(&fail, TRUE);
+        DbgkReportError(&fail);
         PspTerminateProcess(process, STATUS_STACK_BUFFER_OVERRUN);
         KiExitToUserMode(frame);
         return;
