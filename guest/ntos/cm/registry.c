@@ -5,6 +5,7 @@
  * followed while parsing a path.
  */
 #include "cm.h"
+#include "../se/se.h"
 #include <mime/ntrtlsec.h>
 
 #define MAX_REPARSE 16
@@ -39,6 +40,9 @@ typedef struct CM_PARSE_CONTEXT {
 #define KEY_WOW64_64KEY_ 0x0100
 #define KEY_WOW64_32KEY_ 0x0200
 #define REG_OPTION_BACKUP_RESTORE_ 0x00000004
+/* what the backup privilege gives a key, KEY_READ, and what the restore privilege gives, KEY_WRITE and the standard rights. */
+#define KEY_BACKUP_RIGHTS 0x00020019
+#define KEY_RESTORE_RIGHTS 0x000F0006
 
 static WCHAR upcase(WCHAR c)
 {
@@ -637,8 +641,23 @@ static NTSTATUS key_parse(PVOID object, PVOID type, ULONG attributes, PUNICODE_S
     }
     if (NT_SUCCESS(status))
         status = walk(start, path, len, attributes, context, &node);
-    /* an existing key is checked against its descriptor; a key the program just made is its own. */
-    if (NT_SUCCESS(status) && ctx && ctx->Check && ctx->Disposition != REG_CREATED_NEW_KEY) {
+    /*
+     * an existing key is checked against its descriptor; a key the program just made is its own. one opened for backup
+     * or restore gets what the privileges held give whatever is asked and whatever the descriptor says, and is refused
+     * without them.
+     */
+    if (NT_SUCCESS(status) && ctx && ctx->Check && ctx->Disposition != REG_CREATED_NEW_KEY &&
+        (ctx->Options & REG_OPTION_BACKUP_RESTORE_)) {
+        ctx->Granted = 0;
+        if (SepSinglePrivilegeCheck(SE_BACKUP_PRIVILEGE, ctx->Mode))
+            ctx->Granted |= KEY_BACKUP_RIGHTS | ACCESS_SYSTEM_SECURITY;
+        if (SepSinglePrivilegeCheck(SE_RESTORE_PRIVILEGE, ctx->Mode))
+            ctx->Granted |= KEY_RESTORE_RIGHTS | ACCESS_SYSTEM_SECURITY;
+        if (ctx->Granted)
+            ctx->Checked = TRUE;
+        else
+            status = STATUS_ACCESS_DENIED;
+    } else if (NT_SUCCESS(status) && ctx && ctx->Check && ctx->Disposition != REG_CREATED_NEW_KEY) {
         SD_BLOB *sd;
         status = effective_sd(node, &sd);
         if (NT_SUCCESS(status)) {
@@ -997,6 +1016,13 @@ static NTSTATUS open_key(POBJECT_ATTRIBUTES oa, ACCESS_MASK access, CM_PARSE_CON
     ULONG attrs = oa->Attributes;
     if (mode == UserMode)
         attrs &= ~OBJ_KERNEL_HANDLE;
+    /* the system list the backup and restore privileges grant needs no security privilege. */
+    if (ctx->Checked && (ctx->Options & REG_OPTION_BACKUP_RESTORE_)) {
+        status = ObCreateHandle(PsCurrentProcess(), object, ctx->Granted, attrs, handle);
+        if (!NT_SUCCESS(status))
+            ObDereferenceObject(object);
+        return status;
+    }
     return ObInsertObject(object, ctx->Checked ? ctx->Granted : access, attrs, handle);
 }
 
