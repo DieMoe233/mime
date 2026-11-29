@@ -1385,7 +1385,7 @@ static void compute_metrics(FONT_INSTANCE *fi, const LOGFONTW *lf)
     tm->tmLastChar = face->LastChar;
     tm->tmDefaultChar = face->DefaultChar;
     tm->tmBreakChar = face->BreakChar;
-    tm->tmItalic = fi->Italic ? 255 : 0;
+    tm->tmItalic = fi->Italic || face->Italic ? 255 : 0;
     tm->tmUnderlined = fi->Underline ? 255 : 0;
     tm->tmStruckOut = fi->StrikeOut ? 255 : 0;
     /* TMPF_FIXED_PITCH is inverted: it is set for variable pitch fonts. */
@@ -2109,7 +2109,7 @@ const GLYPH *FontGetGlyph(FONT_INSTANCE *fi, ULONG codepoint)
 
 /*
  * GrepGetTextFaceW gives the face name of the logical font when the mapper took the face through a FontSubstitutes
- * name, so MS Shell Dlg stays MS Shell Dlg, and the family of the face otherwise.
+ * name, so MS Shell Dlg stays MS Shell Dlg, or by its full name, and the family of the face otherwise.
  */
 void FontGetFaceName(FONT_INSTANCE *fi, PCWSTR requested, PWSTR name, ULONG chars)
 {
@@ -2117,6 +2117,9 @@ void FontGetFaceName(FONT_INSTANCE *fi, PCWSTR requested, PWSTR name, ULONG char
         return;
     PCWSTR face = fi->Face->Family;
     if (requested && requested[0] && substitute(requested) != requested && !_wcsicmp(substitute(requested), face))
+        face = requested;
+    /* measured on windows 11: a face asked by its full name, Arial Bold, answers with the name as it was asked. */
+    else if (requested && requested[0] && _wcsicmp(requested, face) && !_wcsicmp(requested, fi->Face->FullName))
         face = requested;
     ULONG n = (ULONG)wcslen(face);
     if (n >= chars)
