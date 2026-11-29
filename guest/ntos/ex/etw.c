@@ -243,6 +243,7 @@ typedef struct ETW_SESSION {
     USHORT FilePathLength;
     WCHAR FilePath[270];
     ULONG FileNumber;
+    BOOLEAN SwitchPending;
     /* a file appended to keeps the mode, clock, size and start of the session that made it. */
     BOOLEAN Appended;
     ULONG HeaderMode, HeaderClock, HeaderMax;
@@ -789,28 +790,37 @@ static void write_at(ETW_SESSION *s, ULONG64 offset, const UCHAR *data, ULONG us
 static NTSTATUS open_log_file(ETW_SESSION *s);
 static void close_log_file(ETW_SESSION *s);
 
+/* a renewed file goes on in the file of the next number, which starts with its header. */
+static NTSTATUS switch_log_file(ETW_SESSION *s)
+{
+    close_log_file(s);
+    s->FileNumber++;
+    s->SwitchPending = FALSE;
+    return open_log_file(s);
+}
+
 /*
- * the next buffer of the file; a circular file goes back to the buffer after the header when it would grow past its
- * size, and a renewed one goes on in the file of the next number.
+ * the next buffer of the file, as EtwpFlushBufferToLogfile writes it: a circular file goes back to the buffer after the
+ * header once it holds its size. a renewed one that holds it still takes the buffer, and the logger goes on in the next
+ * file the next time it writes; windows writes a whole pass of buffers before, here each buffer is one.
  */
 static void write_buffer(ETW_SESSION *s, const UCHAR *data, ULONG used, USHORT type)
 {
     ULONG size = s->BufferKb * 1024;
     ULONG64 limit = (ULONG64)s->MaximumFileSize << 20;
-    if ((s->LogFileMode & MODE_FILE_NEWFILE) && limit && s->FileOffset + size > limit && s->FileBuffers > 1) {
-        close_log_file(s);
-        s->FileNumber++;
-        if (!NT_SUCCESS(open_log_file(s))) {
+    if (s->SwitchPending && !s->Stopping && !NT_SUCCESS(switch_log_file(s))) {
+        s->EventsLost++;
+        return;
+    }
+    if (limit && s->FileOffset >= limit) {
+        if (s->LogFileMode & MODE_FILE_CIRCULAR) {
+            s->FileOffset = size;
+        } else if (s->LogFileMode & MODE_FILE_NEWFILE) {
+            s->SwitchPending = TRUE;
+        } else {
             s->EventsLost++;
             return;
         }
-    }
-    if ((s->LogFileMode & MODE_FILE_CIRCULAR) && limit && s->FileOffset + size > limit)
-        s->FileOffset = size;
-    else if ((s->LogFileMode & MODE_FILE_SEQUENTIAL) && !(s->LogFileMode & MODE_FILE_NEWFILE) && limit &&
-             s->FileOffset + size > limit) {
-        s->EventsLost++;
-        return;
     }
     write_at(s, s->FileOffset, data, used, type);
     s->FileOffset += size;
@@ -1485,8 +1495,15 @@ static NTSTATUS logger_control(ULONG code, PVOID in, ULONG in_len, PVOID out, UL
             if (get32(info, LI_ENABLE_FLAGS))
                 s->EnableFlags = get32(info, LI_ENABLE_FLAGS);
         }
+        /*
+         * measured on windows 11: a stopping session writes what it holds to its file, then makes the next file of a
+         * renewed one that was full, and tells the buffers of that one.
+         */
+        s->Stopping = code == ETW_STOP_LOGGER;
         if (code == ETW_FLUSH_LOGGER || code == ETW_STOP_LOGGER)
             flush(s);
+        if (s->Stopping && s->SwitchPending && s->File)
+            switch_log_file(s);
         fill_info(s, info);
         status = write_name(s, info);
         if (code == ETW_STOP_LOGGER) {
