@@ -171,8 +171,33 @@ typedef struct Sd {
     Sid owner, group;
     Ace *aces;
     size_t count;
-    bool protect;
+    /* the control bits beyond the present dacl and the self relative form: protected, auto inherited and a sacl. */
+    uint16_t control;
 } Sd;
+
+#define SD_DACL_AUTO_INHERIT_REQ 0x0100
+#define SD_SACL_AUTO_INHERIT_REQ 0x0200
+#define SD_DACL_AUTO_INHERITED 0x0400
+#define SD_SACL_AUTO_INHERITED 0x0800
+#define SD_DACL_PROTECTED 0x1000
+#define SD_SACL_PROTECTED 0x2000
+#define SD_SACL_PRESENT 0x0010
+
+/* the flags of a list in sddl, P, AI and AR, before its entries; the bits of the dacl are given, the sacl's are shifted. */
+static const char *list_flags(const char *p, uint16_t *control, bool sacl)
+{
+    while (*p && *p != '(' && strncmp(p, "NO_ACCESS_CONTROL", 17) && !(p[1] == ':' && (*p == 'S' || *p == 'D'))) {
+        if (p[0] == 'A' && p[1] == 'I')
+            *control |= sacl ? SD_SACL_AUTO_INHERITED : SD_DACL_AUTO_INHERITED, p += 2;
+        else if (p[0] == 'A' && p[1] == 'R')
+            *control |= sacl ? SD_SACL_AUTO_INHERIT_REQ : SD_DACL_AUTO_INHERIT_REQ, p += 2;
+        else if (p[0] == 'P')
+            *control |= sacl ? SD_SACL_PROTECTED : SD_DACL_PROTECTED, p++;
+        else
+            return nullptr;
+    }
+    return p;
+}
 
 #define ACE_CI 0x02
 #define ACE_IO 0x08
@@ -291,13 +316,17 @@ static Sd *sd_parse(const char *text)
                 q++;
             sid_parse(p[0] == 'O' ? &sd->owner : &sd->group, start, (size_t)(q - start));
             p = q;
+        } else if (p[0] == 'S' && p[1] == ':') {
+            /* only the null system list, which windows writes as NO_ACCESS_CONTROL with its flags. */
+            p = list_flags(p + 2, &sd->control, true);
+            if (!p || strncmp(p, "NO_ACCESS_CONTROL", 17))
+                fail("only a null system list is supported: %s", text);
+            sd->control |= SD_SACL_PRESENT;
+            p += 17;
         } else if (p[0] == 'D' && p[1] == ':') {
-            p += 2;
-            while (*p && *p != '(') {
-                if (*p == 'P')
-                    sd->protect = true;
-                p++;
-            }
+            p = list_flags(p + 2, &sd->control, false);
+            if (!p)
+                fail("bad list flags in %s", text);
             while (*p == '(') {
                 const char *field[6];
                 size_t length[6];
@@ -356,7 +385,7 @@ static Sd *sd_inherit(const Sd *parent)
     *sd = *parent;
     sd->aces = nullptr;
     sd->count = 0;
-    sd->protect = false;
+    sd->control = SD_DACL_AUTO_INHERITED;
     for (size_t i = 0; i < parent->count; i++) {
         const Ace *ace = &parent->aces[i];
         if (!(ace->flags & ACE_CI))
@@ -377,7 +406,7 @@ static void sd_serialize(const Sd *sd, Buf *out)
     for (size_t i = 0; i < sd->count; i++)
         acl_size += 8 + sd->aces[i].sid.size;
     uint8_t header[20] = {1, 0};
-    put16(header + 2, 0x8004 | 0x0400 | (sd->protect ? 0x1000 : 0));
+    put16(header + 2, 0x8004 | sd->control);
     put32(header + 4, 20 + (uint32_t)acl_size);
     put32(header + 8, 20 + (uint32_t)acl_size + (uint32_t)sd->owner.size);
     put32(header + 12, 0);
