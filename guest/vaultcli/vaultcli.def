@@ -1,6 +1,27 @@
 ; the exports of vaultcli.dll of windows that are served, with their ordinals.
 LIBRARY vaultcli.dll
 EXPORTS
+    GetSettingUnit @101 NONAME
+    GetSettingUnits @102 NONAME
+    ApplySettingUnit @103 NONAME
+    RemoveSettingUnit @104 NONAME
+    TriggerSync @105 NONAME
+    FreeSettingUnits @106 NONAME
+    GetSettingUnitInfo @107 NONAME
     DllCanUnloadNow @108 PRIVATE
     DllGetActivationFactory @109 PRIVATE
     DllGetClassObject @110 PRIVATE
+    VaultAddItem @111
+    VaultCloseVault @112
+    VaultCreateItemType @113
+    VaultDeleteItemType @114
+    VaultEnumerateItemTypes @115
+    VaultEnumerateItems @116
+    VaultEnumerateVaults @117
+    VaultFindItems @118
+    VaultFree @119
+    VaultGetInformation @120
+    VaultGetItem @121
+    VaultGetItemType @122
+    VaultOpenVault @123
+    VaultRemoveItem @124

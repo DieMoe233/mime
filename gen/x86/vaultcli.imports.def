@@ -1,5 +1,26 @@
 LIBRARY vaultcli.dll
 EXPORTS
+    GetSettingUnit@12 @101 NONAME
+    GetSettingUnits@12 @102 NONAME
+    ApplySettingUnit@8 @103 NONAME
+    RemoveSettingUnit@8 @104 NONAME
+    TriggerSync@4 @105 NONAME
+    FreeSettingUnits@8 @106 NONAME
+    GetSettingUnitInfo@20 @107 NONAME
     DllCanUnloadNow@0 @108
     DllGetActivationFactory@8 @109
     DllGetClassObject@12 @110
+    VaultAddItem@20 @111
+    VaultCloseVault@4 @112
+    VaultCreateItemType@12 @113
+    VaultDeleteItemType@12 @114
+    VaultEnumerateItemTypes@16 @115
+    VaultEnumerateItems@16 @116
+    VaultEnumerateVaults@12 @117
+    VaultFindItems@28 @118
+    VaultFree@4 @119
+    VaultGetInformation@12 @120
+    VaultGetItem@32 @121
+    VaultGetItemType@16 @122
+    VaultOpenVault@12 @123
+    VaultRemoveItem@24 @124
