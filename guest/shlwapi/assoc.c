@@ -835,61 +835,45 @@ HRESULT WINAPI AssocQueryKeyA(ASSOCF flags, ASSOCKEY which, LPCSTR name, LPCSTR 
 
 /* ------------------------------------------------------------------ perceived types */
 
+/* the kinds shlwapi knows by name, with the extensions it holds to one of them whatever the registry says. */
 static const struct {
-    PCWSTR extension;
     PERCEIVED type;
-    PERCEIVEDFLAG flags;
-} known_types[] = {
-    {L".txt", PERCEIVED_TYPE_TEXT, PERCEIVEDFLAG_HARDCODED},
-    {L".bmp", PERCEIVED_TYPE_IMAGE, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_GDIPLUS},
-    {L".dib", PERCEIVED_TYPE_IMAGE, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_GDIPLUS},
-    {L".emf", PERCEIVED_TYPE_IMAGE, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_GDIPLUS},
-    {L".gif", PERCEIVED_TYPE_IMAGE, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_GDIPLUS},
-    {L".ico", PERCEIVED_TYPE_IMAGE, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_GDIPLUS},
-    {L".jfif", PERCEIVED_TYPE_IMAGE, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_GDIPLUS},
-    {L".jpe", PERCEIVED_TYPE_IMAGE, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_GDIPLUS},
-    {L".jpeg", PERCEIVED_TYPE_IMAGE, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_GDIPLUS},
-    {L".jpg", PERCEIVED_TYPE_IMAGE, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_GDIPLUS},
-    {L".png", PERCEIVED_TYPE_IMAGE, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_GDIPLUS},
-    {L".rle", PERCEIVED_TYPE_IMAGE, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_GDIPLUS},
-    {L".tif", PERCEIVED_TYPE_IMAGE, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_GDIPLUS},
-    {L".tiff", PERCEIVED_TYPE_IMAGE, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_GDIPLUS},
-    {L".wmf", PERCEIVED_TYPE_IMAGE, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_GDIPLUS},
-    {L".aif", PERCEIVED_TYPE_AUDIO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".aiff", PERCEIVED_TYPE_AUDIO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".au", PERCEIVED_TYPE_AUDIO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".mid", PERCEIVED_TYPE_AUDIO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".midi", PERCEIVED_TYPE_AUDIO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".mp3", PERCEIVED_TYPE_AUDIO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".rmi", PERCEIVED_TYPE_AUDIO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".snd", PERCEIVED_TYPE_AUDIO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".wav", PERCEIVED_TYPE_AUDIO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".wma", PERCEIVED_TYPE_AUDIO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".asf", PERCEIVED_TYPE_VIDEO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".avi", PERCEIVED_TYPE_VIDEO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".m1v", PERCEIVED_TYPE_VIDEO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".mp2", PERCEIVED_TYPE_VIDEO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".mpa", PERCEIVED_TYPE_VIDEO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".mpe", PERCEIVED_TYPE_VIDEO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".mpeg", PERCEIVED_TYPE_VIDEO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".mpg", PERCEIVED_TYPE_VIDEO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".mp4", PERCEIVED_TYPE_VIDEO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".wmv", PERCEIVED_TYPE_VIDEO, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_WMSDK},
-    {L".cab", PERCEIVED_TYPE_COMPRESSED, PERCEIVEDFLAG_HARDCODED},
-    {L".zip", PERCEIVED_TYPE_COMPRESSED, PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_ZIPFOLDER},
-    {L".bat", PERCEIVED_TYPE_APPLICATION, PERCEIVEDFLAG_HARDCODED},
-    {L".cmd", PERCEIVED_TYPE_APPLICATION, PERCEIVEDFLAG_HARDCODED},
-    {L".com", PERCEIVED_TYPE_APPLICATION, PERCEIVEDFLAG_HARDCODED},
-    {L".exe", PERCEIVED_TYPE_APPLICATION, PERCEIVEDFLAG_HARDCODED},
-    {L".pif", PERCEIVED_TYPE_APPLICATION, PERCEIVEDFLAG_HARDCODED},
-    {L".scr", PERCEIVED_TYPE_APPLICATION, PERCEIVEDFLAG_HARDCODED},
+    PCWSTR name;
+    PERCEIVEDFLAG named;
+    PERCEIVEDFLAG built_in;
+    PCWSTR extensions[18];
+} known_kinds[] = {
+    {PERCEIVED_TYPE_UNSPECIFIED, L"", PERCEIVEDFLAG_SOFTCODED, PERCEIVEDFLAG_HARDCODED, {L".lnk", L".search-ms"}},
+    {PERCEIVED_TYPE_IMAGE, L"image", PERCEIVEDFLAG_SOFTCODED,
+     PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_NATIVESUPPORT | PERCEIVEDFLAG_GDIPLUS,
+     {L".bmp", L".dib", L".emf", L".gif", L".ico", L".jfif", L".jpg", L".jpe", L".jpeg", L".png", L".rle", L".tif",
+      L".tiff", L".wmf"}},
+    {PERCEIVED_TYPE_AUDIO, L"audio", PERCEIVEDFLAG_SOFTCODED,
+     PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_NATIVESUPPORT | PERCEIVEDFLAG_WMSDK,
+     {L".mp3", L".wav", L".wma", L".mid", L".midi", L".aif", L".aifc", L".aiff", L".au", L".m3u", L".mp2", L".rmi",
+      L".snd", L".wax"}},
+    {PERCEIVED_TYPE_DOCUMENT, L"document", PERCEIVEDFLAG_SOFTCODED, PERCEIVEDFLAG_HARDCODED,
+     {L".mht", L".htm", L".html"}},
+    {PERCEIVED_TYPE_TEXT, L"text", PERCEIVEDFLAG_SOFTCODED | PERCEIVEDFLAG_NATIVESUPPORT,
+     PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_NATIVESUPPORT, {}},
+    {PERCEIVED_TYPE_VIDEO, L"video", PERCEIVEDFLAG_SOFTCODED,
+     PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_NATIVESUPPORT | PERCEIVEDFLAG_WMSDK,
+     {L".avi", L".asf", L".asx", L".ivf", L".m1v", L".mp2v", L".mpa", L".mpe", L".mpeg", L".mpg", L".mpv2", L".wm",
+      L".wmv", L".wmx", L".wvx", L".dvr-ms"}},
+    {PERCEIVED_TYPE_COMPRESSED, L"compressed", PERCEIVEDFLAG_SOFTCODED,
+     PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_NATIVESUPPORT | PERCEIVEDFLAG_ZIPFOLDER, {L".zip"}},
+    {PERCEIVED_TYPE_SYSTEM, L"system", PERCEIVEDFLAG_SOFTCODED, PERCEIVEDFLAG_HARDCODED, {L".cpl"}},
+    {PERCEIVED_TYPE_APPLICATION, L"application", PERCEIVEDFLAG_SOFTCODED, PERCEIVEDFLAG_HARDCODED,
+     {L".bas", L".bat", L".cmd", L".com", L".exe", L".hta", L".msi", L".pif", L".reg", L".scr", L".vb"}},
+    {PERCEIVED_TYPE_GAMEMEDIA, L"gamemedia", PERCEIVEDFLAG_SOFTCODED | PERCEIVEDFLAG_NATIVESUPPORT,
+     PERCEIVEDFLAG_HARDCODED | PERCEIVEDFLAG_NATIVESUPPORT, {}},
 };
 
-static const PCWSTR perceived_names[] = {L"unknown",    L"text",     L"image",  L"audio",
-                                         L"video",      L"compressed", L"document", L"system",
-                                         L"application", L"gamemedia", L"contacts"};
-
-/* the registry's PerceivedType first, then the types windows has built in. */
+/*
+ * read from shlwapi.dll of build 26300: the built in extensions come before the registry, then the PerceivedType of the
+ * extension's key, then that of its SystemFileAssociations key. a kind shlwapi has no name for is a custom one. shortcuts
+ * and saved searches are held to no kind at all, which is E_FAIL.
+ */
 HRESULT WINAPI AssocGetPerceivedType(LPCWSTR extension, PERCEIVED *type, PERCEIVEDFLAG *flags, LPWSTR *name)
 {
     if (!extension || !type || !flags)
@@ -898,41 +882,54 @@ HRESULT WINAPI AssocGetPerceivedType(LPCWSTR extension, PERCEIVED *type, PERCEIV
     *flags = PERCEIVEDFLAG_UNDEFINED;
     if (name)
         *name = nullptr;
-    PERCEIVED found = PERCEIVED_TYPE_UNSPECIFIED;
-    PERCEIVEDFLAG found_flags = 0;
-    WCHAR value[64];
-    CLASS_KEY ext;
-    BOOL registered = FALSE;
-    if (*extension == L'.' && open_class(extension, TRUE, &ext)) {
-        registered = class_string(&ext, nullptr, L"PerceivedType", value, RTL_NUMBER_OF(value));
-        close_class(&ext);
-    }
-    if (registered) {
-        found = PERCEIVED_TYPE_CUSTOM;
-        found_flags = PERCEIVEDFLAG_SOFTCODED;
-        for (ULONG i = 1; i < RTL_NUMBER_OF(perceived_names); i++)
-            if (!lstrcmpiW(value, perceived_names[i]))
-                found = (PERCEIVED)i;
-    } else {
-        for (ULONG i = 0; i < RTL_NUMBER_OF(known_types); i++) {
-            if (!lstrcmpiW(extension, known_types[i].extension)) {
-                found = known_types[i].type;
-                found_flags = known_types[i].flags;
-                wcscpy(value, perceived_names[found]);
-                break;
-            }
+    WCHAR value[40];
+    LPCWSTR kind = nullptr;
+    for (ULONG i = 0; i < RTL_NUMBER_OF(known_kinds) && !kind; i++) {
+        for (ULONG e = 0; e < RTL_NUMBER_OF(known_kinds[i].extensions) && known_kinds[i].extensions[e]; e++) {
+            if (lstrcmpiW(extension, known_kinds[i].extensions[e]))
+                continue;
+            *type = known_kinds[i].type;
+            *flags = known_kinds[i].built_in;
+            kind = known_kinds[i].name;
+            break;
         }
     }
-    if (found == PERCEIVED_TYPE_UNSPECIFIED)
-        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
-    *type = found;
-    *flags = found_flags;
+    if (kind && !*kind)
+        return E_FAIL;
+    if (!kind) {
+        WCHAR system[MAX_PATH + 32];
+        CLASS_KEY key;
+        BOOL found = FALSE;
+        if (wcslen(extension) >= MAX_PATH)
+            return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+        wsprintfW(system, L"SystemFileAssociations\\%s", extension);
+        LPCWSTR places[2] = {extension, system};
+        for (ULONG i = 0; i < 2 && !found; i++) {
+            if (!open_class(places[i], TRUE, &key))
+                continue;
+            found = class_string(&key, nullptr, L"PerceivedType", value, RTL_NUMBER_OF(value));
+            close_class(&key);
+        }
+        if (!found)
+            return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+        *type = PERCEIVED_TYPE_CUSTOM;
+        *flags = PERCEIVEDFLAG_SOFTCODED;
+        kind = value;
+        for (ULONG i = 0; i < RTL_NUMBER_OF(known_kinds); i++) {
+            if (lstrcmpiW(value, known_kinds[i].name))
+                continue;
+            *type = known_kinds[i].type;
+            *flags = known_kinds[i].named;
+            kind = known_kinds[i].name;
+            break;
+        }
+    }
     if (name) {
-        SIZE_T bytes = (wcslen(value) + 1) * sizeof(WCHAR);
+        SIZE_T bytes = (wcslen(kind) + 1) * sizeof(WCHAR);
         *name = ShlTaskAlloc(bytes);
         if (!*name)
             return E_OUTOFMEMORY;
-        memcpy(*name, value, bytes);
+        memcpy(*name, kind, bytes);
     }
     return S_OK;
 }
