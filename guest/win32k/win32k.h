@@ -1689,6 +1689,8 @@ ULONG MenuFlattenForHost(HMENU handle, MimeTrayItem *items, ULONG *ids, ULONG ma
 void WndCheckMonitorDpi(WND *w);
 UINT WndHostDpi(WND *w);
 int MetricsGet(int index, UINT dpi);
+LOGFONTW MetricsMenuFont(UINT dpi, ULONG *generation);
+void UserSharedMetricsChanged(void);
 int MetricsGetFor(int index, UINT dpi, ULONG awareness);
 BOOLEAN MetricsKeyboardCues(void);
 COLORREF MetricsSysColor(int index);

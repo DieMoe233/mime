@@ -38,12 +38,15 @@ static FONT_INSTANCE *menu_font(UINT dpi)
 {
     static FONT_INSTANCE *font;
     static UINT font_dpi;
-    if (!font || font_dpi != dpi) {
-        LOGFONTW lf = W32MessageFontForDpi(dpi);
+    static ULONG font_generation;
+    ULONG generation;
+    LOGFONTW lf = MetricsMenuFont(dpi, &generation);
+    if (!font || font_dpi != dpi || font_generation != generation) {
         FONT_INSTANCE *f = FontRealize(&lf, dpi);
         if (f) {
             font = f;
             font_dpi = dpi;
+            font_generation = generation;
         }
     }
     return font;

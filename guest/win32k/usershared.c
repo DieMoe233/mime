@@ -155,6 +155,13 @@ static void all_dpi_metrics(void)
         dpi_metrics(i, 72 + 24 * i);
 }
 
+/* the metrics changed, as SPI_SETNONCLIENTMETRICS changes those of menus. */
+void UserSharedMetricsChanged(void)
+{
+    if (g_shared)
+        all_dpi_metrics();
+}
+
 BOOL NTAPI NtUserEnsureDpiDepSysMetCacheForPlateau(UINT dpi)
 {
     UserEnter();

@@ -189,6 +189,40 @@ static int scale(int v, UINT dpi)
     return W32MulDiv(v, (LONG)dpi, 96);
 }
 
+/*
+ * what SPI_SETNONCLIENTMETRICS set, in the pixels of 96 dpi. the menu font and sizes are those the menu bar draws
+ * with, the rest is kept for SPI_GETNONCLIENTMETRICS.
+ */
+#define SPI_SETNONCLIENTMETRICS 0x002A
+static NONCLIENTMETRICSW g_nonclient;
+static BOOLEAN g_nonclient_set;
+static ULONG g_menu_generation;
+
+static LOGFONTW scaled_font(LOGFONTW lf, UINT dpi)
+{
+    lf.lfHeight = scale(lf.lfHeight, dpi);
+    lf.lfWidth = scale(lf.lfWidth, dpi);
+    return lf;
+}
+
+static int menu_height(UINT dpi)
+{
+    return g_nonclient_set ? scale(g_nonclient.iMenuHeight, dpi) : scale(19, dpi);
+}
+
+static int menu_width(UINT dpi)
+{
+    return g_nonclient_set ? scale(g_nonclient.iMenuWidth, dpi) : scale(19, dpi);
+}
+
+/* the font of menus at a dpi, and a number that changes whenever it does. */
+LOGFONTW MetricsMenuFont(UINT dpi, ULONG *generation)
+{
+    if (generation)
+        *generation = g_menu_generation;
+    return g_nonclient_set ? scaled_font(g_nonclient.lfMenuFont, dpi) : W32MessageFontForDpi(dpi);
+}
+
 /* the sizes of the screen in the pixels of an awareness. */
 static int screen(int v, ULONG awareness)
 {
@@ -278,7 +312,7 @@ int MetricsGetFor(int index, UINT dpi, ULONG awareness)
     case SM_CYCURSOR:
         return cursor_size(dpi);
     case SM_CYMENU:
-        return scale(19, dpi) + 1;
+        return menu_height(dpi) + 1;
     case SM_CXFULLSCREEN:
         return screen(W32Display.Work.right, awareness) - screen(W32Display.Work.left, awareness);
     case SM_CYFULLSCREEN:
@@ -329,8 +363,9 @@ int MetricsGetFor(int index, UINT dpi, ULONG awareness)
     case SM_CYSMICON:
         return scale(16, dpi);
     case SM_CXMENUSIZE:
+        return menu_width(dpi);
     case SM_CYMENUSIZE:
-        return scale(19, dpi);
+        return menu_height(dpi);
     case SM_CXMENUCHECK:
     case SM_CYMENUCHECK:
         return menu_check(dpi);
@@ -375,6 +410,65 @@ static void fill_nonclient(NONCLIENTMETRICSW *m, UINT dpi)
     m->lfMessageFont = W32MessageFontForDpi(dpi);
     if (size >= sizeof(NONCLIENTMETRICSW))
         m->iPaddedBorderWidth = scale(4, dpi);
+    if (g_nonclient_set) {
+        const NONCLIENTMETRICSW *n = &g_nonclient;
+        m->iBorderWidth = n->iBorderWidth;
+        m->iScrollWidth = scale(n->iScrollWidth, dpi);
+        m->iScrollHeight = scale(n->iScrollHeight, dpi);
+        m->iCaptionWidth = scale(n->iCaptionWidth, dpi);
+        m->iCaptionHeight = scale(n->iCaptionHeight, dpi);
+        m->lfCaptionFont = scaled_font(n->lfCaptionFont, dpi);
+        m->iSmCaptionWidth = scale(n->iSmCaptionWidth, dpi);
+        m->iSmCaptionHeight = scale(n->iSmCaptionHeight, dpi);
+        m->lfSmCaptionFont = scaled_font(n->lfSmCaptionFont, dpi);
+        m->iMenuWidth = menu_width(dpi);
+        m->iMenuHeight = menu_height(dpi);
+        m->lfMenuFont = scaled_font(n->lfMenuFont, dpi);
+        m->lfStatusFont = scaled_font(n->lfStatusFont, dpi);
+        m->lfMessageFont = scaled_font(n->lfMessageFont, dpi);
+        if (size >= sizeof(NONCLIENTMETRICSW))
+            m->iPaddedBorderWidth = scale(n->iPaddedBorderWidth, dpi);
+    }
+}
+
+/*
+ * SPI_SETNONCLIENTMETRICS, as measured on windows 11: the menu is at least 2 pixels taller than its font, the sizes
+ * are otherwise taken as given.
+ */
+static BOOL set_nonclient(PVOID data, UINT dpi)
+{
+    NONCLIENTMETRICSW m;
+    memset(&m, 0, sizeof(m));
+    if (!NT_SUCCESS(MimeCopyFromUser(&m.cbSize, data, sizeof(UINT))))
+        return FALSE;
+    if (m.cbSize != sizeof(NONCLIENTMETRICSW) && m.cbSize != sizeof(NONCLIENTMETRICSW) - sizeof(int))
+        return FALSE;
+    if (!NT_SUCCESS(MimeCopyFromUser(&m, data, m.cbSize)))
+        return FALSE;
+    if (m.cbSize < sizeof(NONCLIENTMETRICSW))
+        m.iPaddedBorderWidth = scale(4, dpi);
+    FONT_INSTANCE *fi = FontRealize(&m.lfMenuFont, dpi);
+    if (fi && m.iMenuHeight < fi->Metrics.tmHeight + 2)
+        m.iMenuHeight = fi->Metrics.tmHeight + 2;
+    /* kept at 96 dpi. */
+    NONCLIENTMETRICSW base = m;
+    base.cbSize = sizeof(base);
+    LOGFONTW *fonts[] = {&base.lfCaptionFont, &base.lfSmCaptionFont, &base.lfMenuFont, &base.lfStatusFont,
+                         &base.lfMessageFont};
+    for (ULONG i = 0; i < RTL_NUMBER_OF(fonts); i++) {
+        fonts[i]->lfHeight = W32MulDiv(fonts[i]->lfHeight, 96, (LONG)dpi);
+        fonts[i]->lfWidth = W32MulDiv(fonts[i]->lfWidth, 96, (LONG)dpi);
+    }
+    int *sizes[] = {&base.iScrollWidth, &base.iScrollHeight, &base.iCaptionWidth, &base.iCaptionHeight,
+                    &base.iSmCaptionWidth, &base.iSmCaptionHeight, &base.iMenuWidth, &base.iMenuHeight,
+                    &base.iPaddedBorderWidth};
+    for (ULONG i = 0; i < RTL_NUMBER_OF(sizes); i++)
+        *sizes[i] = W32MulDiv(*sizes[i], 96, (LONG)dpi);
+    g_nonclient = base;
+    g_nonclient_set = TRUE;
+    g_menu_generation++;
+    UserSharedMetricsChanged();
+    return TRUE;
 }
 
 /* data is a user pointer; the caller holds the user lock. */
@@ -499,6 +593,8 @@ BOOL MetricsParametersInfo(UINT action, UINT param, PVOID data, UINT ini, UINT d
         return FALSE;
     }
     switch (action) {
+    case SPI_SETNONCLIENTMETRICS:
+        return set_nonclient(data, dpi);
     case SPI_GETNONCLIENTMETRICS: {
         NONCLIENTMETRICSW m;
         if (!NT_SUCCESS(MimeCopyFromUser(&m.cbSize, data, sizeof(UINT))))
