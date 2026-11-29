@@ -114,6 +114,8 @@ HRESULT StoreRead(IInspectable *store, HSTRING *application, GUID *application_i
 HRESULT CredentialFromItem(const VLT_ITEM *item, void **out);
 HRESULT CredentialFields(void *credential, HSTRING *resource, HSTRING *user, HSTRING *password, IInspectable **store);
 HRESULT PasswordVaultFactory(IActivationFactory **out);
+HRESULT WebAccountProviderFactory(IActivationFactory **out);
+HRESULT WebAccountFactory(IActivationFactory **out);
 HRESULT VaultHresult(DWORD error);
 
 #endif

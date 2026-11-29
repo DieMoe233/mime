@@ -180,6 +180,18 @@
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
 
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.WebAccount]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\system32\\vaultcli.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.WebAccountProvider]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\system32\\vaultcli.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.PasswordCredential]
 "ActivationType"=dword:00000000
 "DllPath"=expand:"%SystemRoot%\\SysWOW64\\vaultcli.dll"
@@ -193,6 +205,18 @@
 "TrustLevel"=dword:00000000
 
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.PasswordVault]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\SysWOW64\\vaultcli.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.WebAccount]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\SysWOW64\\vaultcli.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.WebAccountProvider]
 "ActivationType"=dword:00000000
 "DllPath"=expand:"%SystemRoot%\\SysWOW64\\vaultcli.dll"
 "Threading"=dword:00000000
