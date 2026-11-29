@@ -55,31 +55,48 @@ static ULONG g_next_key = 1;
 static UINT_PTR g_next_cookie = 1;
 
 /*
- * the registered runtime class an activation names. its name is an HSTRING of the serialized property, whose characters
- * follow their size in bytes: a registered name found there with its size before it is the class.
+ * the activatable class id of the ComWinRTActivationPropertiesData of combase 26300, as its type pickling writes it:
+ * the 64 bytes of the flat part, whose first field is the user marshal marker of the HSTRING, then that HSTRING first
+ * of the deferred data, the HSTRING_UserMarshal form of a magic, the size in bytes and the characters.
  */
+#define USER_MARSHAL_MARKER 0x72657355
+#define HSTRING_WIRE_MAGIC 0x50746457
+#define RUNTIME_FLAT_BYTES 64
+
+static BOOL runtime_class_id(const BYTE *data, ULONG bytes, WCHAR *name, ULONG chars)
+{
+    ULONG marker, magic, size;
+    if (bytes < RUNTIME_FLAT_BYTES + 8)
+        return FALSE;
+    memcpy(&marker, data, 4);
+    memcpy(&magic, data + RUNTIME_FLAT_BYTES, 4);
+    memcpy(&size, data + RUNTIME_FLAT_BYTES + 4, 4);
+    if (marker != USER_MARSHAL_MARKER || magic != HSTRING_WIRE_MAGIC || (size & 1) || size / 2 >= chars ||
+        size > bytes - RUNTIME_FLAT_BYTES - 8)
+        return FALSE;
+    memcpy(name, data + RUNTIME_FLAT_BYTES + 8, size);
+    name[size / 2] = 0;
+    return TRUE;
+}
+
+/* the server that registered the runtime class an activation names. */
 static BOOL find_runtime_class(const BYTE *data, ULONG bytes, RS_CLASS *out)
 {
+    WCHAR name[256];
+    if (!runtime_class_id(data, bytes, name, RTL_NUMBER_OF(name)))
+        return FALSE;
     BOOL found = FALSE;
     AcquireSRWLockShared(&g_scm_lock);
     for (RS_RUNTIME_CLASS *e = g_runtime_classes; e && !found; e = e->Next) {
-        ULONG size = (ULONG)wcslen(e->Name) * sizeof(WCHAR);
-        for (ULONG at = 8; size && at + size <= bytes && !found; at += 2) {
-            if (memcmp(data + at, e->Name, size))
-                continue;
-            ULONG before, earlier;
-            memcpy(&before, data + at - 4, 4);
-            memcpy(&earlier, data + at - 8, 4);
-            if (before != size && earlier != size)
-                continue;
-            memset(out, 0, sizeof(*out));
-            out->Oxid = e->Oxid;
-            out->Ipid = e->Ipid;
-            out->Flags = e->Flags;
-            out->Pid = e->Pid;
-            out->Key = e->Key;
-            found = TRUE;
-        }
+        if (wcscmp(e->Name, name))
+            continue;
+        memset(out, 0, sizeof(*out));
+        out->Oxid = e->Oxid;
+        out->Ipid = e->Ipid;
+        out->Flags = e->Flags;
+        out->Pid = e->Pid;
+        out->Key = e->Key;
+        found = TRUE;
     }
     ReleaseSRWLockShared(&g_scm_lock);
     return found;
