@@ -2764,37 +2764,14 @@ static BOOLEAN cbt_create(WND *w, LPVOID param, HWND parent, int placed[4], PCWS
  * CreateWindowInternal in its top bits, a value user32 always gives as 0 and the activation context. bit 31 of the
  * extended style says the caller is ansi.
  */
-HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, const void *user_class, const void *user_version,
-                                const void *user_name, DWORD style, int x, int y, int cx, int cy, HWND parent_h,
-                                HMENU menu, HINSTANCE instance, LPVOID param, DWORD band, DWORD flags, DWORD unknown,
-                                PVOID actctx)
+/* the strings are the kernel's. awareness is the one the window has whatever its thread, or -1 for the thread's. */
+static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR version_name, ATOM version_atom, PWSTR name,
+                          SIZE_T name_chars, DWORD style, int x, int y, int cx, int cy, HWND parent_h, HMENU menu,
+                          HINSTANCE instance, LPVOID param, LONG awareness)
 {
-    PWSTR class_name = nullptr, version_name = nullptr, name = nullptr;
-    ATOM atom, version_atom;
-    SIZE_T name_chars = 0;
     HWND result = nullptr;
-    (void)band, (void)unknown, (void)actctx, (void)flags;
     ex_style &= ~0x80000000u;
     DWORD requested_style = style;
-    if (!NT_SUCCESS(capture_large_string(user_class, &class_name, nullptr, &atom)) ||
-        !NT_SUCCESS(capture_large_string(user_version ? user_version : user_class, &version_name, nullptr,
-                                         &version_atom))) {
-        DbgPrint("win32k: CreateWindowEx pid %u: bad class pointer\n", (ULONG)(ULONG_PTR)PsGetCurrentProcessId());
-        W32Free(class_name);
-        W32SetLastError(ERROR_INVALID_PARAMETER);
-        return nullptr;
-    }
-    if (user_name && !NT_SUCCESS(capture_large_string(user_name, &name, &name_chars, nullptr))) {
-        W32Free(class_name);
-        W32Free(version_name);
-        W32SetLastError(ERROR_NOACCESS);
-        return nullptr;
-    }
-    /* the caption of a window is drawn here, with a font no program asked for. */
-    if ((style & WS_CAPTION) == WS_CAPTION && !(style & WS_CHILD)) {
-        LOGFONTW caption = W32CaptionFontForDpi(96);
-        FontAskFor(caption.lfFaceName);
-    }
     UserEnter();
     W32THREAD *t = W32GetThread();
     WND *desktop = WndDesktop();
@@ -2986,6 +2963,10 @@ HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, const void *user_class, const vo
      * windows gives this first WM_NCCALCSIZE the rectangle on the screen, a child's included.
      */
     RECT window = w->WindowRect, client;
+    if (awareness >= 0) {
+        *WndEdit(w, Awareness) = (UCHAR)awareness;
+        *WndEdit(w, Dpi) = DpiScaleOf(w->Awareness);
+    }
     calc_client(w, &window, &window, &client, FALSE, nullptr);
     if (!alive(w)) {
         W32Free(cs);
@@ -3171,12 +3152,57 @@ BOOL NTAPI NtUserSetWindowPos(HWND hwnd, HWND after, int x, int y, int cx, int c
             point_from_caller(w, &at);
         else
             size_from_caller(w, &at);
+    return result;
+}
+
+HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, const void *user_class, const void *user_version,
+                                const void *user_name, DWORD style, int x, int y, int cx, int cy, HWND parent_h,
+                                HMENU menu, HINSTANCE instance, LPVOID param, DWORD band, DWORD flags, DWORD unknown,
+                                PVOID actctx)
+{
+    PWSTR class_name = nullptr, version_name = nullptr, name = nullptr;
+    ATOM atom, version_atom;
+    SIZE_T name_chars = 0;
+    (void)band, (void)unknown, (void)actctx, (void)flags;
+    if (!NT_SUCCESS(capture_large_string(user_class, &class_name, nullptr, &atom)) ||
+        !NT_SUCCESS(capture_large_string(user_version ? user_version : user_class, &version_name, nullptr,
+                                         &version_atom))) {
+        DbgPrint("win32k: CreateWindowEx pid %u: bad class pointer\n", (ULONG)(ULONG_PTR)PsGetCurrentProcessId());
+        W32Free(class_name);
+        W32SetLastError(ERROR_INVALID_PARAMETER);
+        return nullptr;
+    }
+    if (user_name && !NT_SUCCESS(capture_large_string(user_name, &name, &name_chars, nullptr))) {
+        W32Free(class_name);
+        W32Free(version_name);
+        W32SetLastError(ERROR_NOACCESS);
+        return nullptr;
+    }
+    /* the caption of a window is drawn here, with a font no program asked for. */
+    if ((style & WS_CAPTION) == WS_CAPTION && !(style & WS_CHILD)) {
+        LOGFONTW caption = W32CaptionFontForDpi(96);
+        FontAskFor(caption.lfFaceName);
+    }
+    HWND result = create_window(ex_style, class_name, atom, version_name, version_atom, name, name_chars, style, x, y, cx,
+                                cy, parent_h, menu, instance, param, -1);
         size_from_caller(w, &size);
         if ((flags & (SWP_NOMOVE | SWP_NOSIZE)) == (SWP_NOMOVE | SWP_NOSIZE) || !host_takes_drag(w, at, size, flags))
             WndSetPos(w, (WND *)after, at.x, at.y, size.x, size.y, flags);
         ok = TRUE;
     }
     UserLeave();
+/*
+ * the window of a popup menu, as xxxTrackPopupMenuEx and xxxMNOpenHierarchy make it: of the menu class, owned by the
+ * window of the menu, never activated, and in the pixels of the screen whatever its thread is aware of.
+ */
+WND *WndCreateMenuWindow(HWND owner)
+{
+    HWND h = create_window(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, nullptr, 0x8000, nullptr, 0x8000, nullptr, 0,
+                           WS_POPUP, 0, 0, 0, 0, owner, nullptr, nullptr, nullptr, DPI_AWARE_PER_MONITOR_V2);
+    WND *w = h ? WndLookup(h) : nullptr;
+    return w && !w->Header.Destroyed ? w : nullptr;
+}
+
     return ok;
 }
 

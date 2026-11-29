@@ -1409,6 +1409,13 @@ void MenuRefreshWindowState(WND *w);
 void ClipboardWindowDestroyed(WND *w);
 void ClipboardDisown(WND *w);
 void ClipboardThreadDestroyed(W32THREAD *t);
+/* menuloop.c: the popup menus and the loop that tracks them. */
+LRESULT MenuWindowProc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam);
+BOOLEAN MenuDefault(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, LRESULT *result);
+void MenuCancel(WND *w);
+void MenuForegroundChanged(void);
+void MenuThreadGone(W32THREAD *t);
+WND *WndCreateMenuWindow(HWND owner);
 void ClipboardHostChanged(ULONG mask, ULONG generation); /* the MIME_CLIP_* kinds the host clipboard holds. */
 void ClipboardHostRequest(ULONG kind, ULONG id);
 UINT ClipboardFormatOfKind(ULONG kind);

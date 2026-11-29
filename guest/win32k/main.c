@@ -536,6 +536,7 @@ static NTSTATUS NTAPI thread_callout(PETHREAD thread, BOOLEAN initialize)
     DndThreadDestroyed(t);
     CaretDestroyThread(t);
     TimerRemoveThread(t);
+    MenuThreadGone(t);
     HotkeyRemoveThread(t);
     HookRemoveThread(t);
     WndPosThreadGone(t);

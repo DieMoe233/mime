@@ -231,6 +231,11 @@ void NtUserEnableWindow(void);
 void NtUserEndMenu(void);
 void NtUserEndPaint(void);
 void NtUserEnumClipboardFormats(void);
+void NtUserTrackPopupMenuEx(void);
+void NtUserGetMenuBarInfo(void);
+void NtUserGetMenuItemRect(void);
+void NtUserMenuItemFromPoint(void);
+void NtUserHiliteMenuItem(void);
 void NtUserEnumDisplayDevices(void);
 void NtUserLoadUserApiHook(void);
 void NtUserGetDpiForCurrentProcess(void);
@@ -1543,6 +1548,31 @@ void Win32kInitializeServices(SERVICE *table)
 #endif
 #ifdef MIME_SVC_NtUserEndPaint
     table[MIME_SVC_NtUserEndPaint & 0xFFF] = (SERVICE){(void *)NtUserEndPaint, STACK_ARGS(2), 1, 0};
+#ifdef MIME_SVC_NtUserTrackPopupMenuEx
+    table[MIME_SVC_NtUserTrackPopupMenuEx & 0xFFF] = (SERVICE){(void *)NtUserTrackPopupMenuEx, STACK_ARGS(6), 1, 0};
+#else
+#warning "NtUserTrackPopupMenuEx has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserGetMenuBarInfo
+    table[MIME_SVC_NtUserGetMenuBarInfo & 0xFFF] = (SERVICE){(void *)NtUserGetMenuBarInfo, STACK_ARGS(4), 1, 0};
+#else
+#warning "NtUserGetMenuBarInfo has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserGetMenuItemRect
+    table[MIME_SVC_NtUserGetMenuItemRect & 0xFFF] = (SERVICE){(void *)NtUserGetMenuItemRect, STACK_ARGS(4), 1, 0};
+#else
+#warning "NtUserGetMenuItemRect has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserMenuItemFromPoint
+    table[MIME_SVC_NtUserMenuItemFromPoint & 0xFFF] = (SERVICE){(void *)NtUserMenuItemFromPoint, STACK_ARGS(4), 1, 0};
+#else
+#warning "NtUserMenuItemFromPoint has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserHiliteMenuItem
+    table[MIME_SVC_NtUserHiliteMenuItem & 0xFFF] = (SERVICE){(void *)NtUserHiliteMenuItem, STACK_ARGS(4), 1, 0};
+#else
+#warning "NtUserHiliteMenuItem has no syscall number"
+#endif
 #else
 #warning "NtUserEndPaint has no syscall number"
 #endif

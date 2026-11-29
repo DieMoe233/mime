@@ -1,4 +1,4 @@
-/* menus are drawn and tracked in user32. win32k owns the objects so handles are shared across session threads. */
+/* the menu objects. the bar of a window is drawn in menubar.c, the popups are shown and tracked in menuloop.c. */
 #include "menu.h"
 
 static LIST_ENTRY g_menus = {&g_menus, &g_menus};
@@ -817,9 +817,21 @@ BOOL NTAPI NtUserDrawMenuBar(HWND hwnd)
     return w != nullptr;
 }
 
-BOOL NTAPI NtUserEndMenu(void)
+/* the highlight HiliteMenuItem gives an item, which stays until it is taken away. */
+BOOLEAN MenuSetItemHilite(HMENU menu, UINT item, BOOLEAN by_position, BOOLEAN hilite)
 {
-    /* menu tracking runs in user32, which ends its own loop. */
+    MENU *m = menu_lookup(menu);
+    MENU *owner = nullptr;
+    MENU_ITEM *it = m ? find_item(m, item, by_position, &owner, nullptr, 0) : nullptr;
+    if (!it) {
+        W32SetLastError(m ? ERROR_MENU_ITEM_NOT_FOUND : ERROR_INVALID_MENU_HANDLE);
+        return FALSE;
+    }
+    UINT state = (it->State & ~MFS_HILITE) | (hilite ? MFS_HILITE : 0);
+    if (state != it->State) {
+        it->State = state;
+        touch(owner);
+    }
     return TRUE;
 }
 

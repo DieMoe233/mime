@@ -87,6 +87,9 @@ void QueuePostInput(W32THREAD *t, const MimeInputEvent *ev, WPARAM mouse_state, 
 LRESULT MsgCallWindowProc(WND *w, WNDPROC proc, BOOLEAN ansi, UINT msg, WPARAM wparam, LPARAM lparam,
                           ULONG lparam_kind, ULONG lparam_size)
 {
+    /* the procedure of a popup menu runs in the kernel. */
+    if (!proc && w->Fnid == FNID_MENU && w->Thread == W32GetThread())
+        return MenuWindowProc(w, msg, wparam, lparam);
     if (!proc || !w->Thread)
         return DefWindowProcKernel(w, msg, wparam, lparam);
     if (w->Thread != W32GetThread())
@@ -2068,6 +2071,20 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
 {
     UINT dpi = WndFrameDpi(w);
     switch (msg) {
+    case WM_NCLBUTTONDOWN:
+    case WM_SYSCOMMAND:
+    case WM_CONTEXTMENU:
+    case WM_SYSKEYDOWN:
+    case WM_SYSKEYUP:
+    case WM_SYSCHAR:
+    case WM_KEYUP: {
+        LRESULT result;
+        if (MenuDefault(w, msg, wparam, lparam, &result))
+            return result;
+        break;
+    }
+    }
+    switch (msg) {
     case WM_NCCREATE:
         return TRUE;
 
@@ -2183,6 +2200,9 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
 
     case WM_SYSCOMMAND:
         if (MoveSizeDefault(w, msg, wparam, lparam))
+        /* a release of the right button on the caption asks for the system menu. */
+        if (msg == WM_NCRBUTTONUP && !w->Header.Destroyed && (wparam == HTCAPTION || wparam == HTSYSMENU))
+            MsgSend(w, WM_CONTEXTMENU, (WPARAM)WndHandle(w), lparam);
             return 0;
         switch (wparam & 0xFFF0) {
         case SC_VSCROLL:
@@ -2418,10 +2438,18 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
     case WM_MOUSEHWHEEL:
     case WM_CONTEXTMENU:
     case WM_APPCOMMAND:
+        MenuCancel(w);
     case WM_HELP:
         if ((w->Style & WS_CHILD) && w->Parent && w->Parent != WndDesktop())
             return MsgSend(w->Parent, msg, msg == WM_CONTEXTMENU ? (WPARAM)WndHandle(w) : wparam, lparam);
         return 0;
+    /* a release of the right button asks for the context menu, at the point of the screen. */
+    case WM_RBUTTONUP: {
+        POINT pt = {(SHORT)LOWORD(lparam) + w->ClientRect.left, (SHORT)HIWORD(lparam) + w->ClientRect.top};
+        MsgSend(w, WM_CONTEXTMENU, (WPARAM)WndHandle(w), MAKELPARAM(pt.x, pt.y));
+        return 0;
+    }
+
     }
     return 0;
 }
