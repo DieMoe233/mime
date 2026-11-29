@@ -6,8 +6,11 @@
 #include "windows_web_http_private.h"
 #include <rtl.h>
 
+WCHAR NTAPI RtlUpcaseUnicodeChar(WCHAR source);
+
 typedef struct ENTRY {
     WCHAR *Name, *Value;
+    UINT32 Hash;
 } ENTRY;
 
 struct HEADERS {
@@ -15,7 +18,7 @@ struct HEADERS {
     HEADERS_KIND Kind;
     SRWLOCK Lock;
     ENTRY *Entries;
-    UINT32 Count, Capacity;
+    UINT32 Count, Capacity, Bins;
 };
 
 void HttpRelease(void *p)
@@ -59,6 +62,76 @@ static INT32 find(HEADERS *h, const WCHAR *name, SIZE_T length)
         if (wcslen(h->Entries[i].Name) == length && !_wcsnicmp(h->Entries[i].Name, name, length))
             return (INT32)i;
     return -1;
+}
+
+/*
+ * genuine keeps the headers in an XHashMap of 17 bins at first, a new name at the head of its bin, and walks it bin
+ * after bin. the entries are kept in that order, the order every walk of a collection and the request itself see.
+ */
+static UINT32 name_hash(const WCHAR *name, SIZE_T length)
+{
+    UINT32 hash = 2166136261u;
+    for (SIZE_T i = 0; i < length; i++) {
+        WCHAR c = RtlUpcaseUnicodeChar(name[i]);
+        hash = (hash ^ (BYTE)c) * 16777619u;
+        hash = (hash ^ (BYTE)(c >> 8)) * 16777619u;
+    }
+    return hash;
+}
+
+static UINT32 pick_bins(UINT32 count)
+{
+    static const UINT32 primes[] = {17,     23,     29,     37,     41,     53,     67,     83,      103,     131,
+                                    163,    211,    257,    331,    409,    521,    647,    821,     1031,    1291,
+                                    1627,   2053,   2591,   3251,   4099,   5167,   6521,   8209,    10331,   13007,
+                                    16411,  20663,  26017,  32771,  41299,  52021,  65537,  82571,   104033,  131101,
+                                    165161, 208067, 262147, 330287, 416147, 524309, 660563, 832291,  1048583, 1321139,
+                                    1664543, 2097169, 2642257, 3329023, 4194319, 5284493, 6658049, 8388617, 10568993,
+                                    13316089};
+    UINT32 bins = (UINT32)((float)count / 0.75f);
+    for (ULONG i = 0; i < RTL_NUMBER_OF(primes); i++)
+        if (bins <= primes[i])
+            return primes[i];
+    return bins;
+}
+
+static UINT32 bins_of(HEADERS *h)
+{
+    return h->Bins ? h->Bins : 17;
+}
+
+static void place(ENTRY *entries, UINT32 count, ENTRY e, UINT32 bins)
+{
+    UINT32 at = 0;
+    while (at < count && entries[at].Hash % bins < e.Hash % bins)
+        at++;
+    memmove(entries + at + 1, entries + at, (count - at) * sizeof(ENTRY));
+    entries[at] = e;
+}
+
+static void rehash(HEADERS *h, UINT32 bins)
+{
+    if (bins == bins_of(h))
+        return;
+    ENTRY *moved = HeapAlloc(GetProcessHeap(), 0, (h->Count ? h->Count : 1) * sizeof(ENTRY));
+    if (!moved)
+        return;
+    for (UINT32 i = 0; i < h->Count; i++)
+        place(moved, i, h->Entries[i], bins);
+    memcpy(h->Entries, moved, h->Count * sizeof(ENTRY));
+    HeapFree(GetProcessHeap(), 0, moved);
+    h->Bins = bins;
+}
+
+static void remove_at(HEADERS *h, INT32 at)
+{
+    HeapFree(GetProcessHeap(), 0, h->Entries[at].Name);
+    HeapFree(GetProcessHeap(), 0, h->Entries[at].Value);
+    memmove(h->Entries + at, h->Entries + at + 1, (h->Count - (UINT32)at - 1) * sizeof(ENTRY));
+    h->Count--;
+    UINT32 low = (UINT32)((float)bins_of(h) * 0.25f);
+    if (low >= 17 && h->Count < low)
+        rehash(h, pick_bins(h->Count));
 }
 
 static BOOL is_token(const WCHAR *name, SIZE_T length)
@@ -113,13 +186,15 @@ static HRESULT put_value(HEADERS *h, const WCHAR *name, SIZE_T name_length, cons
         h->Entries = grown;
         h->Capacity = capacity;
     }
-    ENTRY e = {copy(name, name_length), copy(value, value_length)};
+    ENTRY e = {copy(name, name_length), copy(value, value_length), name_hash(name, name_length)};
     if (!e.Name || !e.Value) {
         HeapFree(GetProcessHeap(), 0, e.Name);
         HeapFree(GetProcessHeap(), 0, e.Value);
         return E_OUTOFMEMORY;
     }
-    h->Entries[h->Count++] = e;
+    place(h->Entries, h->Count++, e, bins_of(h));
+    if (h->Count > (UINT32)((float)bins_of(h) * 2.25f))
+        rehash(h, pick_bins(h->Count));
     return S_OK;
 }
 
@@ -136,12 +211,8 @@ HRESULT HttpHeadersSet(HEADERS *h, const WCHAR *name, const WCHAR *value)
     SIZE_T n = wcslen(name);
     AcquireSRWLockExclusive(&h->Lock);
     INT32 at = find(h, name, n);
-    if (at >= 0) {
-        HeapFree(GetProcessHeap(), 0, h->Entries[at].Name);
-        HeapFree(GetProcessHeap(), 0, h->Entries[at].Value);
-        memmove(h->Entries + at, h->Entries + at + 1, (h->Count - (UINT32)at - 1) * sizeof(ENTRY));
-        h->Count--;
-    }
+    if (at >= 0 && !value)
+        remove_at(h, at);
     HRESULT hr = value ? put_value(h, name, n, value, wcslen(value), FALSE, nullptr) : S_OK;
     ReleaseSRWLockExclusive(&h->Lock);
     return hr;
@@ -519,13 +590,60 @@ HRESULT HttpRangeFactory(IActivationFactory **out)
 
 /* ------------------------------------------------------------------ typed interfaces */
 
+BOOL WINAPI RoOriginateError(HRESULT error, HSTRING message);
+
+/* IsKnownContentHeader of genuine: the headers a content collection holds, and a message collection refuses. */
+BOOL HttpIsContentHeader(const WCHAR *name, SIZE_T length)
+{
+    static const WCHAR *const names[] = {L"Content-Disposition", L"Content-Encoding", L"Content-Language",
+                                         L"Content-Length",      L"Content-Location", L"Content-MD5",
+                                         L"Content-Range",       L"Content-Type",     L"Expires",
+                                         L"Last-Modified"};
+    for (ULONG i = 0; i < RTL_NUMBER_OF(names); i++)
+        if (wcslen(names[i]) == length && !_wcsnicmp(names[i], name, length))
+            return TRUE;
+    return FALSE;
+}
+
+/* CheckForNotAllowedHeaderName: a content collection takes the content headers alone, a message one all others. */
+static BOOL allowed_name(HEADERS *h, const WCHAR *name, SIZE_T length)
+{
+    return HttpIsContentHeader(name, length) == (h->Kind == HEADERS_CONTENT);
+}
+
+/* The parsers HttpHeaderValueParserMap::Initialize registers without multiple values. */
+static BOOL single_valued(const WCHAR *name, SIZE_T length)
+{
+    static const WCHAR *const names[] = {
+        L"Age",           L"Authorization",       L"Content-Disposition", L"Content-Length", L"Content-Location",
+        L"Content-MD5",   L"Content-Range",       L"Content-Type",        L"Date",           L"Expires",
+        L"From",          L"Host",                L"If-Modified-Since",   L"If-Unmodified-Since",
+        L"Last-Modified", L"Location",            L"Max-Forwards",        L"Proxy-Authorization",
+        L"Referer",       L"Retry-After"};
+    for (ULONG i = 0; i < RTL_NUMBER_OF(names); i++)
+        if (wcslen(names[i]) == length && !_wcsnicmp(names[i], name, length))
+            return TRUE;
+    return FALSE;
+}
+
 static HRESULT STDMETHODCALLTYPE headers_append(void *This, HSTRING name, HSTRING value)
 {
     UINT32 n, v;
     const WCHAR *name_text = WindowsGetStringRawBuffer(name, &n), *value_text = WindowsGetStringRawBuffer(value, &v);
+    HEADERS *h = headers_of(This);
+    if (!allowed_name(h, name_text, n)) {
+        RoOriginateError(E_ILLEGAL_METHOD_CALL, nullptr);
+        return E_ILLEGAL_METHOD_CALL;
+    }
     if (!is_token(name_text, n))
         return E_INVALIDARG;
-    return HttpHeadersAppend(headers_of(This), name_text, n, value_text, v);
+    if (single_valued(name_text, n)) {
+        WCHAR *present = HttpHeadersFind(h, name_text);
+        HeapFree(GetProcessHeap(), 0, present);
+        if (present)
+            return E_ILLEGAL_METHOD_CALL;
+    }
+    return HttpHeadersAppend(h, name_text, n, value_text, v);
 }
 
 static HRESULT STDMETHODCALLTYPE headers_try_append(void *This, HSTRING name, HSTRING value, BOOLEAN *out)
@@ -534,7 +652,8 @@ static HRESULT STDMETHODCALLTYPE headers_try_append(void *This, HSTRING name, HS
         return E_POINTER;
     UINT32 n, v;
     const WCHAR *name_text = WindowsGetStringRawBuffer(name, &n), *value_text = WindowsGetStringRawBuffer(value, &v);
-    *out = is_token(name_text, n) && SUCCEEDED(HttpHeadersAppend(headers_of(This), name_text, n, value_text, v));
+    *out = allowed_name(headers_of(This), name_text, n) && is_token(name_text, n) &&
+           SUCCEEDED(HttpHeadersAppend(headers_of(This), name_text, n, value_text, v));
     return S_OK;
 }
 
@@ -555,11 +674,8 @@ static HRESULT STDMETHODCALLTYPE content_put_length(void *This, IUnknown *value)
     HEADERS *h = headers_of(This);
     AcquireSRWLockExclusive(&h->Lock);
     INT32 at = find(h, L"Content-Length", 14);
-    if (at >= 0) {
-        HeapFree(GetProcessHeap(), 0, h->Entries[at].Name);
-        HeapFree(GetProcessHeap(), 0, h->Entries[at].Value);
-        h->Entries[at] = h->Entries[--h->Count];
-    }
+    if (at >= 0)
+        remove_at(h, at);
     ReleaseSRWLockExclusive(&h->Lock);
     if (!value)
         return S_OK;
@@ -1004,6 +1120,10 @@ static HRESULT STDMETHODCALLTYPE map_insert(void *This, HSTRING key, HSTRING val
     HEADERS *h = headers_of(This);
     UINT32 n, v;
     const WCHAR *name = WindowsGetStringRawBuffer(key, &n), *text = WindowsGetStringRawBuffer(value, &v);
+    if (!allowed_name(h, name, n)) {
+        RoOriginateError(E_ILLEGAL_METHOD_CALL, nullptr);
+        return E_ILLEGAL_METHOD_CALL;
+    }
     if (!is_token(name, n))
         return E_INVALIDARG;
     AcquireSRWLockExclusive(&h->Lock);
@@ -1019,12 +1139,8 @@ static HRESULT STDMETHODCALLTYPE map_remove(void *This, HSTRING key)
     const WCHAR *name = WindowsGetStringRawBuffer(key, &n);
     AcquireSRWLockExclusive(&h->Lock);
     INT32 at = find(h, name, n);
-    if (at >= 0) {
-        HeapFree(GetProcessHeap(), 0, h->Entries[at].Name);
-        HeapFree(GetProcessHeap(), 0, h->Entries[at].Value);
-        memmove(h->Entries + at, h->Entries + at + 1, (h->Count - (UINT32)at - 1) * sizeof(ENTRY));
-        h->Count--;
-    }
+    if (at >= 0)
+        remove_at(h, at);
     ReleaseSRWLockExclusive(&h->Lock);
     return at >= 0 ? S_OK : E_BOUNDS_;
 }
@@ -1036,6 +1152,7 @@ static void clear_entries(HEADERS *h)
         HeapFree(GetProcessHeap(), 0, h->Entries[i].Value);
     }
     h->Count = 0;
+    h->Bins = 0;
 }
 
 static HRESULT STDMETHODCALLTYPE map_clear(void *This)
@@ -1249,20 +1366,20 @@ static void headers_destroy(WRT_OBJECT *object)
 
 static const WRT_CLASS g_classes[] = {
     {L"Windows.Web.Http.Headers.HttpRequestHeaderCollection",
-     4,
-     {&IID_IHttpRequestHeaderCollection, &IID_IMap_String_String, &IID_IIterable_Pair_String_String,
+     5,
+     {&IID_IHttpRequestHeaderCollection, &IID_IWeakReferenceSource, &IID_IMap_String_String, &IID_IIterable_Pair_String_String,
       &IID_IWrtStringable},
      0,
      headers_destroy},
     {L"Windows.Web.Http.Headers.HttpResponseHeaderCollection",
-     4,
-     {&IID_IHttpResponseHeaderCollection, &IID_IMap_String_String, &IID_IIterable_Pair_String_String,
+     5,
+     {&IID_IHttpResponseHeaderCollection, &IID_IWeakReferenceSource, &IID_IMap_String_String, &IID_IIterable_Pair_String_String,
       &IID_IWrtStringable},
      0,
      headers_destroy},
     {L"Windows.Web.Http.Headers.HttpContentHeaderCollection",
-     4,
-     {&IID_IHttpContentHeaderCollection, &IID_IMap_String_String, &IID_IIterable_Pair_String_String,
+     5,
+     {&IID_IHttpContentHeaderCollection, &IID_IWeakReferenceSource, &IID_IMap_String_String, &IID_IIterable_Pair_String_String,
       &IID_IWrtStringable},
      0,
      headers_destroy},
@@ -1308,7 +1425,7 @@ HRESULT HttpHeadersNew(HEADERS_KIND kind, HEADERS **out)
     const void *typed = kind == HEADERS_REQUEST    ? g_request_vtbl
                         : kind == HEADERS_RESPONSE ? g_response_vtbl
                                                    : g_content_vtbl;
-    const void *vtables[] = {typed, g_map_vtbl, g_iterable_vtbl, g_stringable_vtbl};
+    const void *vtables[] = {typed, &WrtWeakSourceVtbl, g_map_vtbl, g_iterable_vtbl, g_stringable_vtbl};
     WrtAgileInit(&h->Object, &g_classes[kind], vtables);
     InitializeSRWLock(&h->Lock);
     h->Kind = kind;
