@@ -4,6 +4,7 @@
 #include "instance.h"
 #include "invoker.h"
 #include "ipc.h"
+#include "pagefile.h"
 #include "mime_cli.h"
 #include "vmm/pci.h"
 
@@ -201,15 +202,23 @@ int mime_cmd_up(const MimePaths *paths, int argc, char **argv)
         free(firmware);
         return 1;
     }
+    /* video memory past the host's memory goes to a page file on disk, as on windows, and swapon is root only. */
+    int pagefile = mime_pagefile_prepare(paths);
     /* everything else, the files of the machine and the machine itself, is the user's. */
     bool saved = mime_invoker_drop() && mime_paths_ensure(paths) && mime_firmware_save(paths, firmware, size) &&
                  mime_pci_save(paths, pci, pci_size);
     free(firmware);
     free(pci);
-    if (!saved)
+    if (!saved) {
+        mime_pagefile_release(pagefile, false);
         return 1;
-#endif
+    }
+    int r = machine_up(paths, false);
+    mime_pagefile_release(pagefile, r == 0);
+    return r;
+#else
     return machine_up(paths, false);
+#endif
 }
 
 /* what mime up and mime run do before the machine starts, on its own, so a script can have it done first. */
