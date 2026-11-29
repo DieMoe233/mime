@@ -583,8 +583,12 @@ NTSTATUS NTAPI NtInitiatePowerAction(ULONG action, ULONG lightest_state, ULONG f
     return STATUS_NOT_SUPPORTED;
 }
 
+#define SYSTEM_ERROR_PORT_INFORMATION 114
+
 NTSTATUS NTAPI NtSetSystemInformation(SYSTEM_INFORMATION_CLASS klass, PVOID info, ULONG length)
 {
+    if ((ULONG)klass == SYSTEM_ERROR_PORT_INFORMATION)
+        return ExpSetErrorPort(info, length);
     if ((ULONG)klass != MX_SYSTEM_SHUTDOWN_REQUEST)
         return STATUS_INVALID_INFO_CLASS;
     MX_SHUTDOWN_REQUEST request;

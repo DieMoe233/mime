@@ -2102,6 +2102,9 @@ void ExpInitializeAtoms(void);
 void ExpInitializeWnf(void);
 void ExpInitializeEtw(void);
 void ExpStartEtw(void);
+/* ex/errorport.c: the event and the port name of windows error reporting. */
+void ExpInitializeErrorPort(void);
+NTSTATUS ExpSetErrorPort(PVOID info, ULONG length);
 /* ex/firmware.c: the variable store of the firmware, and the firmware type system information reports. */
 void ExpInitializeFirmware(void);
 /* ex/power.c: the PowerRequest objects of NtPowerInformation. */
