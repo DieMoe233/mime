@@ -2141,3 +2141,16 @@ BOOL NTAPI NtGdiMirrorWindowOrg(HDC hdc)
     UserLeave();
     return ok;
 }
+
+/*
+ * NtGdiSetIcmMode: gdi32 keeps the mode of the dc and builds the color transforms itself with mscms. the kernel only
+ * has to agree for a dc it knows, it converts no colors on its own.
+ */
+BOOL NTAPI NtGdiSetIcmMode(HDC hdc, ULONG kind, ULONG mode)
+{
+    UserEnter();
+    BOOL ok = DcLookup(hdc) != nullptr;
+    UserLeave();
+    (void)kind, (void)mode;
+    return ok;
+}

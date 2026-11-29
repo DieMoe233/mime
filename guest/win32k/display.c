@@ -1341,3 +1341,18 @@ NTSTATUS NTAPI NtGdiMimeGamma(ULONG op, PUSHORT user_ramp)
     UserLeave();
     return STATUS_SUCCESS;
 }
+
+/*
+ * NtGdiGetMonitorID, measured on windows 11: the id of the monitor as EnumDisplayDevices gives it, for a memory dc as
+ * for a display one. gdi32 looks the color profile of a dc up by it. a buffer too small for it gets nothing.
+ */
+BOOL NTAPI NtGdiGetMonitorID(HDC hdc, DWORD bytes, PWSTR user_id)
+{
+    UserEnter();
+    DISPLAY_DEVICEW d;
+    memset(&d, 0, sizeof(d));
+    BOOL ok = DcLookup(hdc) && monitor_device(0, FALSE, &d);
+    UserLeave();
+    SIZE_T need = (wcslen(d.DeviceID) + 1) * sizeof(WCHAR);
+    return ok && user_id && bytes >= need && NT_SUCCESS(MimeCopyToUser(user_id, d.DeviceID, need));
+}

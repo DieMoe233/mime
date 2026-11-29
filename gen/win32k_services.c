@@ -287,6 +287,12 @@ void NtUserGetAsyncKeyState(void);
 void NtUserGetClassInfoEx(void);
 void NtUserGetClassName(void);
 void NtUserGetCPD(void);
+void NtGdiGetMonitorID(void);
+void NtGdiSetIcmMode(void);
+void NtUserSetGestureConfig(void);
+void NtUserGetPointerDeviceRects(void);
+void NtUserPhysicalToLogicalPoint(void);
+void NtUserLogicalToPhysicalPoint(void);
 void NtGdiPlgBlt(void);
 void NtUserRegisterShellHookWindow(void);
 void NtUserDeregisterShellHookWindow(void);
@@ -1861,6 +1867,36 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtGdiPlgBlt & 0xFFF] = (SERVICE){(void *)NtGdiPlgBlt, STACK_ARGS(11), 1, 0};
 #else
 #warning "NtGdiPlgBlt has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserPhysicalToLogicalPoint
+    table[MIME_SVC_NtUserPhysicalToLogicalPoint & 0xFFF] = (SERVICE){(void *)NtUserPhysicalToLogicalPoint, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtUserPhysicalToLogicalPoint has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserLogicalToPhysicalPoint
+    table[MIME_SVC_NtUserLogicalToPhysicalPoint & 0xFFF] = (SERVICE){(void *)NtUserLogicalToPhysicalPoint, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtUserLogicalToPhysicalPoint has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserSetGestureConfig
+    table[MIME_SVC_NtUserSetGestureConfig & 0xFFF] = (SERVICE){(void *)NtUserSetGestureConfig, STACK_ARGS(5), 1, 0};
+#else
+#warning "NtUserSetGestureConfig has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserGetPointerDeviceRects
+    table[MIME_SVC_NtUserGetPointerDeviceRects & 0xFFF] = (SERVICE){(void *)NtUserGetPointerDeviceRects, STACK_ARGS(3), 1, 0};
+#else
+#warning "NtUserGetPointerDeviceRects has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiSetIcmMode
+    table[MIME_SVC_NtGdiSetIcmMode & 0xFFF] = (SERVICE){(void *)NtGdiSetIcmMode, STACK_ARGS(3), 1, 0};
+#else
+#warning "NtGdiSetIcmMode has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiGetMonitorID
+    table[MIME_SVC_NtGdiGetMonitorID & 0xFFF] = (SERVICE){(void *)NtGdiGetMonitorID, STACK_ARGS(3), 1, 0};
+#else
+#warning "NtGdiGetMonitorID has no syscall number"
 #endif
 #ifdef MIME_SVC_NtUserGetCPD
     table[MIME_SVC_NtUserGetCPD & 0xFFF] = (SERVICE){(void *)NtUserGetCPD, STACK_ARGS(3), 1, 0};

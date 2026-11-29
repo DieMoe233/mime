@@ -584,6 +584,37 @@ BOOL NTAPI NtUserSetProcessDefaultLayout(DWORD layout)
     return ok;
 }
 
+/*
+ * SetGestureConfig, measured on windows 11: the records are checked and kept nowhere, as no touch screen sends
+ * gestures here. a record for every gesture that neither wants nor blocks any is refused, and so is one that wants
+ * and blocks the same.
+ */
+BOOL NTAPI NtUserSetGestureConfig(HWND hwnd, DWORD reserved, UINT count, const DWORD *user_configs, UINT size)
+{
+    DWORD configs[16][3];
+    BOOL ok = !reserved && size == sizeof(configs[0]) && count && count <= 16 && user_configs &&
+              NT_SUCCESS(MimeCopyFromUser(configs, (PVOID)user_configs, count * sizeof(configs[0])));
+    for (UINT i = 0; ok && i < count; i++)
+        if ((configs[i][1] & configs[i][2]) || (!configs[i][0] && !configs[i][1] && !configs[i][2]))
+            ok = FALSE;
+    UserEnter();
+    WND *w = WndLookup(hwnd);
+    if (!w)
+        W32SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    else if (!ok)
+        W32SetLastError(ERROR_INVALID_PARAMETER);
+    UserLeave();
+    return w && ok;
+}
+
+/* no pointer device is listed, so none has rectangles to give. */
+BOOL NTAPI NtUserGetPointerDeviceRects(HANDLE device, RECT *device_rect, RECT *display_rect)
+{
+    (void)device, (void)device_rect, (void)display_rect;
+    W32SetLastError(ERROR_INVALID_HANDLE);
+    return FALSE;
+}
+
 /* ------------------------------------------------------------------ FillWindow */
 
 static HBRUSH control_color(WND *parent, WND *w, HDC hdc, UINT msg);

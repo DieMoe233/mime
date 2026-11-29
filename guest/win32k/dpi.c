@@ -645,3 +645,40 @@ BOOL NTAPI NtUserTraceLoggingSendMixedModeTelemetry(void)
 {
     return TRUE;
 }
+
+/*
+ * NtUserPhysicalToLogicalPoint and NtUserLogicalToPhysicalPoint of win32kfull: a point of the screen in the pixels of
+ * the monitors becomes one in the pixels the window works in, or back, and only a point on the window is converted.
+ */
+static BOOL window_point(HWND hwnd, POINT *user_point, BOOLEAN to_logical)
+{
+    POINT p;
+    if (!user_point || !NT_SUCCESS(MimeCopyFromUser(&p, user_point, sizeof(p))))
+        return FALSE;
+    UserEnter();
+    WND *w = WndLookup(hwnd);
+    BOOL ok = FALSE;
+    if (w) {
+        POINT logical = p;
+        if (to_logical)
+            DpiPointConvert(&logical, DPI_AWARE_PER_MONITOR, w->Awareness);
+        ok = logical.x >= w->WindowRect.left && logical.x < w->WindowRect.right && logical.y >= w->WindowRect.top &&
+             logical.y < w->WindowRect.bottom;
+        if (ok && !to_logical)
+            DpiPointConvert(&p, w->Awareness, DPI_AWARE_PER_MONITOR);
+        else if (ok)
+            p = logical;
+    }
+    UserLeave();
+    return ok && NT_SUCCESS(MimeCopyToUser(user_point, &p, sizeof(p)));
+}
+
+BOOL NTAPI NtUserPhysicalToLogicalPoint(HWND hwnd, POINT *point)
+{
+    return window_point(hwnd, point, TRUE);
+}
+
+BOOL NTAPI NtUserLogicalToPhysicalPoint(HWND hwnd, POINT *point)
+{
+    return window_point(hwnd, point, FALSE);
+}
