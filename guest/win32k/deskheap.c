@@ -546,7 +546,8 @@ static void write_window(WND *w)
     *(PULONG64)(image + WND_TEXT) = text;
     *(PULONG64)(image + WND_EXTRA_SIZE) = w->ExtraSize;
     *(PULONG64)(image + WND_USER_DATA) = (ULONG64)w->UserData;
-    *(PULONG)(image + WND_DPI) = w->Dpi ? w->Dpi : 96;
+    /* GetDpiForWindow reads the dpi the program knows, the one it last heard of while its changes wait. */
+    *(PULONG)(image + WND_DPI) = w->DeferredDpi ? w->DeferredDpi : w->Dpi ? w->Dpi : 96;
     *(PUSHORT)(image + WND_CONTROL_DPI) = w->ControlDpi;
     *(PULONG)(image + WND_DPI_HOSTING) = w->Hosting;
     /* ZBID_DESKTOP, the band of every window of a desktop program. GetWindow of user32 skips a window of no band. */

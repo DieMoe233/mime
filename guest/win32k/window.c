@@ -1852,7 +1852,7 @@ static void set_tree_deferred(const WND *root, WND *w, UINT dpi)
 {
     if (w != root && (w->Flags & WNDF_DPI_DEFERRED))
         return;
-    w->DeferredDpi = (USHORT)dpi;
+    *WndEdit(w, DeferredDpi) = (USHORT)dpi;
     for (WND *c = w->FirstChild; c; c = c->Next)
         set_tree_deferred(root, c, dpi);
 }
