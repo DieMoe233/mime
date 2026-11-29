@@ -116,11 +116,16 @@ typedef enum WRT_RESULT_KIND {
     WRT_RESULT_STRING,
 } WRT_RESULT_KIND;
 
+/*
+ * with the iids of its completed and progress handlers, an operation keeps its handlers as agile references, as
+ * Windows::Internal::AsyncBaseFTM does: each is given once, and one that cannot be referenced so is refused.
+ */
 typedef struct WRT_ASYNC_TYPE {
     LPCWSTR Name;
     const IID *Iid;
     WRT_RESULT_KIND Result;
     BOOL Progress;
+    const IID *CompletedIid, *ProgressIid;
 } WRT_ASYNC_TYPE;
 
 /* the object or the string, when there is one, is taken over even on failure. */

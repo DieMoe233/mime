@@ -19,8 +19,9 @@ struct WRT_ASYNC {
     AsyncStatus Status;
     HRESULT Error;
     BOOL Closed, CancelAsked;
-    IAsyncCompletedHandler *Handler;
+    IAsyncCompletedHandler *Handler; /* or the agile reference of it, when the type names its iid. */
     IUnknown *Progress;
+    LONG CompletedGiven, ProgressGiven;
     UINT64 Value;
     IUnknown *Result;
     HSTRING String;
@@ -50,6 +51,36 @@ static FARPROC combase_proc(LPCSTR name)
 {
     HMODULE combase = LoadLibraryW(L"combase.dll");
     return combase ? GetProcAddress(combase, name) : nullptr;
+}
+
+typedef struct IWrtAgileReference IWrtAgileReference;
+#define IWrtAgileReference_METHODS(T)                                                                                  \
+    MIME_IUNKNOWN_METHODS(T)                                                                                           \
+    HRESULT(STDMETHODCALLTYPE *Resolve)(T * This, REFIID riid, void **object);
+MIME_COM_INTERFACE(IWrtAgileReference)
+
+/* RoGetAgileReference of combase, AGILEREFERENCE_DEFAULT. */
+static HRESULT agile_reference(const IID *iid, IUnknown *object, IUnknown **out)
+{
+    typedef HRESULT(WINAPI * GET)(ULONG, REFIID, IUnknown *, IUnknown **);
+    GET get = (GET)(void *)combase_proc("RoGetAgileReference");
+    *out = nullptr;
+    return get ? get(0, iid, object, out) : E_NOTIMPL;
+}
+
+/* the handler a stored one stands for, referenced: itself, or what its agile reference resolves to. */
+static IUnknown *resolve_handler(IUnknown *stored, const IID *iid)
+{
+    if (!stored)
+        return nullptr;
+    if (!iid) {
+        stored->lpVtbl->AddRef(stored);
+        return stored;
+    }
+    IUnknown *handler = nullptr;
+    if (FAILED(((IWrtAgileReference *)stored)->lpVtbl->Resolve((IWrtAgileReference *)stored, iid, (void **)&handler)))
+        handler = nullptr;
+    return handler;
 }
 
 static void delete_string(HSTRING string)
@@ -141,9 +172,30 @@ static HRESULT STDMETHODCALLTYPE info_close(IAsyncInfo *This)
 static const IAsyncInfoVtbl info_vtbl = {WRT_INSPECTABLE_ENTRIES(IAsyncInfo), info_get_id, info_get_status,
                                          info_get_error, info_cancel, info_close};
 
+/* PutOnComplete of AsyncBaseFTM: once, a closed operation refuses, no handler takes none. */
+static HRESULT put_completed_agile(ASYNC *a, IAsyncCompletedHandler *handler)
+{
+    AcquireSRWLockExclusive(&a->Lock);
+    HRESULT hr = a->Closed ? E_ILLEGAL_METHOD_CALL : InterlockedIncrement(&a->CompletedGiven) != 1
+                                                       ? E_ILLEGAL_DELEGATE_ASSIGNMENT
+                                                       : S_OK;
+    IUnknown *reference = nullptr;
+    if (SUCCEEDED(hr) && handler)
+        hr = agile_reference(a->Type->CompletedIid, (IUnknown *)handler, &reference);
+    if (SUCCEEDED(hr))
+        a->Handler = (IAsyncCompletedHandler *)reference;
+    AsyncStatus status = a->Status;
+    ReleaseSRWLockExclusive(&a->Lock);
+    if (SUCCEEDED(hr) && reference && status != AsyncStatus_Started)
+        handler->lpVtbl->Invoke(handler, WrtAgileIface(&a->Object), status);
+    return hr;
+}
+
 /* the handler is given once, and called at once when the operation is over already. */
 static HRESULT put_completed(ASYNC *a, IAsyncCompletedHandler *handler)
 {
+    if (a->Type->CompletedIid)
+        return put_completed_agile(a, handler);
     AcquireSRWLockExclusive(&a->Lock);
     HRESULT hr = live(a);
     if (SUCCEEDED(hr) && a->Handler)
@@ -167,9 +219,8 @@ static HRESULT get_completed(ASYNC *a, IAsyncCompletedHandler **handler)
         return E_POINTER;
     AcquireSRWLockShared(&a->Lock);
     HRESULT hr = live(a);
-    *handler = SUCCEEDED(hr) ? a->Handler : nullptr;
-    if (*handler)
-        (*handler)->lpVtbl->AddRef(*handler);
+    *handler = SUCCEEDED(hr) ? (IAsyncCompletedHandler *)resolve_handler((IUnknown *)a->Handler, a->Type->CompletedIid)
+                             : nullptr;
     ReleaseSRWLockShared(&a->Lock);
     return hr;
 }
@@ -248,6 +299,18 @@ static HRESULT STDMETHODCALLTYPE progress_put_progress(IWrtAsyncProgress *This, 
     ASYNC *a = async_of(This);
     AcquireSRWLockExclusive(&a->Lock);
     HRESULT hr = live(a);
+    /* PutOnProgress of AsyncBaseWithProgressFTM: once, through an agile reference. */
+    if (SUCCEEDED(hr) && a->Type->ProgressIid) {
+        IUnknown *reference = nullptr;
+        if (InterlockedIncrement(&a->ProgressGiven) != 1)
+            hr = E_ILLEGAL_DELEGATE_ASSIGNMENT;
+        else if (handler)
+            hr = agile_reference(a->Type->ProgressIid, handler, &reference);
+        if (SUCCEEDED(hr))
+            a->Progress = reference;
+        ReleaseSRWLockExclusive(&a->Lock);
+        return hr;
+    }
     if (SUCCEEDED(hr)) {
         if (handler)
             handler->lpVtbl->AddRef(handler);
@@ -266,9 +329,7 @@ static HRESULT STDMETHODCALLTYPE progress_get_progress(IWrtAsyncProgress *This, 
         return E_POINTER;
     AcquireSRWLockShared(&a->Lock);
     HRESULT hr = live(a);
-    *handler = SUCCEEDED(hr) ? a->Progress : nullptr;
-    if (*handler)
-        (*handler)->lpVtbl->AddRef(*handler);
+    *handler = SUCCEEDED(hr) ? resolve_handler(a->Progress, a->Type->ProgressIid) : nullptr;
     ReleaseSRWLockShared(&a->Lock);
     return hr;
 }
@@ -437,9 +498,7 @@ void WrtAsyncFinish(WRT_ASYNC *a, HRESULT error, UINT64 value, IUnknown *object,
         a->String = string;
     }
     AsyncStatus status = a->Status;
-    IAsyncCompletedHandler *handler = a->Handler;
-    if (handler)
-        handler->lpVtbl->AddRef(handler);
+    IAsyncCompletedHandler *handler = (IAsyncCompletedHandler *)resolve_handler((IUnknown *)a->Handler, a->Type->CompletedIid);
     ReleaseSRWLockExclusive(&a->Lock);
     if (handler) {
         handler->lpVtbl->Invoke(handler, WrtAgileIface(&a->Object), status);
@@ -450,9 +509,8 @@ void WrtAsyncFinish(WRT_ASYNC *a, HRESULT error, UINT64 value, IUnknown *object,
 void WrtAsyncReport(WRT_ASYNC *a, WRT_ASYNC_REPORT report, const void *progress)
 {
     AcquireSRWLockShared(&a->Lock);
-    IUnknown *handler = a->Status == AsyncStatus_Started && !a->CancelAsked ? a->Progress : nullptr;
-    if (handler)
-        handler->lpVtbl->AddRef(handler);
+    IUnknown *handler =
+        a->Status == AsyncStatus_Started && !a->CancelAsked ? resolve_handler(a->Progress, a->Type->ProgressIid) : nullptr;
     ReleaseSRWLockShared(&a->Lock);
     if (handler) {
         report(handler, WrtAgileIface(&a->Object), progress);
