@@ -152,7 +152,8 @@ static void item_size(WND *w, const MENU_ITEM *it, UINT dpi, FONT_INSTANCE *fi, 
             MenuItemBitmapSize(w, it, dpi, &bw, &bh);
         if (n && fi)
             tw = FontTextWidth(fi, label, n, 0);
-        *cx = bw + (bw && tw ? 2 : 0) + tw;
+        /* xxxMNItemSize gives a text of the bar two pixels more than its extent. */
+        *cx = bw + tw + (tw ? 2 : 0);
         if (bh > *cy)
             *cy = bh;
         pad = !bw || tw;
