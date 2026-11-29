@@ -117,6 +117,12 @@ static ULONG ansi_bytes(PCWSTR text)
     return n;
 }
 
+/* a font unit value at the scale of the instance, as the driver of windows multiplies it. */
+static LONG scaled(const FONT_INSTANCE *fi, LONG units)
+{
+    return fi->ScaleX == fi->ScaleY ? FontFixMul(fi->Scale16, units) : round_f((float)units * fi->ScaleY);
+}
+
 /*
  * as win32kfull's GrepGetOutlineTextMetrics: a size of 232 bytes or less takes that much of the structure alone, a
  * size short of the strings gives 0, and a larger one gets everything with the rest zeroed. on success the TMDIFF
@@ -178,7 +184,6 @@ ULONG NTAPI NtGdiGetOutlineTextMetricsInternalW(HDC hdc, ULONG size, OUTLINETEXT
     } else if (fi) {
         FONT_FACE *f = fi->Face;
         const MimeTtfMetrics *m = &f->Metrics;
-        float sy = fi->ScaleY, sx = fi->ScaleX;
         ULONG nf = name_chars(f, 1, family, LF_FACESIZE);
         if (!nf)
             nf = (ULONG)wcslen(wcscpy(family, f->Family));
@@ -198,12 +203,15 @@ ULONG NTAPI NtGdiGetOutlineTextMetricsInternalW(HDC hdc, ULONG size, OUTLINETEXT
         if (os2) {
             memcpy(&otm.otmPanoseNumber, os2 + 32, sizeof(PANOSE));
             otm.otmfsSelection = be16(os2 + 62);
+            /* a face made bold or italic says so, and is no longer the regular one. */
+            if (fi->SimBold || fi->SimItalic)
+                otm.otmfsSelection = (otm.otmfsSelection & ~0x40u) | (fi->SimBold ? 0x20 : 0) | (fi->SimItalic ? 1 : 0);
             otm.otmfsType = be16(os2 + 8);
-            otm.otmptSubscriptSize = (POINT){round_f((SHORT)be16(os2 + 10) * sx), round_f((SHORT)be16(os2 + 12) * sy)};
-            otm.otmptSubscriptOffset = (POINT){round_f((SHORT)be16(os2 + 14) * sx), round_f((SHORT)be16(os2 + 16) * sy)};
-            otm.otmptSuperscriptSize = (POINT){round_f((SHORT)be16(os2 + 18) * sx), round_f((SHORT)be16(os2 + 20) * sy)};
+            otm.otmptSubscriptSize = (POINT){scaled(fi, (SHORT)be16(os2 + 10)), scaled(fi, (SHORT)be16(os2 + 12))};
+            otm.otmptSubscriptOffset = (POINT){scaled(fi, (SHORT)be16(os2 + 14)), scaled(fi, (SHORT)be16(os2 + 16))};
+            otm.otmptSuperscriptSize = (POINT){scaled(fi, (SHORT)be16(os2 + 18)), scaled(fi, (SHORT)be16(os2 + 20))};
             otm.otmptSuperscriptOffset =
-                (POINT){round_f((SHORT)be16(os2 + 22) * sx), round_f((SHORT)be16(os2 + 24) * sy)};
+                (POINT){scaled(fi, (SHORT)be16(os2 + 22)), scaled(fi, (SHORT)be16(os2 + 24))};
         }
         otm.otmsCharSlopeRise = 1;
         otm.otmsCharSlopeRun = 0;
@@ -212,18 +220,20 @@ ULONG NTAPI NtGdiGetOutlineTextMetricsInternalW(HDC hdc, ULONG size, OUTLINETEXT
             otm.otmsCharSlopeRun = (SHORT)be16(hhea + 20);
         }
         /* post italicAngle is 16.16 degrees, otmItalicAngle tenths of a degree. */
-        otm.otmItalicAngle = (int)(((LONG64)m->italic_angle * 10) / 65536);
+        /* rounded down, as windows has -164 for the 16.33 degrees of Times New Roman Italic. */
+        otm.otmItalicAngle = (int)(((LONG64)m->italic_angle * 10) >> 16);
         otm.otmEMSquare = (UINT)m->units_per_em;
-        otm.otmAscent = round_f(m->typo_ascender * sy);
-        otm.otmDescent = round_f(m->typo_descender * sy);
-        otm.otmLineGap = (UINT)W32Max(0, round_f(m->typo_line_gap * sy));
-        otm.otmsCapEmHeight = (UINT)W32Max(0, round_f(m->cap_height * sy));
-        otm.otmsXHeight = (UINT)W32Max(0, round_f(m->x_height * sy));
-        otm.otmrcFontBox = (RECT){round_f(m->x_min * sx), round_f(m->y_max * sy), round_f(m->x_max * sx),
-                                  round_f(m->y_min * sy)};
-        otm.otmMacAscent = round_f(m->ascender * sy);
-        otm.otmMacDescent = round_f(m->descender * sy);
-        otm.otmMacLineGap = (UINT)W32Max(0, round_f(m->line_gap * sy));
+        otm.otmAscent = scaled(fi, m->typo_ascender);
+        otm.otmDescent = scaled(fi, m->typo_descender);
+        otm.otmLineGap = (UINT)W32Max(0, scaled(fi, m->typo_line_gap));
+        /* measured on windows 11: half and a quarter of the em, whatever the font says of its capitals. */
+        otm.otmsCapEmHeight = (UINT)W32Max(0, FontFixMul(fi->Scale16, m->units_per_em / 2));
+        otm.otmsXHeight = (UINT)W32Max(0, FontFixMul(fi->Scale16, m->units_per_em / 4));
+        otm.otmrcFontBox = (RECT){scaled(fi, m->x_min), scaled(fi, m->y_max), scaled(fi, m->x_max),
+                                  scaled(fi, m->y_min)};
+        otm.otmMacAscent = scaled(fi, m->ascender);
+        otm.otmMacDescent = scaled(fi, m->descender);
+        otm.otmMacLineGap = (UINT)W32Max(0, scaled(fi, m->line_gap));
         otm.otmusMinimumPPEM = head ? be16(head + 46) : 0;
         /* a thin line at a small size is 0 here, as on windows, though it is drawn a pixel thick. */
         otm.otmsStrikeoutSize = (UINT)W32Max(0, FontFixMul(fi->Scale16, m->strikeout_size));
