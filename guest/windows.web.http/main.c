@@ -33,6 +33,20 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING class_id, IActivationFactory **fa
         return HttpRequestFactory(factory);
     if (is(class_id, L"Windows.Web.Http.HttpResponseMessage"))
         return HttpResponseFactory(factory);
+    if (is(class_id, L"Windows.Web.Http.HttpStringContent"))
+        return HttpStringContentFactory(factory);
+    if (is(class_id, L"Windows.Web.Http.HttpBufferContent"))
+        return HttpBufferContentFactory(factory);
+    if (is(class_id, L"Windows.Web.Http.HttpStreamContent"))
+        return HttpStreamContentFactory(factory);
+    if (is(class_id, L"Windows.Web.Http.HttpFormUrlEncodedContent"))
+        return HttpFormContentFactory(factory);
+    if (is(class_id, L"Windows.Web.Http.HttpMultipartContent"))
+        return HttpMultipartContentFactory(factory);
+    if (is(class_id, L"Windows.Web.Http.HttpMultipartFormDataContent"))
+        return HttpFormDataContentFactory(factory);
+    if (is(class_id, L"Windows.Web.Http.HttpCookie"))
+        return HttpCookieFactory(factory);
     return CLASS_E_CLASSNOTAVAILABLE;
 }
 

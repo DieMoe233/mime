@@ -186,8 +186,8 @@ HRESULT HttpHeadersMerge(HEADERS *to, HEADERS *from)
 
 /* ------------------------------------------------------------------ boxed numbers */
 
-/* an IReference<UInt64> of the PropertyValue class, as windows hands them out. */
-HRESULT HttpBoxUInt64(UINT64 value, void **out)
+/* a value boxed by the PropertyValue class through its Create method of that slot, as windows hands them out. */
+static HRESULT box(int slot, const IID *iid, UINT64 bits, BOOL is_double, void **out)
 {
     static const WCHAR name[] = L"Windows.Foundation.PropertyValue";
     *out = nullptr;
@@ -200,13 +200,59 @@ HRESULT HttpBoxUInt64(UINT64 value, void **out)
     if (FAILED(hr))
         return hr;
     IUnknown *boxed = nullptr;
-    hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, UINT64, IUnknown **))SLOT(statics, 13))(statics, value, &boxed);
+    if (is_double) {
+        double value;
+        memcpy(&value, &bits, sizeof(value));
+        hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, double, IUnknown **))SLOT(statics, slot))(statics, value, &boxed);
+    } else if (slot == 11) {
+        hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, UINT32, IUnknown **))SLOT(statics, slot))(statics, (UINT32)bits,
+                                                                                               &boxed);
+    } else {
+        hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, UINT64, IUnknown **))SLOT(statics, slot))(statics, bits, &boxed);
+    }
     HttpRelease(statics);
     if (FAILED(hr))
         return hr;
-    hr = boxed->lpVtbl->QueryInterface(boxed, &IID_IReference_UInt64, out);
+    hr = boxed->lpVtbl->QueryInterface(boxed, iid, out);
     boxed->lpVtbl->Release(boxed);
     return hr;
+}
+
+HRESULT HttpBoxUInt64(UINT64 value, void **out)
+{
+    return box(13, &IID_IReference_UInt64, value, FALSE, out);
+}
+
+HRESULT HttpBoxUInt32(UINT32 value, void **out)
+{
+    return box(11, &IID_IReference_UInt32, value, FALSE, out);
+}
+
+HRESULT HttpBoxDateTime(INT64 ticks, void **out)
+{
+    return box(21, &IID_IReference_DateTime, (UINT64)ticks, FALSE, out);
+}
+
+HRESULT HttpBoxTimeSpan(INT64 ticks, void **out)
+{
+    return box(22, &IID_IReference_TimeSpan, (UINT64)ticks, FALSE, out);
+}
+
+HRESULT HttpBoxDouble(double value, void **out)
+{
+    UINT64 bits;
+    memcpy(&bits, &value, sizeof(bits));
+    return box(15, &IID_IReference_Double, bits, TRUE, out);
+}
+
+HRESULT HttpUnbox64(IUnknown *reference, INT64 *out)
+{
+    return ((HRESULT(STDMETHODCALLTYPE *)(void *, INT64 *))SLOT(reference, 6))(reference, out);
+}
+
+HRESULT HttpUnbox32(IUnknown *reference, UINT32 *out)
+{
+    return ((HRESULT(STDMETHODCALLTYPE *)(void *, UINT32 *))SLOT(reference, 6))(reference, out);
 }
 
 static BOOL parse_uint64(const WCHAR *text, SIZE_T length, UINT64 *out)
@@ -521,8 +567,27 @@ static HRESULT STDMETHODCALLTYPE map_clear(void *This)
     return S_OK;
 }
 
+static HRESULT view_new(HEADERS *h, void **out);
+
+static HRESULT STDMETHODCALLTYPE map_get_view(void *This, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    return view_new(headers_of(This), out);
+}
+
+/* a view too small to split gives no halves, as the collections of windows do. */
+static HRESULT STDMETHODCALLTYPE map_split(void *This, void **first, void **second)
+{
+    if (!first || !second)
+        return E_POINTER;
+    *first = *second = nullptr;
+    return S_OK;
+}
+
 static const void *const g_map_vtbl[] = {WRT_SLOTS_INSPECTABLE, map_lookup, map_get_size, map_has_key,
-                                         WRT_SLOT_NONE,         map_insert, map_remove,   map_clear};
+                                         map_get_view,          map_insert, map_remove,   map_clear};
+static const void *const g_map_view_vtbl[] = {WRT_SLOTS_INSPECTABLE, map_lookup, map_get_size, map_has_key, map_split};
 
 /* ------------------------------------------------------------------ iteration */
 
@@ -722,6 +787,37 @@ static const WRT_CLASS g_classes[] = {
      0,
      headers_destroy},
 };
+
+static const WRT_CLASS g_view_class = {L"Windows.Foundation.Collections.IMapView`2<String, String>",
+                                       2,
+                                       {&IID_IMapView_String_String, &IID_IIterable_Pair_String_String},
+                                       0,
+                                       headers_destroy};
+
+/* a copy of the headers as they are now. */
+static HRESULT view_new(HEADERS *h, void **out)
+{
+    *out = nullptr;
+    HEADERS *v = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*v));
+    if (!v)
+        return E_OUTOFMEMORY;
+    const void *vtables[] = {g_map_view_vtbl, g_iterable_vtbl};
+    WrtAgileInit(&v->Object, &g_view_class, vtables);
+    InitializeSRWLock(&v->Lock);
+    v->Kind = h->Kind;
+    HRESULT hr = S_OK;
+    AcquireSRWLockShared(&h->Lock);
+    for (UINT32 i = 0; i < h->Count && SUCCEEDED(hr); i++)
+        hr = put_value(v, h->Entries[i].Name, wcslen(h->Entries[i].Name), h->Entries[i].Value,
+                       wcslen(h->Entries[i].Value), FALSE, nullptr);
+    ReleaseSRWLockShared(&h->Lock);
+    if (FAILED(hr)) {
+        WrtAgileRelease((WRT_IFACE *)WrtAgileIface(&v->Object));
+        return hr;
+    }
+    *out = WrtAgileIface(&v->Object);
+    return S_OK;
+}
 
 HRESULT HttpHeadersNew(HEADERS_KIND kind, HEADERS **out)
 {

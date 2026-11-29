@@ -1,7 +1,8 @@
 /*
  * HttpClient: requests sent through its filter, the default request headers added to each. with our own filter the
- * client reads the whole content before the operation is over unless only the headers are asked for, as
- * HttpCompletionOption says; another filter's operation is handed back as it is.
+ * operation sends and reads as the method asks, on the thread pool; with another filter the client waits on that
+ * filter's operation the same way. the try methods give a result object whatever happens, the others fail with
+ * the error. HttpRequestResult and the get results are here too.
  */
 #include "windows_web_http_private.h"
 #include <rtl.h>
@@ -10,73 +11,250 @@ typedef struct CLIENT {
     WRT_AGILE Object;
     IUnknown *Filter;
     HEADERS *Defaults;
+    SRWLOCK Lock;
+    HSTRING Annotation;
 } CLIENT;
-
-static const WRT_ASYNC_TYPE g_buffer_op = {
-    L"Windows.Foundation.IAsyncOperationWithProgress`2<Windows.Storage.Streams.IBuffer, Windows.Web.Http.HttpProgress>",
-    &IID_IAsyncOperationWithProgress_Buffer_HttpProgress, WRT_RESULT_OBJECT, TRUE};
-static const WRT_ASYNC_TYPE g_stream_op = {L"Windows.Foundation.IAsyncOperationWithProgress`2<Windows.Storage.Streams."
-                                           L"IInputStream, Windows.Web.Http.HttpProgress>",
-                                           &IID_IAsyncOperationWithProgress_InputStream_HttpProgress, WRT_RESULT_OBJECT,
-                                           TRUE};
-static const WRT_ASYNC_TYPE g_string_op = {
-    L"Windows.Foundation.IAsyncOperationWithProgress`2<String, Windows.Web.Http.HttpProgress>",
-    &IID_IAsyncOperationWithProgress_String_HttpProgress, WRT_RESULT_STRING, TRUE};
-
-/* HttpCompletionOption */
-enum { CONTENT_READ, HEADERS_READ };
 
 static CLIENT *client_of(void *iface)
 {
     return (CLIENT *)((WRT_IFACE *)iface)->Owner;
 }
 
-/* the response of a request through our filter, its content in memory unless only the headers are wanted. */
-static HRESULT send(CLIENT *c, REQUEST *request, INT32 option, RESPONSE **out)
+/* ------------------------------------------------------------------ results */
+
+typedef struct RESULT {
+    WRT_AGILE Object;
+    SEND_RESULT Kind;
+    HRESULT Error;
+    IInspectable *Request, *Response;
+    IUnknown *Value;
+    HSTRING Text;
+} RESULT;
+
+static RESULT *result_of(void *iface)
+{
+    return (RESULT *)((WRT_IFACE *)iface)->Owner;
+}
+
+static HRESULT STDMETHODCALLTYPE result_error(void *This, HRESULT *out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = result_of(This)->Error;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE result_request(void *This, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = result_of(This)->Request;
+    HttpAddRef(*out);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE result_response(void *This, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = result_of(This)->Response;
+    HttpAddRef(*out);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE result_succeeded(void *This, BOOLEAN *out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = SUCCEEDED(result_of(This)->Error);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE result_value(void *This, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    RESULT *r = result_of(This);
+    if (r->Kind == RESULT_TRY_STRING)
+        return WindowsDuplicateString(r->Text, (HSTRING *)out);
+    *out = r->Value;
+    HttpAddRef(*out);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE result_close(void *This)
+{
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE result_to_string(void *This, HSTRING *out)
+{
+    WCHAR text[64];
+    _snwprintf(text, RTL_NUMBER_OF(text), L"Succeeded: %s, ExtendedError: 0x%08lX",
+               SUCCEEDED(result_of(This)->Error) ? L"True" : L"False", (unsigned long)result_of(This)->Error);
+    return HttpString(text, wcslen(text), out);
+}
+
+static const void *const g_result_vtbl[] = {WRT_SLOTS_INSPECTABLE, result_error, result_request, result_response,
+                                            result_succeeded, result_value};
+static const void *const g_result_closable_vtbl[] = {WRT_SLOTS_INSPECTABLE, result_close};
+static const void *const g_result_string_vtbl[] = {WRT_SLOTS_INSPECTABLE, result_to_string};
+
+static void result_destroy(WRT_OBJECT *object)
+{
+    RESULT *r = (RESULT *)object;
+    HttpRelease(r->Request);
+    HttpRelease(r->Response);
+    HttpRelease(r->Value);
+    WindowsDeleteString(r->Text);
+    HeapFree(GetProcessHeap(), 0, r);
+}
+
+#define RESULT_CLASS(name, iid)                                                                                        \
+    {L"Windows.Web.Http." name, 3, {iid, &IID_IClosable, &IID_IWrtStringable}, 0, result_destroy}
+static const WRT_CLASS g_result_classes[] = {
+    [RESULT_TRY_RESPONSE] = RESULT_CLASS("HttpRequestResult", &IID_IHttpRequestResult),
+    [RESULT_TRY_BUFFER] = RESULT_CLASS("HttpGetBufferResult", &IID_IHttpGetBufferResult),
+    [RESULT_TRY_STREAM] = RESULT_CLASS("HttpGetInputStreamResult", &IID_IHttpGetInputStreamResult),
+    [RESULT_TRY_STRING] = RESULT_CLASS("HttpGetStringResult", &IID_IHttpGetStringResult),
+};
+
+HRESULT HttpResultNew(SEND_RESULT kind, HRESULT error, IInspectable *request, IInspectable *response, IUnknown *value,
+                      HSTRING text, IUnknown **out)
 {
     *out = nullptr;
-    FILTER *f = HttpFilterOf(c->Filter);
-    if (!f)
-        return E_NOTIMPL;
-    HRESULT hr = HttpHeadersMerge(HttpRequestHeaders(request), c->Defaults);
-    if (SUCCEEDED(hr))
-        hr = HttpFilterSend(f, request, out);
-    if (SUCCEEDED(hr) && option == CONTENT_READ) {
-        IInspectable *content = HttpResponseContent(*out);
-        CONTENT *ours = HttpContentOf(content);
-        if (ours)
-            hr = HttpContentBuffer(ours);
-        HttpRelease(content);
-        if (FAILED(hr)) {
-            HttpRelease(HttpResponseIface(*out));
-            *out = nullptr;
-        }
+    RESULT *r = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*r));
+    if (!r) {
+        HttpRelease(request);
+        HttpRelease(response);
+        HttpRelease(value);
+        WindowsDeleteString(text);
+        return E_OUTOFMEMORY;
     }
+    const void *vtables[] = {g_result_vtbl, g_result_closable_vtbl, g_result_string_vtbl};
+    WrtAgileInit(&r->Object, &g_result_classes[kind], vtables);
+    r->Kind = kind;
+    r->Error = error;
+    r->Request = request;
+    r->Response = response;
+    r->Value = value;
+    r->Text = text;
+    *out = (IUnknown *)WrtAgileIface(&r->Object);
+    return S_OK;
+}
+
+/* ------------------------------------------------------------------ another program's filter */
+
+typedef struct FOREIGN {
+    IUnknown *Filter;
+    REQUEST *Request;
+    SEND_RESULT Result;
+    INT32 Option;
+} FOREIGN;
+
+static void free_foreign(void *context)
+{
+    FOREIGN *f = context;
+    HttpRelease(f->Filter);
+    HttpRelease(HttpRequestIface(f->Request));
+    HeapFree(GetProcessHeap(), 0, f);
+}
+
+/* an operation of the content, of IAsyncOperationWithProgress, waited for: its GetResults is slot 10. */
+static HRESULT content_call(IUnknown *content, int slot, void *result)
+{
+    IUnknown *op = nullptr;
+    HRESULT hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, IUnknown **))SLOT(content, slot))(content, &op);
+    if (SUCCEEDED(hr))
+        hr = HttpWait(op, 10, result);
+    HttpRelease(op);
     return hr;
 }
 
-static HRESULT send_request(CLIENT *c, IUnknown *message, INT32 option, void **out)
+static void run_foreign(WRT_ASYNC *operation, void *context)
 {
-    REQUEST *request = HttpRequestOf(message);
-    if (!request)
-        return E_INVALIDARG;
-    if (!HttpFilterOf(c->Filter)) {
-        HRESULT hr = HttpHeadersMerge(HttpRequestHeaders(request), c->Defaults);
-        if (FAILED(hr))
-            return hr;
-        return ((HRESULT(STDMETHODCALLTYPE *)(void *, IUnknown *, void **))SLOT(c->Filter, 6))(c->Filter, message,
-                                                                                               out);
+    FOREIGN *f = context;
+    IUnknown *op = nullptr, *response = nullptr, *content = nullptr, *value = nullptr;
+    HSTRING text = nullptr;
+    HRESULT hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, IUnknown *, IUnknown **))SLOT(f->Filter, 6))(
+        f->Filter, (IUnknown *)HttpRequestIface(f->Request), &op);
+    if (SUCCEEDED(hr))
+        hr = HttpWait(op, 10, &response);
+    HttpRelease(op);
+    SEND_RESULT kind = f->Result;
+    BOOL get = kind != RESULT_RESPONSE && kind != RESULT_TRY_RESPONSE;
+    if (SUCCEEDED(hr) && (get || kind == RESULT_TRY_RESPONSE)) {
+        INT32 status = 0;
+        hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, INT32 *))SLOT(response, 16))(response, &status);
+        if (SUCCEEDED(hr))
+            hr = HttpStatusError((UINT32)status);
     }
-    RESPONSE *response = nullptr;
-    HRESULT hr = send(c, request, option, &response);
-    return WrtAsyncCompleted(&HttpResponseOperation, hr, 0,
-                             response ? (IUnknown *)HttpResponseIface(response) : nullptr, out);
+    if (SUCCEEDED(hr) && (get || f->Option == CONTENT_READ))
+        hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, IUnknown **))SLOT(response, 6))(response, &content);
+    if (SUCCEEDED(hr) && content) {
+        UINT64 size;
+        if (kind == RESULT_BUFFER || kind == RESULT_TRY_BUFFER)
+            hr = content_call(content, 8, &value);
+        else if (kind == RESULT_STREAM || kind == RESULT_TRY_STREAM)
+            hr = content_call(content, 9, &value);
+        else if (kind == RESULT_STRING || kind == RESULT_TRY_STRING)
+            hr = content_call(content, 10, &text);
+        else
+            hr = content_call(content, 7, &size);
+    }
+    HttpRelease(content);
+    IUnknown *object = nullptr;
+    if (kind >= RESULT_TRY_RESPONSE) {
+        IInspectable *request = HttpRequestIface(f->Request);
+        HttpAddRef(request);
+        HRESULT made = HttpResultNew(kind, hr, request, (IInspectable *)response, value, text, &object);
+        response = value = nullptr;
+        text = nullptr;
+        hr = made;
+    } else if (kind == RESULT_RESPONSE) {
+        object = response;
+        response = nullptr;
+    } else {
+        object = value;
+        value = nullptr;
+    }
+    HttpRelease(response);
+    HttpRelease(value);
+    WrtAsyncFinish(operation, hr, 0, SUCCEEDED(hr) ? object : nullptr, SUCCEEDED(hr) ? text : nullptr);
+    if (FAILED(hr)) {
+        HttpRelease(object);
+        WindowsDeleteString(text);
+    }
 }
 
-/* a request of that method for the uri, with a content when one is given, sent. */
-static HRESULT send_new(CLIENT *c, const WCHAR *method_name, IUnknown *uri, IUnknown *body, INT32 option,
-                        RESPONSE **out)
+/* ------------------------------------------------------------------ sends */
+
+static HRESULT send(CLIENT *c, REQUEST *request, INT32 option, SEND_RESULT result, void **out)
 {
+    *out = nullptr;
+    if (option != CONTENT_READ && option != HEADERS_READ)
+        return E_INVALIDARG;
+    HRESULT hr = HttpHeadersMerge(HttpRequestHeaders(request), c->Defaults);
+    if (FAILED(hr))
+        return hr;
+    FILTER *filter = HttpFilterOf(c->Filter);
+    if (filter)
+        return HttpSendAsync(filter, request, option, result, out);
+    FOREIGN *f = HeapAlloc(GetProcessHeap(), 0, sizeof(*f));
+    if (!f)
+        return E_OUTOFMEMORY;
+    *f = (FOREIGN){c->Filter, request, result, option};
+    HttpAddRef(c->Filter);
+    HttpAddRef(HttpRequestIface(request));
+    return WrtAsyncRun(HttpSendOperationType(result), run_foreign, f, free_foreign, nullptr, out);
+}
+
+/* a new request of that method for the uri, with a content when one is given, sent. */
+static HRESULT send_new(void *This, const WCHAR *method_name, IUnknown *uri, IUnknown *body, INT32 option,
+                        SEND_RESULT result, void **out)
+{
+    if (!out)
+        return E_POINTER;
     *out = nullptr;
     if (!uri)
         return E_INVALIDARG;
@@ -93,151 +271,70 @@ static HRESULT send_new(CLIENT *c, const WCHAR *method_name, IUnknown *uri, IUnk
         hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, IUnknown *))SLOT(HttpRequestIface(request), 7))(
             HttpRequestIface(request), body);
     if (SUCCEEDED(hr))
-        hr = send(c, request, option, out);
+        hr = send(client_of(This), request, option, result, out);
     HttpRelease(HttpRequestIface(request));
     return hr;
 }
 
-static HRESULT complete_response(HRESULT hr, RESPONSE *response, void **out)
+static HRESULT send_message(void *This, IUnknown *message, INT32 option, SEND_RESULT result, void **out)
 {
-    return WrtAsyncCompleted(&HttpResponseOperation, hr, 0,
-                             response ? (IUnknown *)HttpResponseIface(response) : nullptr, out);
-}
-
-/* the content of a successful response, referenced; a response of another status fails. */
-static HRESULT success_content(RESPONSE *response, CONTENT **out)
-{
+    if (!out)
+        return E_POINTER;
     *out = nullptr;
-    HRESULT hr = HttpStatusError(HttpResponseStatus(response));
-    if (FAILED(hr))
-        return hr;
-    IInspectable *content = HttpResponseContent(response);
-    *out = HttpContentOf(content);
-    if (!*out) {
-        HttpRelease(content);
-        return E_UNEXPECTED;
-    }
-    return S_OK;
+    REQUEST *request = HttpRequestOf(message);
+    if (!request)
+        return E_INVALIDARG;
+    return send(client_of(This), request, option, result, out);
 }
 
 static HRESULT STDMETHODCALLTYPE client_delete(void *This, IUnknown *uri, void **out)
 {
-    if (!out)
-        return E_POINTER;
-    RESPONSE *response;
-    HRESULT hr = send_new(client_of(This), L"DELETE", uri, nullptr, CONTENT_READ, &response);
-    return complete_response(hr, response, out);
+    return send_new(This, L"DELETE", uri, nullptr, CONTENT_READ, RESULT_RESPONSE, out);
 }
 
 static HRESULT STDMETHODCALLTYPE client_get(void *This, IUnknown *uri, void **out)
 {
-    if (!out)
-        return E_POINTER;
-    RESPONSE *response;
-    HRESULT hr = send_new(client_of(This), L"GET", uri, nullptr, CONTENT_READ, &response);
-    return complete_response(hr, response, out);
+    return send_new(This, L"GET", uri, nullptr, CONTENT_READ, RESULT_RESPONSE, out);
 }
 
-static HRESULT STDMETHODCALLTYPE client_get_with_option(void *This, IUnknown *uri, INT32 option, void **out)
+static HRESULT STDMETHODCALLTYPE client_get_option(void *This, IUnknown *uri, INT32 option, void **out)
 {
-    if (!out)
-        return E_POINTER;
-    RESPONSE *response;
-    HRESULT hr = send_new(client_of(This), L"GET", uri, nullptr, option, &response);
-    return complete_response(hr, response, out);
+    return send_new(This, L"GET", uri, nullptr, option, RESULT_RESPONSE, out);
 }
 
 static HRESULT STDMETHODCALLTYPE client_get_buffer(void *This, IUnknown *uri, void **out)
 {
-    if (!out)
-        return E_POINTER;
-    RESPONSE *response;
-    CONTENT *content = nullptr;
-    IUnknown *buffer = nullptr;
-    HRESULT hr = send_new(client_of(This), L"GET", uri, nullptr, CONTENT_READ, &response);
-    if (SUCCEEDED(hr)) {
-        hr = success_content(response, &content);
-        if (SUCCEEDED(hr))
-            hr = HttpContentBufferObject(content, (void **)&buffer);
-        if (content)
-            HttpRelease(HttpContentIface(content));
-        HttpRelease(HttpResponseIface(response));
-    }
-    return WrtAsyncCompleted(&g_buffer_op, hr, 0, buffer, out);
+    return send_new(This, L"GET", uri, nullptr, CONTENT_READ, RESULT_BUFFER, out);
 }
 
 static HRESULT STDMETHODCALLTYPE client_get_stream(void *This, IUnknown *uri, void **out)
 {
-    if (!out)
-        return E_POINTER;
-    RESPONSE *response;
-    CONTENT *content = nullptr;
-    IUnknown *stream = nullptr;
-    HRESULT hr = send_new(client_of(This), L"GET", uri, nullptr, HEADERS_READ, &response);
-    if (SUCCEEDED(hr)) {
-        hr = success_content(response, &content);
-        if (SUCCEEDED(hr))
-            hr = HttpContentInputStream(content, (void **)&stream);
-        if (content)
-            HttpRelease(HttpContentIface(content));
-        HttpRelease(HttpResponseIface(response));
-    }
-    return WrtAsyncCompleted(&g_stream_op, hr, 0, stream, out);
+    return send_new(This, L"GET", uri, nullptr, HEADERS_READ, RESULT_STREAM, out);
 }
 
 static HRESULT STDMETHODCALLTYPE client_get_string(void *This, IUnknown *uri, void **out)
 {
-    if (!out)
-        return E_POINTER;
-    RESPONSE *response;
-    CONTENT *content = nullptr;
-    HSTRING text = nullptr;
-    HRESULT hr = send_new(client_of(This), L"GET", uri, nullptr, CONTENT_READ, &response);
-    if (SUCCEEDED(hr)) {
-        hr = success_content(response, &content);
-        if (SUCCEEDED(hr))
-            hr = HttpContentString(content, &text);
-        if (content)
-            HttpRelease(HttpContentIface(content));
-        HttpRelease(HttpResponseIface(response));
-    }
-    return WrtAsyncCompletedString(&g_string_op, hr, text, out);
+    return send_new(This, L"GET", uri, nullptr, CONTENT_READ, RESULT_STRING, out);
 }
 
 static HRESULT STDMETHODCALLTYPE client_post(void *This, IUnknown *uri, IUnknown *body, void **out)
 {
-    if (!out)
-        return E_POINTER;
-    RESPONSE *response;
-    HRESULT hr = send_new(client_of(This), L"POST", uri, body, CONTENT_READ, &response);
-    return complete_response(hr, response, out);
+    return send_new(This, L"POST", uri, body, CONTENT_READ, RESULT_RESPONSE, out);
 }
 
 static HRESULT STDMETHODCALLTYPE client_put(void *This, IUnknown *uri, IUnknown *body, void **out)
 {
-    if (!out)
-        return E_POINTER;
-    RESPONSE *response;
-    HRESULT hr = send_new(client_of(This), L"PUT", uri, body, CONTENT_READ, &response);
-    return complete_response(hr, response, out);
+    return send_new(This, L"PUT", uri, body, CONTENT_READ, RESULT_RESPONSE, out);
 }
 
 static HRESULT STDMETHODCALLTYPE client_send(void *This, IUnknown *message, void **out)
 {
-    if (!out)
-        return E_POINTER;
-    *out = nullptr;
-    return send_request(client_of(This), message, CONTENT_READ, out);
+    return send_message(This, message, CONTENT_READ, RESULT_RESPONSE, out);
 }
 
-static HRESULT STDMETHODCALLTYPE client_send_with_option(void *This, IUnknown *message, INT32 option, void **out)
+static HRESULT STDMETHODCALLTYPE client_send_option(void *This, IUnknown *message, INT32 option, void **out)
 {
-    if (!out)
-        return E_POINTER;
-    *out = nullptr;
-    if (option != CONTENT_READ && option != HEADERS_READ)
-        return E_INVALIDARG;
-    return send_request(client_of(This), message, option, out);
+    return send_message(This, message, option, RESULT_RESPONSE, out);
 }
 
 static HRESULT STDMETHODCALLTYPE client_get_defaults(void *This, void **out)
@@ -246,6 +343,82 @@ static HRESULT STDMETHODCALLTYPE client_get_defaults(void *This, void **out)
         return E_POINTER;
     *out = HttpHeadersIface(client_of(This)->Defaults);
     HttpAddRef(*out);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE try_delete(void *This, IUnknown *uri, void **out)
+{
+    return send_new(This, L"DELETE", uri, nullptr, CONTENT_READ, RESULT_TRY_RESPONSE, out);
+}
+
+static HRESULT STDMETHODCALLTYPE try_get(void *This, IUnknown *uri, void **out)
+{
+    return send_new(This, L"GET", uri, nullptr, CONTENT_READ, RESULT_TRY_RESPONSE, out);
+}
+
+static HRESULT STDMETHODCALLTYPE try_get_option(void *This, IUnknown *uri, INT32 option, void **out)
+{
+    return send_new(This, L"GET", uri, nullptr, option, RESULT_TRY_RESPONSE, out);
+}
+
+static HRESULT STDMETHODCALLTYPE try_get_buffer(void *This, IUnknown *uri, void **out)
+{
+    return send_new(This, L"GET", uri, nullptr, CONTENT_READ, RESULT_TRY_BUFFER, out);
+}
+
+static HRESULT STDMETHODCALLTYPE try_get_stream(void *This, IUnknown *uri, void **out)
+{
+    return send_new(This, L"GET", uri, nullptr, HEADERS_READ, RESULT_TRY_STREAM, out);
+}
+
+static HRESULT STDMETHODCALLTYPE try_get_string(void *This, IUnknown *uri, void **out)
+{
+    return send_new(This, L"GET", uri, nullptr, CONTENT_READ, RESULT_TRY_STRING, out);
+}
+
+static HRESULT STDMETHODCALLTYPE try_post(void *This, IUnknown *uri, IUnknown *body, void **out)
+{
+    return send_new(This, L"POST", uri, body, CONTENT_READ, RESULT_TRY_RESPONSE, out);
+}
+
+static HRESULT STDMETHODCALLTYPE try_put(void *This, IUnknown *uri, IUnknown *body, void **out)
+{
+    return send_new(This, L"PUT", uri, body, CONTENT_READ, RESULT_TRY_RESPONSE, out);
+}
+
+static HRESULT STDMETHODCALLTYPE try_send(void *This, IUnknown *message, void **out)
+{
+    return send_message(This, message, CONTENT_READ, RESULT_TRY_RESPONSE, out);
+}
+
+static HRESULT STDMETHODCALLTYPE try_send_option(void *This, IUnknown *message, INT32 option, void **out)
+{
+    return send_message(This, message, option, RESULT_TRY_RESPONSE, out);
+}
+
+static HRESULT STDMETHODCALLTYPE client_get_annotation(void *This, HSTRING *out)
+{
+    if (!out)
+        return E_POINTER;
+    CLIENT *c = client_of(This);
+    AcquireSRWLockShared(&c->Lock);
+    HRESULT hr = WindowsDuplicateString(c->Annotation, out);
+    ReleaseSRWLockShared(&c->Lock);
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE client_put_annotation(void *This, HSTRING value)
+{
+    CLIENT *c = client_of(This);
+    HSTRING copy;
+    HRESULT hr = WindowsDuplicateString(value, &copy);
+    if (FAILED(hr))
+        return hr;
+    AcquireSRWLockExclusive(&c->Lock);
+    HSTRING old = c->Annotation;
+    c->Annotation = copy;
+    ReleaseSRWLockExclusive(&c->Lock);
+    WindowsDeleteString(old);
     return S_OK;
 }
 
@@ -265,9 +438,13 @@ static HRESULT STDMETHODCALLTYPE client_to_string(void *This, HSTRING *out)
 }
 
 static const void *const g_client_vtbl[] = {
-    WRT_SLOTS_INSPECTABLE, client_delete, client_get,  client_get_with_option, client_get_buffer,
-    client_get_stream,     client_get_string, client_post, client_put,       client_send,
-    client_send_with_option, client_get_defaults};
+    WRT_SLOTS_INSPECTABLE, client_delete,     client_get,  client_get_option, client_get_buffer,
+    client_get_stream,     client_get_string, client_post, client_put,        client_send,
+    client_send_option,    client_get_defaults};
+static const void *const g_client2_vtbl[] = {WRT_SLOTS_INSPECTABLE, try_delete,     try_get,        try_get_option,
+                                             try_get_buffer,        try_get_stream, try_get_string, try_post,
+                                             try_put,               try_send,       try_send_option};
+static const void *const g_client3_vtbl[] = {WRT_SLOTS_INSPECTABLE, client_get_annotation, client_put_annotation};
 static const void *const g_closable_vtbl[] = {WRT_SLOTS_INSPECTABLE, client_close};
 static const void *const g_string_vtbl[] = {WRT_SLOTS_INSPECTABLE, client_to_string};
 
@@ -277,14 +454,16 @@ static void client_destroy(WRT_OBJECT *object)
     HttpRelease(c->Filter);
     if (c->Defaults)
         HttpRelease(HttpHeadersIface(c->Defaults));
+    WindowsDeleteString(c->Annotation);
     HeapFree(GetProcessHeap(), 0, c);
 }
 
-static const WRT_CLASS g_client_class = {L"Windows.Web.Http.HttpClient",
-                                         3,
-                                         {&IID_IHttpClient, &IID_IClosable, &IID_IWrtStringable},
-                                         0,
-                                         client_destroy};
+static const WRT_CLASS g_client_class = {
+    L"Windows.Web.Http.HttpClient",
+    5,
+    {&IID_IHttpClient, &IID_IHttpClient2, &IID_IHttpClient3, &IID_IClosable, &IID_IWrtStringable},
+    0,
+    client_destroy};
 
 /* a client over the IHttpFilter of that filter, which it references. */
 static HRESULT client_new(IUnknown *filter, void **out)
@@ -299,8 +478,9 @@ static HRESULT client_new(IUnknown *filter, void **out)
         http_filter->lpVtbl->Release(http_filter);
         return E_OUTOFMEMORY;
     }
-    const void *vtables[] = {g_client_vtbl, g_closable_vtbl, g_string_vtbl};
+    const void *vtables[] = {g_client_vtbl, g_client2_vtbl, g_client3_vtbl, g_closable_vtbl, g_string_vtbl};
     WrtAgileInit(&c->Object, &g_client_class, vtables);
+    InitializeSRWLock(&c->Lock);
     c->Filter = http_filter;
     hr = HttpHeadersNew(HEADERS_REQUEST, &c->Defaults);
     if (FAILED(hr)) {

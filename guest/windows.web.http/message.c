@@ -146,9 +146,117 @@ HRESULT HttpMethodFactory(IActivationFactory **out)
 struct REQUEST {
     WRT_AGILE Object;
     SRWLOCK Lock;
-    IUnknown *Method, *Uri, *Content;
+    IUnknown *Method, *Uri, *Content, *Properties, *Transport;
     HEADERS *Headers;
+    HSTRING Annotation;
 };
+
+/* ------------------------------------------------------------------ HttpTransportInformation */
+
+typedef struct TRANSPORT {
+    WRT_AGILE Object;
+    INT32 Severity;
+    IUnknown *Errors;
+} TRANSPORT;
+
+static TRANSPORT *transport_of(void *iface)
+{
+    return (TRANSPORT *)((WRT_IFACE *)iface)->Owner;
+}
+
+/* the certificate of the server is a class of certenroll, which mime has not: there is none to give. */
+static HRESULT STDMETHODCALLTYPE transport_certificate(void *This, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE transport_severity(void *This, INT32 *out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = transport_of(This)->Severity;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE transport_errors(void *This, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = transport_of(This)->Errors;
+    HttpAddRef(*out);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE transport_intermediates(void *This, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    return HttpEnumVectorNew(&HttpNoCertificates, TRUE, nullptr, 0, out);
+}
+
+static HRESULT STDMETHODCALLTYPE transport_to_string(void *This, HSTRING *out)
+{
+    return HttpString(L"Windows.Web.Http.HttpTransportInformation", 41, out);
+}
+
+static const void *const g_transport_vtbl[] = {WRT_SLOTS_INSPECTABLE, transport_certificate, transport_severity,
+                                               transport_errors, transport_intermediates};
+static const void *const g_transport_string_vtbl[] = {WRT_SLOTS_INSPECTABLE, transport_to_string};
+
+static void transport_destroy(WRT_OBJECT *object)
+{
+    TRANSPORT *t = (TRANSPORT *)object;
+    HttpRelease(t->Errors);
+    HeapFree(GetProcessHeap(), 0, t);
+}
+
+static const WRT_CLASS g_transport_class = {L"Windows.Web.Http.HttpTransportInformation",
+                                            2,
+                                            {&IID_IHttpTransportInformation, &IID_IWrtStringable},
+                                            0,
+                                            transport_destroy};
+
+/*
+ * a connection that is not secure has no transport information to tell. a secure one that wininet let through
+ * had either no error or errors the filter said to ignore, which show in the flags of the handle.
+ */
+void HttpTransportFill(REQUEST *r, HINTERNET request)
+{
+    DWORD flags = 0, size = sizeof(flags);
+    InternetQueryOptionW(request, INTERNET_OPTION_SECURITY_FLAGS, &flags, &size);
+    if (!(flags & SECURITY_FLAG_SECURE))
+        return;
+    INT32 errors[4];
+    UINT32 count = 0;
+    if (flags & SECURITY_FLAG_IGNORE_UNKNOWN_CA)
+        errors[count++] = 1;
+    if (flags & SECURITY_FLAG_IGNORE_CERT_DATE_INVALID)
+        errors[count++] = 3;
+    if (flags & SECURITY_FLAG_IGNORE_WRONG_USAGE)
+        errors[count++] = 6;
+    if (flags & SECURITY_FLAG_IGNORE_CERT_CN_INVALID)
+        errors[count++] = 7;
+    TRANSPORT *t = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*t));
+    if (!t)
+        return;
+    const void *vtables[] = {g_transport_vtbl, g_transport_string_vtbl};
+    WrtAgileInit(&t->Object, &g_transport_class, vtables);
+    /* HttpServerCertificateErrorSeverity: None, Ignorable. */
+    t->Severity = count ? 1 : 0;
+    if (FAILED(HttpEnumVectorNew(&HttpChainValidationResults, TRUE, errors, count, (void **)&t->Errors))) {
+        WrtAgileRelease((WRT_IFACE *)WrtAgileIface(&t->Object));
+        return;
+    }
+    IUnknown *old;
+    AcquireSRWLockExclusive(&r->Lock);
+    old = r->Transport;
+    r->Transport = (IUnknown *)WrtAgileIface(&t->Object);
+    ReleaseSRWLockExclusive(&r->Lock);
+    HttpRelease(old);
+}
 
 static REQUEST *request_of(void *iface)
 {
@@ -204,6 +312,73 @@ static HRESULT STDMETHODCALLTYPE request_put_uri(void *This, IUnknown *value)
 {
     REQUEST *r = request_of(This);
     swap(&r->Lock, &r->Uri, value);
+    return S_OK;
+}
+
+/* a PropertySet of WinTypes, made when it is first asked for. */
+static HRESULT STDMETHODCALLTYPE request_get_properties(void *This, void **out)
+{
+    static const WCHAR name[] = L"Windows.Foundation.Collections.PropertySet";
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    REQUEST *r = request_of(This);
+    AcquireSRWLockShared(&r->Lock);
+    BOOL have = r->Properties != nullptr;
+    ReleaseSRWLockShared(&r->Lock);
+    if (!have) {
+        HSTRING_HEADER header;
+        HSTRING class_id;
+        IInspectable *set = nullptr;
+        IUnknown *map = nullptr;
+        HRESULT hr = WindowsCreateStringReference(name, RTL_NUMBER_OF(name) - 1, &header, &class_id);
+        if (SUCCEEDED(hr))
+            hr = RoActivateInstance(class_id, &set);
+        if (SUCCEEDED(hr))
+            hr = set->lpVtbl->QueryInterface(set, &IID_IMap_String_Object, (void **)&map);
+        HttpRelease(set);
+        if (FAILED(hr))
+            return hr;
+        AcquireSRWLockExclusive(&r->Lock);
+        if (!r->Properties) {
+            r->Properties = map;
+            map = nullptr;
+        }
+        ReleaseSRWLockExclusive(&r->Lock);
+        HttpRelease(map);
+    }
+    return read_slot(&r->Lock, &r->Properties, out);
+}
+
+static HRESULT STDMETHODCALLTYPE request_get_transport(void *This, void **out)
+{
+    REQUEST *r = request_of(This);
+    return read_slot(&r->Lock, &r->Transport, out);
+}
+
+static HRESULT STDMETHODCALLTYPE request_get_annotation(void *This, HSTRING *out)
+{
+    if (!out)
+        return E_POINTER;
+    REQUEST *r = request_of(This);
+    AcquireSRWLockShared(&r->Lock);
+    HRESULT hr = WindowsDuplicateString(r->Annotation, out);
+    ReleaseSRWLockShared(&r->Lock);
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE request_put_annotation(void *This, HSTRING value)
+{
+    REQUEST *r = request_of(This);
+    HSTRING copy;
+    HRESULT hr = WindowsDuplicateString(value, &copy);
+    if (FAILED(hr))
+        return hr;
+    AcquireSRWLockExclusive(&r->Lock);
+    HSTRING old = r->Annotation;
+    r->Annotation = copy;
+    ReleaseSRWLockExclusive(&r->Lock);
+    WindowsDeleteString(old);
     return S_OK;
 }
 
@@ -269,8 +444,9 @@ static HRESULT STDMETHODCALLTYPE request_to_string(void *This, HSTRING *out)
 }
 
 static const void *const g_request_vtbl[] = {
-    WRT_SLOTS_INSPECTABLE, request_get_content, request_put_content, request_get_headers, request_get_method,
-    request_put_method,    WRT_SLOT_NONE,       request_get_uri,     request_put_uri,     WRT_SLOT_NONE};
+    WRT_SLOTS_INSPECTABLE,  request_get_content, request_put_content, request_get_headers,  request_get_method,
+    request_put_method,     request_get_properties, request_get_uri,  request_put_uri,      request_get_transport};
+static const void *const g_request2_vtbl[] = {WRT_SLOTS_INSPECTABLE, request_get_annotation, request_put_annotation};
 static const void *const g_request_closable_vtbl[] = {WRT_SLOTS_INSPECTABLE, request_close};
 static const void *const g_request_string_vtbl[] = {WRT_SLOTS_INSPECTABLE, request_to_string};
 
@@ -280,16 +456,20 @@ static void request_destroy(WRT_OBJECT *object)
     HttpRelease(r->Method);
     HttpRelease(r->Uri);
     HttpRelease(r->Content);
+    HttpRelease(r->Properties);
+    HttpRelease(r->Transport);
+    WindowsDeleteString(r->Annotation);
     if (r->Headers)
         HttpRelease(HttpHeadersIface(r->Headers));
     HeapFree(GetProcessHeap(), 0, r);
 }
 
-static const WRT_CLASS g_request_class = {L"Windows.Web.Http.HttpRequestMessage",
-                                          3,
-                                          {&IID_IHttpRequestMessage, &IID_IClosable, &IID_IWrtStringable},
-                                          0,
-                                          request_destroy};
+static const WRT_CLASS g_request_class = {
+    L"Windows.Web.Http.HttpRequestMessage",
+    4,
+    {&IID_IHttpRequestMessage, &IID_IHttpRequestMessage2, &IID_IClosable, &IID_IWrtStringable},
+    0,
+    request_destroy};
 
 HRESULT HttpRequestNew(IUnknown *method, IUnknown *uri, REQUEST **out)
 {
@@ -297,7 +477,7 @@ HRESULT HttpRequestNew(IUnknown *method, IUnknown *uri, REQUEST **out)
     REQUEST *r = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*r));
     if (!r)
         return E_OUTOFMEMORY;
-    const void *vtables[] = {g_request_vtbl, g_request_closable_vtbl, g_request_string_vtbl};
+    const void *vtables[] = {g_request_vtbl, g_request2_vtbl, g_request_closable_vtbl, g_request_string_vtbl};
     WrtAgileInit(&r->Object, &g_request_class, vtables);
     InitializeSRWLock(&r->Lock);
     HRESULT hr = HttpHeadersNew(HEADERS_REQUEST, &r->Headers);
