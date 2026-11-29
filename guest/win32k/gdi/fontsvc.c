@@ -1383,8 +1383,11 @@ ULONG NTAPI NtGdiEnumFonts(HDC hdc, ULONG type, ULONG flags, ULONG face_chars, L
 {
     WCHAR face[LF_FACESIZE] = {};
     ULONG capacity = 0;
-    if (face_chars >= LF_FACESIZE || !user_size || !NT_SUCCESS(MimeCopyFromUser(&capacity, user_size, sizeof(ULONG))))
+    /* gdi32 counts the end of the name, so a name of 31 characters comes as 32. */
+    if (face_chars > LF_FACESIZE || !user_size || !NT_SUCCESS(MimeCopyFromUser(&capacity, user_size, sizeof(ULONG))))
         return 0;
+    if (face_chars == LF_FACESIZE)
+        face_chars--;
     if (face_chars && (!user_face || !NT_SUCCESS(MimeCopyFromUser(face, user_face, face_chars * sizeof(WCHAR)))))
         return 0;
     face[face_chars] = 0;
