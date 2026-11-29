@@ -1031,6 +1031,12 @@ static void run_send(WRT_ASYNC *operation, void *context)
     HttpRelease(content);
     HttpRelease(progress.TotalBytesToSend);
     HttpRelease(progress.TotalBytesToReceive);
+    /* the request is the content's from here: read to its end, wininet closes it, as it does on windows. */
+    AcquireSRWLockExclusive(&send->Lock);
+    TRANSFER *live = send->Live;
+    send->Live = nullptr;
+    ReleaseSRWLockExclusive(&send->Lock);
+    HttpTransferRelease(live);
     IUnknown *object = nullptr;
     if (kind >= RESULT_TRY_RESPONSE) {
         IInspectable *request = HttpRequestIface(send->Request);
