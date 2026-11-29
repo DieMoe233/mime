@@ -557,6 +557,7 @@ enum {
     USER_TYPE_CURSOR = 3,
     USER_TYPE_SETWINDOWPOS = 4,
     USER_TYPE_HOOK = 5,
+    USER_TYPE_CALLPROC = 7,
     USER_TYPE_ACCELTABLE = 8,
     USER_TYPE_MONITOR = 12,
 };
@@ -576,6 +577,22 @@ typedef struct USER_OBJECT {
 HANDLE UserCreateHandle(USER_OBJECT *object, UCHAR type);
 void UserFreeHandle(USER_OBJECT *object);
 USER_OBJECT *UserLookup(HANDLE handle, UCHAR type);
+struct WND_CLASS;
+/*
+ * call data, GetCPD of win32kfull: a handle that stands for a procedure before a caller of the other kind, so that
+ * CallWindowProc converts the message. kind is 0x20 for a window, 0x40 for a class, with 1 for a unicode procedure
+ * shown to an ansi caller and 2 for an ansi one shown to a unicode caller.
+ */
+#define CALLPROC_WINDOW 0x20
+#define CALLPROC_CLASS 0x40
+#define CALLPROC_TO_UNICODE 1
+#define CALLPROC_TO_ANSI 2
+ULONG_PTR CallProcHandle(struct WND_CLASS *c, USHORT kind, WNDPROC proc);
+BOOLEAN CallProcResolve(ULONG_PTR value, WNDPROC *proc, BOOLEAN *ansi);
+/* the procedure of a window or class as a caller sees it: the other of a pair of user32, else call data. */
+ULONG_PTR CallProcShown(struct WND_CLASS *c, WNDPROC proc, BOOLEAN proc_ansi, BOOLEAN caller_ansi, USHORT kind,
+                        BOOLEAN paired);
+void DeskWriteCallProc(USER_OBJECT *object, ULONG64 proc, USHORT kind);
 void UserReference(USER_OBJECT *object);
 void UserDereference(USER_OBJECT *object);
 /* the next object of a type from an index on, which moves past it. */
@@ -763,7 +780,8 @@ typedef struct W32THREAD {
     ULONG CaptureNc;  /* nc hit code of a capture held by the frame. */
     UCHAR KeyState[256]; /* bit 7 down, bit 0 toggled, as seen by this thread. */
     BOOLEAN SendAnsi; /* the NtUserMessageCall under way gave ansi strings. */
-    WNDPROC CallProc;  /* the procedure user32 asked the send under way to run in place of the window's, as unicode. */
+    WNDPROC CallProc;  /* the procedure user32 asked the send under way to run in place of the window's. */
+    BOOLEAN CallProcAnsi;
     DWORD StateFlags; /* NtUserSetThreadState. */
     struct {
         HWND Hwnd;

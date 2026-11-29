@@ -280,6 +280,7 @@ void NtUserGetWindowContextHelpId(void);
 void NtUserGetAsyncKeyState(void);
 void NtUserGetClassInfoEx(void);
 void NtUserGetClassName(void);
+void NtUserGetCPD(void);
 void NtUserGetClipCursor(void);
 void NtUserGetProp2(void);
 void NtUserGetComboBoxInfo(void);
@@ -1789,6 +1790,11 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtUserGetClassInfoEx & 0xFFF] = (SERVICE){(void *)NtUserGetClassInfoEx, STACK_ARGS(5), 1, 0};
 #else
 #warning "NtUserGetClassInfoEx has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserGetCPD
+    table[MIME_SVC_NtUserGetCPD & 0xFFF] = (SERVICE){(void *)NtUserGetCPD, STACK_ARGS(3), 1, 0};
+#else
+#warning "NtUserGetCPD has no syscall number"
 #endif
 #ifdef MIME_SVC_NtUserGetClassName
     table[MIME_SVC_NtUserGetClassName & 0xFFF] = (SERVICE){(void *)NtUserGetClassName, STACK_ARGS(3), 1, 0};

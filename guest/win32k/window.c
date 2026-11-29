@@ -3873,10 +3873,15 @@ static LONG_PTR set_long(WND *w, int index, LONG_PTR value, BOOL ansi, SIZE_T si
 {
     LONG_PTR old;
     switch (index) {
-    case GWLP_WNDPROC:
-        old = (LONG_PTR)w->Proc;
-        *WndEdit(w, Proc) = (WNDPROC)value;
-        *WndEdit(w, Ansi) = ansi != 0;
+    case GWLP_WNDPROC: {
+        /* measured on windows 11: the old procedure comes back as GetWindowLongPtr of the same kind shows it. */
+        old = (LONG_PTR)CallProcShown(w->Class, w->Proc, w->Ansi, ansi != 0, CALLPROC_WINDOW,
+                                      (w->Fnid & 0x2FFF) != FNID_EDIT);
+        WNDPROC proc = (WNDPROC)value;
+        BOOLEAN proc_ansi = ansi != 0;
+        CallProcResolve((ULONG_PTR)value, &proc, &proc_ansi);
+        *WndEdit(w, Proc) = proc;
+        *WndEdit(w, Ansi) = proc_ansi;
         return old;
     case GWLP_HINSTANCE:
         old = (LONG_PTR)w->Instance;

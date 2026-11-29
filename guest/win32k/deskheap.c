@@ -348,6 +348,29 @@ static ULONG menu_offset(HMENU handle)
     return m && !m->Header.Destroyed ? m->Header.DeskOffset : 0;
 }
 
+static void write_entry(PUCHAR entry, const USER_OBJECT *object, ULONG64 owner);
+
+#define CPD_SIZE 0x20
+#define CPD_PROC 0x10
+#define CPD_KIND 0x18
+
+/* CallWindowProc of user32 reads the procedure of call data here when the message needs no conversion. */
+void DeskWriteCallProc(USER_OBJECT *object, ULONG64 proc, USHORT kind)
+{
+    PUCHAR entry = g_heap ? entry_of(object) : nullptr;
+    if (!entry)
+        return;
+    if (!object->DeskOffset)
+        object->DeskOffset = heap_alloc(CPD_SIZE);
+    if (!object->DeskOffset)
+        return;
+    PUCHAR block = g_heap + object->DeskOffset;
+    *(PULONG64)block = (ULONG64)(ULONG_PTR)object->Handle;
+    *(PULONG64)(block + CPD_PROC) = proc;
+    *(PUSHORT)(block + CPD_KIND) = kind;
+    write_entry(entry, object, 0);
+}
+
 static void write_entry(PUCHAR entry, const USER_OBJECT *object, ULONG64 owner)
 {
     UCHAR fresh[ENTRY_SIZE] = {};
@@ -772,6 +795,8 @@ void DeskObjectFreed(USER_OBJECT *object)
             heap_free(m->DeskItems, m->DeskItemsSize);
         m->DeskItems = m->DeskItemsSize = 0;
         heap_free(object->DeskOffset, MENU_SIZE);
+    } else if (object->Type == USER_TYPE_CALLPROC) {
+        heap_free(object->DeskOffset, CPD_SIZE);
     }
     object->DeskOffset = 0;
 }
@@ -849,7 +874,8 @@ ULONG64 NTAPI NtUserMapDesktopObject(HANDLE handle)
     ULONG64 address = 0;
     USER_OBJECT *o = UserLookup(handle, 0);
     W32PROCESS *p = PsGetProcessWin32Process(PsGetCurrentProcess());
-    if (o && p && p->DeskBase && g_heap && (o->Type == USER_TYPE_WINDOW || o->Type == USER_TYPE_MENU)) {
+    if (o && p && p->DeskBase && g_heap &&
+        (o->Type == USER_TYPE_WINDOW || o->Type == USER_TYPE_MENU || o->Type == USER_TYPE_CALLPROC)) {
         if (o->Type == USER_TYPE_WINDOW) {
             address = DeskUserWindow((WND *)o);
         }

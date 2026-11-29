@@ -272,9 +272,102 @@ void ClassRemakeSmallIcon(WND_CLASS *c)
         ClassMakeSmallIcon(c);
 }
 
+typedef struct CALL_PROC {
+    USER_OBJECT Header;
+    LIST_ENTRY Link;
+    WND_CLASS *Class;
+    WNDPROC Proc;
+    USHORT Kind;
+} CALL_PROC;
+
+static LIST_ENTRY g_call_procs = {&g_call_procs, &g_call_procs};
+
+/* one handle for a procedure and a kind while the class lives, so asking twice gives the same value. */
+ULONG_PTR CallProcHandle(WND_CLASS *c, USHORT kind, WNDPROC proc)
+{
+    CALL_PROC *cp;
+    for (PLIST_ENTRY e = g_call_procs.Flink; e != &g_call_procs; e = e->Flink) {
+        cp = CONTAINING_RECORD(e, CALL_PROC, Link);
+        if (cp->Class == c && cp->Proc == proc && cp->Kind == kind)
+            return (ULONG)(ULONG_PTR)cp->Header.Handle | 0xFFFF0000u;
+    }
+    cp = W32Alloc(sizeof(*cp));
+    if (!cp)
+        return 0;
+    memset(cp, 0, sizeof(*cp));
+    if (!UserCreateHandle(&cp->Header, USER_TYPE_CALLPROC)) {
+        W32Free(cp);
+        return 0;
+    }
+    cp->Class = c;
+    cp->Proc = proc;
+    cp->Kind = kind;
+    InsertTailList(&g_call_procs, &cp->Link);
+    DeskWriteCallProc(&cp->Header, (ULONG64)(ULONG_PTR)proc, kind);
+    return (ULONG)(ULONG_PTR)cp->Header.Handle | 0xFFFF0000u;
+}
+
+/* the high word of call data is ffff in place of the generation of its handle. a 32 bit value comes sign extended. */
+BOOLEAN CallProcResolve(ULONG_PTR value, WNDPROC *proc, BOOLEAN *ansi)
+{
+    ULONG64 high = (ULONG64)value >> 32;
+    if (((ULONG)value & 0xFFFF0000u) != 0xFFFF0000u || (high && high != 0xFFFFFFFFu))
+        return FALSE;
+    CALL_PROC *cp = (CALL_PROC *)UserLookup((HANDLE)(value & 0xFFFF), USER_TYPE_CALLPROC);
+    if (!cp)
+        return FALSE;
+    *proc = cp->Proc;
+    *ansi = (cp->Kind & CALLPROC_TO_ANSI) != 0;
+    return TRUE;
+}
+
+ULONG_PTR CallProcShown(WND_CLASS *c, WNDPROC proc, BOOLEAN proc_ansi, BOOLEAN caller_ansi, USHORT kind, BOOLEAN paired)
+{
+    ULONG_PTR value = (ULONG_PTR)proc;
+    if (!proc || !c)
+        return value;
+    /* MapClientNeuterToClientPfn: the classes of user32 from the button to the ghost and the scroll bar have pairs. */
+    if (paired && (c->Fnid == FNID_SCROLLBAR || (c->Fnid >= FNID_BUTTON && c->Fnid <= FNID_GHOST))) {
+        ULONG i = (ULONG)c->Fnid - FNID_FIRST;
+        ULONG64 other = ClientPfn((caller_ansi ? 0 : 24) + i);
+        if (other && value == ClientPfn((caller_ansi ? 24 : 0) + i))
+            return (ULONG_PTR)other;
+    }
+    if (proc_ansi == caller_ansi)
+        return value;
+    ULONG_PTR handle = CallProcHandle(c, kind | (caller_ansi ? CALLPROC_TO_UNICODE : CALLPROC_TO_ANSI), proc);
+    return handle ? handle : value;
+}
+
+ULONG_PTR NTAPI NtUserGetCPD(HWND hwnd, ULONG kind, ULONG_PTR proc)
+{
+    UserEnter();
+    WND *w = WndLookup(hwnd);
+    ULONG_PTR r = 0;
+    ULONG where = kind & ~3u;
+    if (w && w->Class && (where == 0x20 || where == 0x40 || where == 0x80))
+        r = CallProcHandle(w->Class, (USHORT)kind, (WNDPROC)proc);
+    UserLeave();
+    return r;
+}
+
+static void free_call_procs(WND_CLASS *c)
+{
+    for (PLIST_ENTRY e = g_call_procs.Flink; e != &g_call_procs;) {
+        CALL_PROC *cp = CONTAINING_RECORD(e, CALL_PROC, Link);
+        e = e->Flink;
+        if (cp->Class != c)
+            continue;
+        RemoveEntryList(&cp->Link);
+        UserFreeHandle(&cp->Header);
+        W32Free(cp);
+    }
+}
+
 static void free_class(WND_CLASS *c)
 {
     destroy_small_icon(c);
+    free_call_procs(c);
     DeskClassFreed(c);
     RemoveEntryList(&c->Links);
     W32Free((PVOID)c->Name);
@@ -394,6 +487,8 @@ ATOM NTAPI NtUserRegisterClassExWOW(const WNDCLASSEXW *user_wc, PUNICODE_STRING 
             goto out;
         }
         BOOLEAN ansi = (flags & CSF_ANSIPROC) != 0;
+        /* a class registered with the call data of another one, as a superclass made from GetClassInfo is. */
+        CallProcResolve((ULONG_PTR)wc.lpfnWndProc, &wc.lpfnWndProc, &ansi);
         *ClassEdit(c, Name) = name;
         name = nullptr;
         *ClassEdit(c, Atom) = atom ? atom : AtomAdd(c->Name);
@@ -490,7 +585,8 @@ BOOL NTAPI NtUserGetClassInfoEx(HINSTANCE instance, PUNICODE_STRING user_name, L
         wc.style = c->Style & 0x37BFF;
         if (c->Fnid)
             wc.style &= ~CS_GLOBALCLASS;
-        wc.lpfnWndProc = ClassProc(c, W32GetProcess());
+        /* measured on windows 11: GetClassInfoA of a class with a unicode procedure gives call data. */
+        wc.lpfnWndProc = (WNDPROC)CallProcShown(c, ClassProc(c, W32GetProcess()), c->Ansi, ansi != 0, CALLPROC_CLASS, TRUE);
         wc.cbClsExtra = c->ClassExtra;
         wc.cbWndExtra = c->WindowExtra;
         wc.hInstance = !client ? c->Instance : instance == client ? nullptr : instance;
@@ -502,7 +598,6 @@ BOOL NTAPI NtUserGetClassInfoEx(HINSTANCE instance, PUNICODE_STRING user_name, L
     }
     UserLeave();
     W32Free(name);
-    (void)ansi;
     if (!c) {
         W32SetLastError(ERROR_CLASS_DOES_NOT_EXIST);
         return FALSE;
@@ -666,11 +761,15 @@ static ULONG_PTR set_class_value(HWND hwnd, int index, ULONG_PTR value, BOOL ans
     }
     PWSTR menu = nullptr;
     switch (index) {
-    case GCLP_WNDPROC:
-        old = (ULONG_PTR)c->Proc;
-        *ClassEdit(c, Proc) = (WNDPROC)value;
-        *ClassEdit(c, Ansi) = ansi != 0;
+    case GCLP_WNDPROC: {
+        old = CallProcShown(c, c->Proc, c->Ansi, ansi != 0, CALLPROC_CLASS, TRUE);
+        WNDPROC proc = (WNDPROC)value;
+        BOOLEAN proc_ansi = ansi != 0;
+        CallProcResolve(value, &proc, &proc_ansi);
+        *ClassEdit(c, Proc) = proc;
+        *ClassEdit(c, Ansi) = proc_ansi;
         break;
+    }
     case GCLP_HBRBACKGROUND:
         old = (ULONG_PTR)c->Background;
         *ClassEdit(c, Background) = (HBRUSH)value;
