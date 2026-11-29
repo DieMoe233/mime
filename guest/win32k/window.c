@@ -3193,12 +3193,15 @@ HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, const void *user_class, const vo
 
 /*
  * the window of a popup menu, as xxxTrackPopupMenuEx and xxxMNOpenHierarchy make it: of the menu class, owned by the
- * window of the menu, never activated, and in the pixels of the screen whatever its thread is aware of.
+ * window of the menu, and in the pixels of the screen whatever its thread is aware of. measured on windows 11: its
+ * style is WS_POPUP and WS_BORDER, its extended style the frame of a dialog, topmost and a tool window, 0x189, with
+ * WS_EX_LAYOUTRTL for a menu laid out from the right.
  */
-WND *WndCreateMenuWindow(HWND owner)
+WND *WndCreateMenuWindow(HWND owner, BOOLEAN rtl)
 {
-    HWND h = create_window(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, nullptr, 0x8000, nullptr, 0x8000, nullptr, 0,
-                           WS_POPUP, 0, 0, 0, 0, owner, nullptr, nullptr, nullptr, DPI_AWARE_PER_MONITOR_V2);
+    HWND h = create_window(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_WINDOWEDGE | (rtl ? WS_EX_LAYOUTRTL : 0),
+                           nullptr, 0x8000, nullptr, 0x8000, nullptr, 0, WS_POPUP | WS_BORDER, 0, 0, 0, 0, owner, nullptr,
+                           nullptr, nullptr, DPI_AWARE_PER_MONITOR_V2);
     WND *w = h ? WndLookup(h) : nullptr;
     return w && !w->Header.Destroyed ? w : nullptr;
 }

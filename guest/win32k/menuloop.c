@@ -889,7 +889,7 @@ static BOOLEAN level_create(LOOP *l, HMENU menu, BOOLEAN system, LONG parent_ite
     place_popup(l, lv, &x, &y, exclude, flags, from_bar);
     lv->Left = x;
     lv->Top = y;
-    WND *w = WndCreateMenuWindow(l->Owner);
+    WND *w = WndCreateMenuWindow(l->Owner, l->Rtl);
     if (!w) {
         free_items(lv->Items, lv->Count);
         lv->Items = nullptr;

@@ -1417,7 +1417,7 @@ BOOLEAN MenuDefault(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, LRESULT *res
 void MenuCancel(WND *w);
 void MenuForegroundChanged(void);
 void MenuThreadGone(W32THREAD *t);
-WND *WndCreateMenuWindow(HWND owner);
+WND *WndCreateMenuWindow(HWND owner, BOOLEAN rtl);
 void MenuRefreshWindowState(WND *w);
 void ClipboardWindowDestroyed(WND *w);
 void ClipboardDisown(WND *w);

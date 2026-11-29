@@ -1453,6 +1453,9 @@ static void paint_classic_caption(WND *w, SURFACE *s, const REGION *clip, POINT 
  */
 static void frame_draw(WND *w, SURFACE *s, const REGION *clip_in, POINT origin, DC *print)
 {
+    /* the frame of a popup menu is drawn with its items, menuloop.c. */
+    if (w->Fnid == FNID_MENU)
+        return;
     REGION *clip = (REGION *)clip_in;
     UINT dpi = WndFrameDpi(w);
     RECT window = {origin.x, origin.y, origin.x + (w->WindowRect.right - w->WindowRect.left),

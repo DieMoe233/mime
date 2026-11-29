@@ -61,7 +61,8 @@ static MimeRect mime_rect(const RECT *r)
  */
 static uint32_t corner_radius(WND *w, const FRAME_METRICS *m)
 {
-    if (w->Style & WS_MAXIMIZE)
+    /* a popup menu is square: the windows it was measured on has no gpu and rounds nothing. */
+    if ((w->Style & WS_MAXIMIZE) || w->Fnid == FNID_MENU)
         return 0;
     switch ((ULONG_PTR)PropGetData(w, PropAtom(L"DwmCorner"))) {
     case 1 + 1: /* DWMWCP_DONOTROUND */
