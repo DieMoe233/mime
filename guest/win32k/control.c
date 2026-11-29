@@ -224,7 +224,7 @@ int NTAPI NtUserSetScrollInfo(HWND hwnd, int bar, const SCROLLINFO *user_info, B
 {
     SCROLLINFO si;
     if (!NT_SUCCESS(MimeCopyFromUser(&si, user_info, sizeof(si))) ||
-        (si.cbSize != sizeof(si) && si.cbSize != sizeof(si) - sizeof(si.nTrackPos)) || (si.fMask & ~0x1F)) {
+        (si.cbSize != sizeof(si) && si.cbSize != sizeof(si) - sizeof(si.nTrackPos)) || (si.fMask & ~0x301F)) {
         W32SetLastError(ERROR_INVALID_PARAMETER);
         return 0;
     }
@@ -240,6 +240,8 @@ int NTAPI NtUserSetScrollInfo(HWND hwnd, int bar, const SCROLLINFO *user_info, B
         if (!d) {
             W32SetLastError(ERROR_INVALID_PARAMETER);
         } else {
+            /* user32's SetScrollPos asks with 0x1000 for the position the bar had. */
+            int before = d->Pos;
             if (si.fMask & SIF_RANGE) {
                 d->Min = si.nMin;
                 d->Max = si.nMax < si.nMin ? si.nMin : si.nMax;
@@ -249,7 +251,7 @@ int NTAPI NtUserSetScrollInfo(HWND hwnd, int bar, const SCROLLINFO *user_info, B
             if (si.fMask & SIF_POS)
                 d->Pos = si.nPos;
             scroll_clamp(d);
-            result = d->Pos;
+            result = si.fMask & 0x1000 ? before : d->Pos;
             DWORD style = bar == SB_VERT ? WS_VSCROLL : WS_HSCROLL;
             BOOLEAN shown = (w->Style & style) != 0;
             BOOLEAN needed = scroll_needed(d) || (si.fMask & SIF_DISABLENOSCROLL);

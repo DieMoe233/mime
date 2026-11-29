@@ -479,7 +479,11 @@ LRESULT CALLBACK ScrollBarProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam
     }
     case SBM_SETSCROLLINFO: {
         const SCROLLINFO *in = (const SCROLLINFO *)lparam;
-        return in && valid_size(in->cbSize) ? set_info(hwnd, d, in, (BOOL)wparam) : 0;
+        if (!in || !valid_size(in->cbSize))
+            return 0;
+        /* user32's SetScrollPos asks with 0x1000 for the position the bar had. */
+        int before = d->Pos, now = set_info(hwnd, d, in, (BOOL)wparam);
+        return in->fMask & 0x1000 ? before : now;
     }
     case SBM_GETSCROLLINFO: {
         SCROLLINFO *out = (SCROLLINFO *)lparam;
