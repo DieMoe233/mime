@@ -17,6 +17,7 @@
 #define CACHE_IDLE_MAX 256 /* unreferenced entries kept for reopening. */
 #define CACHE_BIG_FILE (16ull << 20)    /* a window of a file this big is closed after CACHE_BIG_IDLE. */
 #define CACHE_BIG_IDLE (60ull * 10000000) /* a minute. */
+#define CACHE_DRIVE_IDLE (2ull * 10000000) /* a window on a host drive is closed after two seconds. */
 #define CACHE_SMALL_READ 0x10000 /* smaller reads of an unmapped file go to the host directly... */
 #define CACHE_SMALL_READS 32     /* ... until the file has been read this often, then it is mapped. */
 
@@ -114,7 +115,9 @@ ULONG FsCacheTrim(ULONG keep)
 /*
  * the windows of closed files stay mapped for a reopen, and every page read through one stays in the host process. a
  * big file is read once or streamed, so its window is closed after it has been idle for a while and the host keeps the
- * file in its page cache instead. returns how many windows went.
+ * file in its page cache instead. a window on a host drive keeps the host from unmounting the drive, where windows lets
+ * a volume go once its files are closed, so those are closed soon after the last program is done with the file.
+ * returns how many windows went.
  */
 ULONG FsCacheAge(ULONG64 now_100ns)
 {
@@ -124,7 +127,10 @@ ULONG FsCacheAge(ULONG64 now_100ns)
     while (e != &g_lru) {
         MIMEFS_CACHE *c = CONTAINING_RECORD(e, MIMEFS_CACHE, Lru);
         e = e->Blink;
-        if (c->References == 0 && c->Window && c->Size >= CACHE_BIG_FILE && now_100ns - c->IdleSince >= CACHE_BIG_IDLE) {
+        ULONG64 idle = now_100ns - c->IdleSince;
+        if (c->References == 0 && c->Window &&
+            ((c->Size >= CACHE_BIG_FILE && idle >= CACHE_BIG_IDLE) ||
+             (c->Volume >= MIME_FS_VOLUME_DRIVE && idle >= CACHE_DRIVE_IDLE))) {
             if (c->FileId != DETACHED)
                 unhash(c);
             release(c);
