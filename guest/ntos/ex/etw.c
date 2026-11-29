@@ -11,6 +11,9 @@
 #define ETW_REGISTER_PROVIDER 15
 #define ETW_RECEIVE_NOTIFICATION 16
 #define ETW_SEND_DATA_BLOCK 17
+#define ETW_TRACE_GUID_LIST 21
+#define ETW_TRACE_GUID_INFO 22
+#define ETW_ENUMERATE_TRACE_GUIDS 23
 #define ETW_REFERENCE_TIME 25
 #define ETW_SET_NOTIFICATION_EVENT 27
 #define ETW_MAX_LOGGERS_CODE 42
@@ -26,9 +29,12 @@
 #define EVENT_ENABLE_PROPERTY_ENABLE_KEYWORD_0 0x40
 
 #define STATUS_WMI_INSTANCE_NOT_FOUND_ ((NTSTATUS)0xC0000296L)
+#define STATUS_WMI_GUID_NOT_FOUND_ ((NTSTATUS)0xC0000295L)
 
 /* the logger ids windows hands out start at 4, the ones below are the kernel's own. */
 #define ETW_MAX_LOGGERS 64
+/* the private loggers of processes take ids past those QueryAllTraces walks, so it lists none of them. */
+#define ETW_SESSION_SLOTS 128
 #define ETW_FIRST_LOGGER 4
 
 /* WMI_LOGGER_INFORMATION, as sechost builds it for the start, stop and query of a session. */
@@ -56,6 +62,12 @@
 #define LI_LOGGER_NAME 0x90
 #define LI_CONSUMER_COUNT 0xA0
 
+#define MODE_FILE_SEQUENTIAL 0x1
+#define MODE_FILE_CIRCULAR 0x2
+#define MODE_FILE_APPEND 0x4
+#define MODE_FILE_NEWFILE 0x8
+#define MODE_BUFFERING 0x400
+#define MODE_PRIVATE_LOGGER 0x800
 #define MODE_REAL_TIME 0x100
 #define MODE_PERSIST_ON_HYBRID_SHUTDOWN 0x800000
 
@@ -82,7 +94,14 @@
 #define NOTIFICATION_ENABLE 3
 
 #define EVENT_FILTER_TYPE_PID 0x80000004u
+#define EVENT_FILTER_TYPE_EXECUTABLE_NAME 0x80000008u
+#define EVENT_FILTER_TYPE_PACKAGE_ID 0x80000010u
+#define EVENT_FILTER_TYPE_PACKAGE_APP_ID 0x80000020u
+#define EVENT_FILTER_TYPE_EVENT_ID 0x80000200u
+#define EVENT_FILTER_TYPE_STACKWALK 0x80001000u
 #define ETW_MAX_PIDS 8
+#define ETW_MAX_EVENT_IDS 64
+#define ETW_IMAGE_CHARS 64
 
 /* the block of NtTraceEvent for EventWrite, read from ntdll and ntoskrnl 26300. */
 #define TE_PROPERTY 6
@@ -145,6 +164,13 @@ typedef struct ETW_ENABLE {
     ULONG64 Any, All;
     ULONG PidCount;
     ULONG Pids[ETW_MAX_PIDS];
+    /* the executables a session names, separated by semicolons; a package names none of mime's processes. */
+    WCHAR Executables[256];
+    BOOLEAN Packages;
+    /* the events a session takes or leaves, which the kernel sorts and the provider is never told. */
+    BOOLEAN IdFilter, IdIn;
+    USHORT IdCount;
+    USHORT Ids[ETW_MAX_EVENT_IDS];
 } ETW_ENABLE;
 
 typedef struct ETW_GUID_ENTRY {
@@ -161,6 +187,7 @@ typedef struct ETW_REGISTRATION {
     USHORT Index;
     BOOLEAN Wow64;
     HANDLE ProcessId;
+    WCHAR Image[ETW_IMAGE_CHARS];
     ETW_GUID_ENTRY *Guid;
     LIST_ENTRY GuidLink;
 } ETW_REGISTRATION;
@@ -203,6 +230,14 @@ typedef struct ETW_SESSION {
     LIST_ENTRY Consumers;
     ULONG ConsumerCount;
     ULONG64 LastFlush;
+    /* a session that logs to a file: its handle, where the next buffer goes, and the buffers it holds. */
+    HANDLE File;
+    ULONG64 FileOffset, StartTime, StartQpc;
+    ULONG FileBuffers;
+    HANDLE StarterThread, StarterProcess;
+    BOOLEAN Wow64; /* started by a 32-bit program: its file has the layouts of 32 bits. */
+    USHORT FileNameLength;
+    WCHAR FileName[260];
 } ETW_SESSION;
 
 typedef struct ETW_CONSUMER {
@@ -219,7 +254,7 @@ typedef struct ETW_CONSUMER {
 static POBJECT_TYPE g_registration_type, g_consumer_type;
 static KGUARDED_MUTEX g_lock;
 static LIST_ENTRY g_guids, g_processes;
-static ETW_SESSION *g_sessions[ETW_MAX_LOGGERS];
+static ETW_SESSION *g_sessions[ETW_SESSION_SLOTS];
 static KEVENT g_wake;
 static HANDLE g_logger_thread;
 
@@ -346,12 +381,45 @@ static void drop_guid_if_unused(ETW_GUID_ENTRY *g)
     }
 }
 
-static BOOLEAN enable_covers(const ETW_ENABLE *e, HANDLE pid)
+static WCHAR fold(WCHAR c)
 {
+    return c >= 'a' && c <= 'z' ? c - 32 : c;
+}
+
+/* whether the semicolon separated list holds the name, compared without case. */
+static BOOLEAN names_hold(const WCHAR *list, const WCHAR *name)
+{
+    for (const WCHAR *at = list; *at;) {
+        const WCHAR *end = at;
+        while (*end && *end != ';')
+            end++;
+        ULONG k = 0;
+        while (at + k < end && name[k] && fold(at[k]) == fold(name[k]))
+            k++;
+        if (at + k == end && !name[k])
+            return TRUE;
+        at = *end ? end + 1 : end;
+    }
+    return FALSE;
+}
+
+/* the scope of an enable: its processes, its executables and its packages, all of them when it names none. */
+static ETW_SESSION *session_by_id(ULONG id);
+
+static BOOLEAN enable_covers(const ETW_ENABLE *e, const ETW_REGISTRATION *r)
+{
+    /* a private logger hears the providers of the process that started it alone. */
+    ETW_SESSION *session = session_by_id(e->Logger);
+    if (session && (session->LogFileMode & MODE_PRIVATE_LOGGER) && session->StarterProcess != r->ProcessId)
+        return FALSE;
+    if (e->Packages)
+        return FALSE;
+    if (e->Executables[0] && !names_hold(e->Executables, r->Image))
+        return FALSE;
     if (!e->PidCount)
         return TRUE;
     for (ULONG i = 0; i < e->PidCount; i++)
-        if (e->Pids[i] == (ULONG)(ULONG_PTR)pid)
+        if (e->Pids[i] == (ULONG)(ULONG_PTR)r->ProcessId)
             return TRUE;
     return FALSE;
 }
@@ -378,7 +446,7 @@ static BOOLEAN build_enable_packet(ETW_REGISTRATION *r, USHORT logger, ULONG con
     ULONG64 any = 0, all = 0;
     for (LIST_ENTRY *e = r->Guid->Enables.Flink; e != &r->Guid->Enables; e = e->Flink) {
         ETW_ENABLE *en = CONTAINING_RECORD(e, ETW_ENABLE, Link);
-        if (!enable_covers(en, r->ProcessId))
+        if (!enable_covers(en, r))
             continue;
         level = !enabled ? en->Level : (!level || !en->Level ? 0 : (en->Level > level ? en->Level : level));
         enabled = TRUE;
@@ -440,7 +508,7 @@ static void notify_guid(ETW_GUID_ENTRY *g, USHORT logger, ULONG control, const G
     UCHAR packet[NP_ENABLE_SIZE];
     for (LIST_ENTRY *e = g->Registrations.Flink; e != &g->Registrations; e = e->Flink) {
         ETW_REGISTRATION *r = CONTAINING_RECORD(e, ETW_REGISTRATION, GuidLink);
-        if (changed && !enable_covers(changed, r->ProcessId))
+        if (changed && !enable_covers(changed, r))
             continue;
         if (r->Kind != 2 && r->Kind != 3)
             continue;
@@ -499,6 +567,12 @@ static NTSTATUS register_provider(PVOID in, ULONG in_len, PVOID out, ULONG out_l
     memcpy(&registration->Callback, block + 32, sizeof(ULONG64));
     registration->Wow64 = wow64;
     registration->ProcessId = PsGetCurrentProcessId();
+    PEPROCESS process = PsCurrentProcess();
+    ULONG chars = process->ImagePath.Length / sizeof(WCHAR), start = chars;
+    while (start && process->ImagePath.Buffer[start - 1] != '\\')
+        start--;
+    for (ULONG i = 0; i + 1 < ETW_IMAGE_CHARS && start + i < chars; i++)
+        registration->Image[i] = process->ImagePath.Buffer[start + i];
     memset(block + ETW_REGISTRATION_HANDLE, 0, sizeof(block) - ETW_REGISTRATION_HANDLE);
     lock();
     registration->Guid = find_guid(&registration->Provider, TRUE);
@@ -621,12 +695,12 @@ static WCHAR upcase(WCHAR c)
 
 static ETW_SESSION *session_by_id(ULONG id)
 {
-    return id < ETW_MAX_LOGGERS ? g_sessions[id] : nullptr;
+    return id < ETW_SESSION_SLOTS ? g_sessions[id] : nullptr;
 }
 
 static ETW_SESSION *session_by_name(const WCHAR *name, USHORT length)
 {
-    for (ULONG i = 0; i < ETW_MAX_LOGGERS; i++) {
+    for (ULONG i = 0; i < ETW_SESSION_SLOTS; i++) {
         ETW_SESSION *s = g_sessions[i];
         if (!s || s->NameLength != length)
             continue;
@@ -650,6 +724,217 @@ static ETW_BUFFER *new_buffer(ETW_SESSION *s)
     return b;
 }
 
+/* ------------------------------------------------------------------ log files */
+
+#define BH_PROCESSOR 40
+#define BH_STATE 44
+#define BUFFER_TYPE_HEADER 4
+#define SYSTEM_HEADER_SIZE 32
+#define LOGFILE_HEADER_SIZE 280
+#define EVENT_TRACE_HOOK_HEADER 0
+#define EVENT_TRACE_HOOK_EXTENSION 0x50
+
+/* writes a buffer of the session at an offset of its file: the header as a log file has it, the room after the data
+   filled with 0xFF as windows leaves it. */
+static void write_at(ETW_SESSION *s, ULONG64 offset, const UCHAR *data, ULONG used, USHORT type)
+{
+    ULONG size = s->BufferKb * 1024;
+    UCHAR *copy = ExAllocatePool2(POOL_FLAG_NON_PAGED, size, ETW_TAG);
+    if (!copy)
+        return;
+    memcpy(copy, data, used);
+    memset(copy + used, 0xFF, size - used);
+    put32(copy, BH_SIZE, size);
+    put32(copy, BH_SAVED_OFFSET, used);
+    put32(copy, BH_CURRENT_OFFSET, used);
+    put32(copy, BH_LINK, 0);
+    put64(copy, BH_LINK, 0);
+    put16(copy, BH_LOGGER, s->Id);
+    put32(copy, BH_STATE, 3);
+    put32(copy, BH_OFFSET, used);
+    put16(copy, BH_FLAG, 0x21);
+    put16(copy, BH_TYPE, type);
+    IO_STATUS_BLOCK io;
+    LARGE_INTEGER at = {.QuadPart = (LONGLONG)offset};
+    PKTHREAD t = KiCurrentThread();
+    KPROCESSOR_MODE old = t->PreviousMode;
+    t->PreviousMode = KernelMode;
+    if (!NT_SUCCESS(ZwWriteFile(s->File, nullptr, nullptr, nullptr, &io, copy, size, &at, nullptr)))
+        s->EventsLost++;
+    t->PreviousMode = old;
+    ExFreePool(copy);
+}
+
+/* the next buffer of the file; a circular file goes back to the buffer after the header when it would grow past its size. */
+static void write_buffer(ETW_SESSION *s, const UCHAR *data, ULONG used, USHORT type)
+{
+    ULONG size = s->BufferKb * 1024;
+    ULONG64 limit = (ULONG64)s->MaximumFileSize << 20;
+    if ((s->LogFileMode & MODE_FILE_CIRCULAR) && limit && s->FileOffset + size > limit)
+        s->FileOffset = size;
+    else if ((s->LogFileMode & MODE_FILE_SEQUENTIAL) && limit && s->FileOffset + size > limit) {
+        s->EventsLost++;
+        return;
+    }
+    write_at(s, s->FileOffset, data, used, type);
+    s->FileOffset += size;
+    s->FileBuffers++;
+    s->BuffersWritten = s->FileBuffers;
+}
+
+/* SYSTEM_TRACE_HEADER: the marker of a 64-bit system event, its size and hook, the starter's thread and the time. */
+static ULONG put_system_header(ETW_SESSION *s, UCHAR *at, USHORT size, USHORT hook)
+{
+    memset(at, 0, SYSTEM_HEADER_SIZE);
+    put16(at, 0, 2);
+    /* only the log file header has the layout of 32 bits in the file of a 32-bit program, its extension keeps 64. */
+    at[2] = s->Wow64 && hook == EVENT_TRACE_HOOK_HEADER ? 1 : 2;
+    at[3] = 0xC0;
+    put16(at, 4, size);
+    put16(at, 6, hook);
+    put32(at, 8, (ULONG)(ULONG_PTR)s->StarterThread);
+    put32(at, 12, (ULONG)(ULONG_PTR)s->StarterProcess);
+    put64(at, 16, s->StartQpc);
+    put32(at, 28, 1);
+    return SYSTEM_HEADER_SIZE;
+}
+
+static void query_time_zone(UCHAR *tz)
+{
+    struct {
+        LONG Bias;
+        WCHAR StandardName[32];
+        SHORT StandardStart[8];
+        LONG StandardBias;
+        WCHAR DaylightName[32];
+        SHORT DaylightStart[8];
+        LONG DaylightBias;
+    } rtl;
+    memset(&rtl, 0, sizeof(rtl));
+    PKTHREAD t = KiCurrentThread();
+    KPROCESSOR_MODE old = t->PreviousMode;
+    t->PreviousMode = KernelMode;
+    ExQueryTimeZoneInformation(FALSE, &rtl, sizeof(rtl), nullptr);
+    t->PreviousMode = old;
+    /* TIME_FIELDS keep the weekday last, a SYSTEMTIME third. */
+    SHORT *fields[2] = {rtl.StandardStart, rtl.DaylightStart};
+    USHORT dates[2][8];
+    for (int i = 0; i < 2; i++) {
+        SHORT *f = fields[i];
+        USHORT d[8] = {(USHORT)f[0], (USHORT)f[1], (USHORT)f[7], (USHORT)f[2],
+                       (USHORT)f[3], (USHORT)f[4], (USHORT)f[5], (USHORT)f[6]};
+        memcpy(dates[i], d, sizeof(d));
+    }
+    memset(tz, 0, 172);
+    put32(tz, 0, (ULONG)rtl.Bias);
+    memcpy(tz + 4, rtl.StandardName, 64);
+    memcpy(tz + 68, dates[0], 16);
+    put32(tz, 84, (ULONG)rtl.StandardBias);
+    memcpy(tz + 88, rtl.DaylightName, 64);
+    memcpy(tz + 152, dates[1], 16);
+    put32(tz, 168, (ULONG)rtl.DaylightBias);
+}
+
+/*
+ * the first buffer of a log file, measured on windows 11 26300: the TRACE_LOGFILE_HEADER as a system event of
+ * EventTraceGuid with the names of the session and the file after it, then an extension event of 48 bytes of zeros.
+ */
+static void write_header(ETW_SESSION *s, ULONG64 end_time)
+{
+    ULONG size = s->BufferKb * 1024;
+    UCHAR *b = ExAllocatePool2(POOL_FLAG_NON_PAGED, size, ETW_TAG);
+    if (!b)
+        return;
+    memset(b, 0, size);
+    PCWSTR file = s->FileName;
+    USHORT file_chars = s->FileNameLength;
+    if (file_chars >= 4 && file[0] == '\\' && file[1] == '?' && file[2] == '?' && file[3] == '\\') {
+        file += 4;
+        file_chars -= 4;
+    }
+    ULONG names = (s->NameLength + 1 + file_chars + 1) * sizeof(WCHAR);
+    /* the two pointers of the header are of the starter's size, which moves what follows them. */
+    ULONG shift = s->Wow64 ? 8 : 0, header_size = LOGFILE_HEADER_SIZE - shift;
+    USHORT record = (USHORT)(SYSTEM_HEADER_SIZE + header_size + names);
+    ULONG at = BUFFER_HEADER_SIZE;
+    at += put_system_header(s, b + at, record, EVENT_TRACE_HOOK_HEADER);
+    UCHAR *h = b + at;
+    put32(h, 0, size);
+    put32(h, 4, 0x0501000A);
+    put32(h, 8, MIME_NT_BUILD_NUMBER);
+    put32(h, 12, KeNumberProcessors ? KeNumberProcessors : 1);
+    put64(h, 16, end_time);
+    put32(h, 24, KI_CLOCK_TICK_HNS);
+    put32(h, 28, s->MaximumFileSize);
+    put32(h, 32, s->LogFileMode & ~MODE_PERSIST_ON_HYBRID_SHUTDOWN);
+    put32(h, 36, s->FileBuffers ? s->FileBuffers : 1);
+    put32(h, 40, 1);
+    put32(h, 44, s->Wow64 ? 4 : 8);
+    put32(h, 48, s->EventsLost);
+    put32(h, 52, KiProcessorMhz());
+    query_time_zone(h + 72 - shift);
+    put64(h, 248 - shift, KeBootFiletime);
+    put64(h, 256 - shift, s->ClientContext == 1 ? frequency() : 10000000);
+    put64(h, 264 - shift, s->StartTime);
+    put32(h, 272 - shift, s->ClientContext);
+    put32(h, 276 - shift, 0);
+    WCHAR *text = (WCHAR *)(h + header_size);
+    memcpy(text, s->Name, s->NameLength * sizeof(WCHAR));
+    text[s->NameLength] = 0;
+    memcpy(text + s->NameLength + 1, file, file_chars * sizeof(WCHAR));
+    text[s->NameLength + 1 + file_chars] = 0;
+    at = (at + header_size + names + 7) & ~7u;
+    at += put_system_header(s, b + at, SYSTEM_HEADER_SIZE + 48, EVENT_TRACE_HOOK_EXTENSION);
+    at += 48;
+    write_at(s, 0, b, at, BUFFER_TYPE_HEADER);
+    ExFreePool(b);
+}
+
+/* opens the file a session logs to, a new one or one made empty, and writes its first buffer. */
+static NTSTATUS open_log_file(ETW_SESSION *s)
+{
+    WCHAR path[270];
+    USHORT chars = 0;
+    if (s->FileName[0] != '\\') {
+        memcpy(path, L"\\??\\", 8);
+        chars = 4;
+    }
+    memcpy(path + chars, s->FileName, s->FileNameLength * sizeof(WCHAR));
+    chars += s->FileNameLength;
+    UNICODE_STRING name = {(USHORT)(chars * sizeof(WCHAR)), (USHORT)(chars * sizeof(WCHAR)), path};
+    OBJECT_ATTRIBUTES oa;
+    InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, nullptr, nullptr);
+    IO_STATUS_BLOCK io;
+    PKTHREAD t = KiCurrentThread();
+    KPROCESSOR_MODE old = t->PreviousMode;
+    t->PreviousMode = KernelMode;
+    NTSTATUS status = ZwCreateFile(&s->File, GENERIC_WRITE | SYNCHRONIZE, &oa, &io, nullptr, FILE_ATTRIBUTE_NORMAL,
+                                   FILE_SHARE_READ, FILE_OVERWRITE_IF,
+                                   FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, nullptr, 0);
+    t->PreviousMode = old;
+    if (!NT_SUCCESS(status)) {
+        s->File = nullptr;
+        return status;
+    }
+    s->FileOffset = s->BufferKb * 1024;
+    s->FileBuffers = 1;
+    s->BuffersWritten = 1;
+    write_header(s, 0);
+    return STATUS_SUCCESS;
+}
+
+/* the header is written again with the end, and the file closed. */
+static void close_log_file(ETW_SESSION *s)
+{
+    if (!s->File)
+        return;
+    LARGE_INTEGER now;
+    KeQuerySystemTime(&now);
+    write_header(s, (ULONG64)now.QuadPart);
+    ZwClose(s->File);
+    s->File = nullptr;
+}
+
 /* a buffer is sealed with its header when it is full or flushed, and waits for the consumers. */
 static void seal(ETW_SESSION *s, ETW_BUFFER *b)
 {
@@ -662,9 +947,16 @@ static void seal(ETW_SESSION *s, ETW_BUFFER *b)
     put32(b->Data, BH_OFFSET, b->Offset);
     put16(b->Data, BH_FLAG, 1);
     put16(b->Data, BH_TYPE, 0);
+    if (s->File)
+        write_buffer(s, b->Data, b->Offset, 0);
+    if (!(s->LogFileMode & MODE_REAL_TIME)) {
+        ExFreePool(b);
+        return;
+    }
     InsertTailList(&s->Ready, &b->Link);
     s->ReadyCount++;
-    s->BuffersWritten++;
+    if (!s->File)
+        s->BuffersWritten++;
     /* with no one to read them, a real-time session keeps the newest buffers it can hold. */
     while (!s->ConsumerCount && s->ReadyCount > s->MaximumBuffers) {
         ExFreePool(CONTAINING_RECORD(RemoveHeadList(&s->Ready), ETW_BUFFER, Link));
@@ -850,12 +1142,12 @@ static void NTAPI logger_thread(PVOID context)
         KeWaitForSingleObject(&g_wake, Executive, KernelMode, FALSE, &timeout);
         lock();
         ULONG64 now = qpc(), f = frequency();
-        for (ULONG i = 0; i < ETW_MAX_LOGGERS; i++) {
+        for (ULONG i = 0; i < ETW_SESSION_SLOTS; i++) {
             ETW_SESSION *s = g_sessions[i];
             if (!s)
                 continue;
-            if (s->Current && s->Current->Offset > BUFFER_HEADER_SIZE &&
-                now - s->LastFlush >= (ULONG64)(s->FlushTimer ? s->FlushTimer : 1) * f)
+            if (s->Current && s->Current->Offset > BUFFER_HEADER_SIZE && s->FlushTimer &&
+                now - s->LastFlush >= (ULONG64)s->FlushTimer * f)
                 flush(s);
             else
                 deliver_ready(s);
@@ -956,16 +1248,19 @@ static void detach_consumers(ETW_SESSION *s)
     s->ConsumerCount = 0;
 }
 
-static NTSTATUS logger_control(ULONG code, PVOID in, ULONG in_len, PVOID out, ULONG out_len, PULONG returned)
+static NTSTATUS logger_control(ULONG code, PVOID in, ULONG in_len, PVOID out, ULONG out_len, PULONG returned,
+                               BOOLEAN wow64)
 {
     if (in_len < LI_SIZE || out_len < LI_SIZE || !in || !out)
         return STATUS_INVALID_PARAMETER;
     UCHAR info[LI_SIZE];
     if (!NT_SUCCESS(KiCopyFromUser(info, in, LI_SIZE)))
         return STATUS_ACCESS_VIOLATION;
-    WCHAR name[256];
-    USHORT name_length;
+    WCHAR name[256], file[256];
+    USHORT name_length, file_length = 0;
     NTSTATUS status = read_name(info, LI_LOGGER_NAME, name, &name_length);
+    if (NT_SUCCESS(status) && code == ETW_START_LOGGER)
+        status = read_name(info, LI_LOG_FILE_NAME, file, &file_length);
     if (!NT_SUCCESS(status))
         return status;
     USHORT id = (USHORT)get64(info, LI_HANDLE);
@@ -979,23 +1274,37 @@ static NTSTATUS logger_control(ULONG code, PVOID in, ULONG in_len, PVOID out, UL
             status = STATUS_INVALID_PARAMETER;
         } else if (session_by_name(name, name_length)) {
             status = STATUS_OBJECT_NAME_COLLISION;
-        } else if (!(mode & MODE_REAL_TIME) || get32(info, LI_LOG_FILE_NAME)) {
-            /* only real-time sessions are kept: a session that logs to a file or keeps its buffers is not. */
+        } else if (!(mode & (MODE_REAL_TIME | MODE_BUFFERING)) && !file_length) {
+            /* measured on windows 11: a session that keeps nothing in memory needs a file to log to. */
+            status = STATUS_OBJECT_PATH_SYNTAX_BAD;
+        } else if (((mode & MODE_FILE_SEQUENTIAL) && (mode & MODE_FILE_CIRCULAR)) ||
+                   ((mode & (MODE_FILE_CIRCULAR | MODE_FILE_NEWFILE)) && !get32(info, LI_MAX_FILE_SIZE)) ||
+                   ((mode & MODE_BUFFERING) && file_length) || (mode & MODE_FILE_APPEND)) {
+            status = STATUS_INVALID_PARAMETER;
+        } else if (mode & MODE_FILE_NEWFILE) {
+            /* files renewed as they fill are not kept. */
             status = STATUS_NOT_SUPPORTED;
         } else {
-            ULONG free_id = ETW_FIRST_LOGGER;
-            while (free_id < ETW_MAX_LOGGERS && g_sessions[free_id])
+            /* a buffered session keeps its buffers in memory and is no real-time one. */
+            if (mode & MODE_BUFFERING)
+                mode &= ~MODE_REAL_TIME;
+            BOOLEAN private_logger = (mode & MODE_PRIVATE_LOGGER) != 0;
+            ULONG first = private_logger ? ETW_MAX_LOGGERS : ETW_FIRST_LOGGER;
+            ULONG last = private_logger ? ETW_SESSION_SLOTS : ETW_MAX_LOGGERS;
+            ULONG free_id = first;
+            while (free_id < last && g_sessions[free_id])
                 free_id++;
-            s = free_id < ETW_MAX_LOGGERS ? ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*s), ETW_TAG) : nullptr;
+            s = free_id < last ? ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*s), ETW_TAG) : nullptr;
             if (!s) {
-                status = free_id < ETW_MAX_LOGGERS ? STATUS_NO_MEMORY : STATUS_NO_MORE_ENTRIES;
+                status = free_id < last ? STATUS_NO_MEMORY : STATUS_NO_MORE_ENTRIES;
             } else {
                 ULONG cpus = KeNumberProcessors ? KeNumberProcessors : 1;
                 s->Id = (USHORT)free_id;
                 s->NameLength = name_length;
                 memcpy(s->Name, name, name_length * 2);
                 memcpy(&s->Guid, info + LI_GUID, sizeof(GUID));
-                s->BufferKb = get32(info, LI_BUFFER_SIZE) ? get32(info, LI_BUFFER_SIZE) : 64;
+                /* measured on windows 11: the buffers of a private logger are of 4 KB, it keeps its mode as given. */
+                s->BufferKb = get32(info, LI_BUFFER_SIZE) ? get32(info, LI_BUFFER_SIZE) : private_logger ? 4 : 64;
                 if (s->BufferKb < 4)
                     s->BufferKb = 4;
                 if (s->BufferKb > 1024)
@@ -1004,15 +1313,32 @@ static NTSTATUS logger_control(ULONG code, PVOID in, ULONG in_len, PVOID out, UL
                 s->MaximumBuffers = get32(info, LI_MAX_BUFFERS) > s->MinimumBuffers ? get32(info, LI_MAX_BUFFERS)
                                                                                      : s->MinimumBuffers + 22;
                 s->MaximumFileSize = get32(info, LI_MAX_FILE_SIZE);
-                s->LogFileMode = mode | MODE_PERSIST_ON_HYBRID_SHUTDOWN;
-                s->FlushTimer = get32(info, LI_FLUSH_TIMER) ? get32(info, LI_FLUSH_TIMER) : 1;
+                s->LogFileMode = private_logger ? mode : mode | MODE_PERSIST_ON_HYBRID_SHUTDOWN;
+                /* measured on windows 11: a real-time session flushes every second, one to a file only when full. */
+                s->FlushTimer = get32(info, LI_FLUSH_TIMER) ? get32(info, LI_FLUSH_TIMER) : (mode & MODE_REAL_TIME) ? 1 : 0;
+                s->Wow64 = wow64 || PspIsWow64Process(PsCurrentProcess());
+                s->StarterThread = PsGetCurrentThreadId();
+                s->StarterProcess = PsGetCurrentProcessId();
+                s->StartQpc = qpc();
+                LARGE_INTEGER now;
+                KeQuerySystemTime(&now);
+                s->StartTime = (ULONG64)now.QuadPart;
+                memcpy(s->FileName, file, file_length * sizeof(WCHAR));
+                s->FileNameLength = file_length;
                 s->EnableFlags = get32(info, LI_ENABLE_FLAGS);
                 s->ClientContext = get32(info, LI_CLIENT_CONTEXT) ? get32(info, LI_CLIENT_CONTEXT) : 1;
                 s->AgeLimit = (LONG)get32(info, LI_AGE_LIMIT);
                 s->LastFlush = qpc();
                 InitializeListHead(&s->Ready);
                 InitializeListHead(&s->Consumers);
-                g_sessions[free_id] = s;
+                if (file_length && !(mode & MODE_BUFFERING))
+                    status = open_log_file(s);
+                if (NT_SUCCESS(status)) {
+                    g_sessions[free_id] = s;
+                } else {
+                    ExFreePool(s);
+                    s = nullptr;
+                }
             }
         }
     } else {
@@ -1028,6 +1354,7 @@ static NTSTATUS logger_control(ULONG code, PVOID in, ULONG in_len, PVOID out, UL
         if (code == ETW_STOP_LOGGER) {
             disable_all(s);
             detach_consumers(s);
+            close_log_file(s);
             g_sessions[s->Id] = nullptr;
             while (!IsListEmpty(&s->Ready))
                 ExFreePool(CONTAINING_RECORD(RemoveHeadList(&s->Ready), ETW_BUFFER, Link));
@@ -1072,14 +1399,53 @@ static NTSTATUS send_data_block(PVOID in, ULONG in_len, PVOID out, ULONG out_len
     memcpy(&source, packet + NP_SOURCE, sizeof(GUID));
     ETW_ENABLE wanted = {.Logger = logger, .Level = packet[NP_LEVEL], .Property = get32(packet, NP_PROPERTY),
                          .Any = get64(packet, NP_ANY), .All = get64(packet, NP_ALL)};
-    ULONG filters = get32(packet, NP_FILTER_COUNT);
-    for (ULONG i = 0; i < filters && NP_FILTERS + (i + 1) * 16 <= in_len; i++) {
+    ULONG filters = get32(packet, NP_FILTER_COUNT), seen = 0;
+    for (ULONG i = 0; NT_SUCCESS(status) && i < filters; i++) {
+        if (NP_FILTERS + (i + 1) * 16 > in_len) {
+            status = STATUS_INVALID_PARAMETER;
+            break;
+        }
         ULONG64 offset = get64(packet, NP_FILTERS + i * 16);
         ULONG size = get32(packet, NP_FILTERS + i * 16 + 8), type = get32(packet, NP_FILTERS + i * 16 + 12);
-        if (type != EVENT_FILTER_TYPE_PID || offset + size > in_len)
-            continue;
-        for (ULONG k = 0; k < size / 4 && wanted.PidCount < ETW_MAX_PIDS; k++)
-            wanted.Pids[wanted.PidCount++] = get32(packet, (ULONG)offset + k * 4);
+        /* measured on windows 11: a type given twice, one the kernel does not know and a size that does not fit it fail. */
+        ULONG bit = type == EVENT_FILTER_TYPE_PID ? 1 : type == EVENT_FILTER_TYPE_EXECUTABLE_NAME ? 2
+                    : type == EVENT_FILTER_TYPE_PACKAGE_ID ? 4 : type == EVENT_FILTER_TYPE_PACKAGE_APP_ID ? 8
+                    : type == EVENT_FILTER_TYPE_EVENT_ID ? 16 : type == EVENT_FILTER_TYPE_STACKWALK ? 32 : 0;
+        if (!bit || (seen & bit) || !size || offset + size > in_len) {
+            status = STATUS_INVALID_PARAMETER;
+            break;
+        }
+        seen |= bit;
+        const UCHAR *data = packet + offset;
+        if (type == EVENT_FILTER_TYPE_PID) {
+            if (size % 4 || size / 4 > ETW_MAX_PIDS)
+                status = STATUS_INVALID_PARAMETER;
+            for (ULONG k = 0; NT_SUCCESS(status) && k < size / 4; k++)
+                wanted.Pids[wanted.PidCount++] = get32(packet, (ULONG)offset + k * 4);
+        } else if (type == EVENT_FILTER_TYPE_EXECUTABLE_NAME) {
+            ULONG chars = size / sizeof(WCHAR);
+            if (chars >= RTL_NUMBER_OF(wanted.Executables))
+                chars = RTL_NUMBER_OF(wanted.Executables) - 1;
+            memcpy(wanted.Executables, data, chars * sizeof(WCHAR));
+            wanted.Executables[chars] = 0;
+        } else if (type == EVENT_FILTER_TYPE_PACKAGE_ID || type == EVENT_FILTER_TYPE_PACKAGE_APP_ID) {
+            wanted.Packages = TRUE;
+        } else if (type == EVENT_FILTER_TYPE_EVENT_ID) {
+            USHORT count = size >= 4 ? get16(packet, (ULONG)offset + 2) : 0;
+            if (!count || count > ETW_MAX_EVENT_IDS || size != 4u + 2u * count) {
+                status = STATUS_INVALID_PARAMETER;
+            } else {
+                wanted.IdFilter = TRUE;
+                wanted.IdIn = data[0] != 0;
+                wanted.IdCount = count;
+                for (USHORT k = 0; k < count; k++)
+                    wanted.Ids[k] = get16(packet, (ULONG)offset + 4 + 2 * k);
+            }
+        }
+    }
+    if (!NT_SUCCESS(status)) {
+        ExFreePool(packet);
+        return status;
     }
     if (control > 2 || (logger & 0x8000)) {
         ExFreePool(packet);
@@ -1300,10 +1666,166 @@ static NTSTATUS used_processor_count(PVOID in, ULONG in_len, PVOID out, ULONG ou
     return STATUS_SUCCESS;
 }
 
+/* ------------------------------------------------------------------ the providers listed */
+
+/* the answer of a list: the bytes it needs, those that fit copied out, too small when they do not all fit. */
+static NTSTATUS answer_list(PVOID out, ULONG out_len, PULONG returned, const UCHAR *data, ULONG size)
+{
+    if (returned)
+        KiCopyToUser(returned, &size, sizeof(size));
+    if (size > out_len)
+        return STATUS_BUFFER_TOO_SMALL;
+    return size && !NT_SUCCESS(KiCopyToUser(out, data, size)) ? STATUS_ACCESS_VIOLATION : STATUS_SUCCESS;
+}
+
+/* EtwpGetTraceGuidList: the guid of every provider registered or enabled. */
+static NTSTATUS trace_guid_list(PVOID out, ULONG out_len, PULONG returned)
+{
+    lock();
+    ULONG count = 0;
+    for (LIST_ENTRY *e = g_guids.Flink; e != &g_guids; e = e->Flink)
+        count++;
+    UCHAR *data = count ? ExAllocatePool2(POOL_FLAG_NON_PAGED, count * sizeof(GUID), ETW_TAG) : nullptr;
+    ULONG n = 0;
+    for (LIST_ENTRY *e = g_guids.Flink; data && e != &g_guids; e = e->Flink)
+        memcpy(data + sizeof(GUID) * n++, &CONTAINING_RECORD(e, ETW_GUID_ENTRY, Link)->Guid, sizeof(GUID));
+    unlock();
+    if (count && !data)
+        return STATUS_NO_MEMORY;
+    NTSTATUS status = answer_list(out, out_len, returned, data, n * sizeof(GUID));
+    if (data)
+        ExFreePool(data);
+    return status;
+}
+
+/* TRACE_ENABLE_INFO: the state, level, session, properties and keywords of one enable. */
+static ULONG put_enable(UCHAR *at, const ETW_ENABLE *en, BOOLEAN legacy)
+{
+    memset(at, 0, 32);
+    put32(at, 0, 1);
+    at[4] = en->Level;
+    put16(at, 6, en->Logger);
+    ULONG property = en->Property;
+    if (!(property & EVENT_ENABLE_PROPERTY_IGNORE_KEYWORD_0))
+        property |= EVENT_ENABLE_PROPERTY_ENABLE_KEYWORD_0;
+    put32(at, 8, legacy ? en->Property & ~(EVENT_ENABLE_PROPERTY_IGNORE_KEYWORD_0 | EVENT_ENABLE_PROPERTY_ENABLE_KEYWORD_0)
+                        : property);
+    put64(at, 16, en->Any);
+    put64(at, 24, legacy ? 0 : en->All);
+    return 32;
+}
+
+#define INSTANCE_PRE_ENABLE 2
+#define INSTANCE_LEGACY 1
+
+/*
+ * EtwpGetTraceGuidInfo, measured on windows 11: TRACE_GUID_INFO, then a TRACE_PROVIDER_INSTANCE_INFO with its
+ * TRACE_ENABLE_INFO records for each registration and the enables that reach its process, then, while sessions enable
+ * the provider, one of process 0 with all of them for the providers yet to register and one for the classic ones.
+ */
+static NTSTATUS trace_guid_info(PVOID in, ULONG in_len, PVOID out, ULONG out_len, PULONG returned)
+{
+    GUID guid;
+    if (in_len != sizeof(guid))
+        return STATUS_INVALID_PARAMETER;
+    if (!NT_SUCCESS(KiCopyFromUser(&guid, in, sizeof(guid))))
+        return STATUS_ACCESS_VIOLATION;
+    lock();
+    ETW_GUID_ENTRY *g = find_guid(&guid, FALSE);
+    if (!g) {
+        unlock();
+        return STATUS_WMI_GUID_NOT_FOUND_;
+    }
+    ULONG enables = 0, registrations = 0;
+    for (LIST_ENTRY *e = g->Enables.Flink; e != &g->Enables; e = e->Flink)
+        enables++;
+    for (LIST_ENTRY *e = g->Registrations.Flink; e != &g->Registrations; e = e->Flink)
+        registrations++;
+    ULONG size = 8 + registrations * (16 + 32 * enables) + (enables ? 2 * (16 + 32 * enables) : 0);
+    UCHAR *data = ExAllocatePool2(POOL_FLAG_NON_PAGED, size, ETW_TAG);
+    if (!data) {
+        unlock();
+        return STATUS_NO_MEMORY;
+    }
+    memset(data, 0, size);
+    ULONG at = 8, instances = 0, last = 0;
+    for (LIST_ENTRY *e = g->Registrations.Flink; e != &g->Registrations; e = e->Flink) {
+        ETW_REGISTRATION *r = CONTAINING_RECORD(e, ETW_REGISTRATION, GuidLink);
+        ULONG start = at, count = 0;
+        at += 16;
+        for (LIST_ENTRY *x = g->Enables.Flink; x != &g->Enables; x = x->Flink) {
+            ETW_ENABLE *en = CONTAINING_RECORD(x, ETW_ENABLE, Link);
+            if (enable_covers(en, r)) {
+                at += put_enable(data + at, en, FALSE);
+                count++;
+            }
+        }
+        put32(data, start + 4, count);
+        put32(data, start + 8, (ULONG)(ULONG_PTR)r->ProcessId);
+        if (instances++)
+            put32(data, last, start - last);
+        last = start;
+    }
+    for (ULONG kind = 0; enables && kind < 2; kind++) {
+        ULONG start = at;
+        at += 16;
+        for (LIST_ENTRY *x = g->Enables.Flink; x != &g->Enables; x = x->Flink)
+            at += put_enable(data + at, CONTAINING_RECORD(x, ETW_ENABLE, Link), kind == 1);
+        put32(data, start + 4, enables);
+        put32(data, start + 12, INSTANCE_PRE_ENABLE | (kind ? INSTANCE_LEGACY : 0));
+        if (instances++)
+            put32(data, last, start - last);
+        last = start;
+    }
+    put32(data, 0, instances);
+    unlock();
+    NTSTATUS status = answer_list(out, out_len, returned, data, at);
+    ExFreePool(data);
+    return status;
+}
+
+/* TRACE_GUID_PROPERTIES of 36 bytes for each provider, as EnumerateTraceGuids lists them: the first enable of each. */
+static NTSTATUS enumerate_trace_guids(PVOID out, ULONG out_len, PULONG returned)
+{
+    lock();
+    ULONG count = 0;
+    for (LIST_ENTRY *e = g_guids.Flink; e != &g_guids; e = e->Flink)
+        count++;
+    UCHAR *data = count ? ExAllocatePool2(POOL_FLAG_NON_PAGED, count * 36, ETW_TAG) : nullptr;
+    ULONG n = 0;
+    for (LIST_ENTRY *e = g_guids.Flink; data && e != &g_guids; e = e->Flink, n++) {
+        ETW_GUID_ENTRY *g = CONTAINING_RECORD(e, ETW_GUID_ENTRY, Link);
+        UCHAR *at = data + 36 * n;
+        memset(at, 0, 36);
+        memcpy(at, &g->Guid, sizeof(GUID));
+        if (!IsListEmpty(&g->Enables)) {
+            ETW_ENABLE *en = CONTAINING_RECORD(g->Enables.Flink, ETW_ENABLE, Link);
+            put32(at, 20, en->Logger);
+            put32(at, 24, en->Level);
+            put32(at, 28, (ULONG)en->Any);
+            at[32] = 1;
+        }
+    }
+    unlock();
+    if (count && !data)
+        return STATUS_NO_MEMORY;
+    NTSTATUS status = answer_list(out, out_len, returned, data, n * 36);
+    if (data)
+        ExFreePool(data);
+    return status;
+}
+
 /* ------------------------------------------------------------------ events */
 
-static BOOLEAN wants(const ETW_ENABLE *e, UCHAR level, ULONG64 keyword)
+static BOOLEAN wants(const ETW_ENABLE *e, USHORT id, UCHAR level, ULONG64 keyword)
 {
+    if (e->IdFilter) {
+        BOOLEAN listed = FALSE;
+        for (USHORT k = 0; k < e->IdCount && !listed; k++)
+            listed = e->Ids[k] == id;
+        if (listed != e->IdIn)
+            return FALSE;
+    }
     if (e->Level && level > e->Level)
         return FALSE;
     if (!keyword)
@@ -1330,6 +1852,9 @@ static void append(ETW_SESSION *s, const UCHAR *record, ULONG size)
         return;
     }
     memcpy(s->Current->Data + s->Current->Offset, record, size);
+    /* EVENT_HEADER_FLAG_PRIVATE_SESSION, as the events of a private logger have it. */
+    if (s->LogFileMode & MODE_PRIVATE_LOGGER)
+        put16(s->Current->Data, s->Current->Offset + 4, get16(s->Current->Data, s->Current->Offset + 4) | 0x2);
     memset(s->Current->Data + s->Current->Offset + size, 0, aligned - size);
     s->Current->Offset += aligned;
 }
@@ -1352,13 +1877,14 @@ NTSTATUS NTAPI NtTraceEvent(HANDLE handle, ULONG flags, ULONG length, PVOID data
         return status;
     ETW_REGISTRATION *r = object;
     UCHAR level = block[TE_LEVEL];
+    USHORT id = get16(block, TE_DESCRIPTOR);
     ULONG64 keyword = get64(block, TE_KEYWORD);
     lock();
     BOOLEAN any = FALSE;
     for (LIST_ENTRY *e = r->Guid ? r->Guid->Enables.Flink : nullptr; r->Guid && e != &r->Guid->Enables && !any;
          e = e->Flink) {
         ETW_ENABLE *en = CONTAINING_RECORD(e, ETW_ENABLE, Link);
-        any = session_by_id(en->Logger) && enable_covers(en, r->ProcessId) && wants(en, level, keyword);
+        any = session_by_id(en->Logger) && enable_covers(en, r) && wants(en, id, level, keyword);
     }
     unlock();
     if (!any) {
@@ -1424,7 +1950,7 @@ NTSTATUS NTAPI NtTraceEvent(HANDLE handle, ULONG flags, ULONG length, PVOID data
              e = e->Flink) {
             ETW_ENABLE *en = CONTAINING_RECORD(e, ETW_ENABLE, Link);
             ETW_SESSION *s = session_by_id(en->Logger);
-            if (s && enable_covers(en, r->ProcessId) && wants(en, level, keyword))
+            if (s && enable_covers(en, r) && wants(en, id, level, keyword))
                 append(s, record, total);
         }
         unlock();
@@ -1476,7 +2002,7 @@ NTSTATUS NTAPI NtTraceControl(ULONG code, PVOID in, ULONG in_len, PVOID out, ULO
     case ETW_STOP_LOGGER:
     case ETW_QUERY_LOGGER:
     case ETW_FLUSH_LOGGER:
-        return logger_control(code & ~ETW_WOW64_CALLER, in, in_len, out, out_len, returned);
+        return logger_control(code & ~ETW_WOW64_CALLER, in, in_len, out, out_len, returned, wow64);
     case ETW_REALTIME_CONNECT:
         return realtime_connect(in, in_len, out, out_len, returned);
     case ETW_REALTIME_DISCONNECT:
@@ -1489,6 +2015,12 @@ NTSTATUS NTAPI NtTraceControl(ULONG code, PVOID in, ULONG in_len, PVOID out, ULO
         return send_data_block(in, in_len, out, out_len, returned);
     case ETW_REFERENCE_TIME:
         return reference_time(out, out_len, returned);
+    case ETW_TRACE_GUID_LIST:
+        return trace_guid_list(out, out_len, returned);
+    case ETW_TRACE_GUID_INFO:
+        return trace_guid_info(in, in_len, out, out_len, returned);
+    case ETW_ENUMERATE_TRACE_GUIDS:
+        return enumerate_trace_guids(out, out_len, returned);
     case ETW_SET_NOTIFICATION_EVENT:
         return set_notification_event(in, in_len);
     case ETW_USED_PROCESSOR_COUNT:
