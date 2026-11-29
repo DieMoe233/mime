@@ -94,6 +94,11 @@ static LRESULT CALLBACK EditProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
     /* EP_EDITBORDER_NOSCROLL, then the ones with a horizontal, a vertical and both scroll bars. */
     int part = CC_EP_EDITBORDER_NOSCROLL + ((style & WS_HSCROLL) ? 1 : 0) + ((style & WS_VSCROLL) ? 2 : 0);
     int state = (style & WS_DISABLED) ? 4 : GetFocus() == hwnd ? 3 : is_hot(hwnd) ? 2 : 1;
+    /* EditSL_Char and EditML_Char of version 6: Ctrl+A selects all, which the edit of user32 does not. */
+    if (msg == WM_CHAR && wparam == 1) {
+        SendMessageW(hwnd, EM_SETSEL, 0, -1);
+        return 0;
+    }
     return field_proc(g_edit_base, hwnd, msg, wparam, lparam, L"Edit", part, state);
 }
 
