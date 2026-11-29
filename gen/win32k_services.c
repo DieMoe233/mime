@@ -31,6 +31,8 @@ void NtGdiDdDDIOpenAdapterFromLuid(void);
 void NtGdiDdDDIOpenAdapterFromDeviceName(void);
 void NtGdiDdDDIEnumAdapters2(void);
 void NtGdiDdDDIEnumAdapters(void);
+void NtGdiCreateClientObj(void);
+void NtGdiDeleteClientObj(void);
 void NtUserSetShellWindowEx(void);
 void NtUserGetTitleBarInfo(void);
 void NtUserShowCursor(void);
@@ -2854,6 +2856,16 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtGdiDdDDIEnumAdapters & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIEnumAdapters, STACK_ARGS(1), 1, 0};
 #else
 #warning "NtGdiDdDDIEnumAdapters has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiCreateClientObj
+    table[MIME_SVC_NtGdiCreateClientObj & 0xFFF] = (SERVICE){(void *)NtGdiCreateClientObj, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiCreateClientObj has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDeleteClientObj
+    table[MIME_SVC_NtGdiDeleteClientObj & 0xFFF] = (SERVICE){(void *)NtGdiDeleteClientObj, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDeleteClientObj has no syscall number"
 #endif
 #ifdef MIME_SVC_NtUserSetShellWindowEx
     table[MIME_SVC_NtUserSetShellWindowEx & 0xFFF] = (SERVICE){(void *)NtUserSetShellWindowEx, STACK_ARGS(2), 2, 0};
