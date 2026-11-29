@@ -223,3 +223,81 @@
 @="Open &with Command Prompt"
 [HKCR\WSHFile\Shell\Open2\Command]
 @=expand:"\"%SystemRoot%\\System32\\CScript.exe\" \"%1\" %*"
+
+; whether the name of a file shows its extension. NeverShowExt on the class of a type hides it and AlwaysShowExt keeps it,
+; whatever the user chose. a type with no class is of the Unknown class, which is why its extension stays. the classes
+; below are the ones windows hides the extension of beside shortcuts, with what their keys say of the type and no more:
+; nothing opens them here.
+[HKCR\Unknown]
+"AlwaysShowExt"=""
+"TypeOverlay"=""
+[HKCR\SystemFileAssociations\system]
+"AlwaysShowExt"=""
+"EditFlags"=dword:00100001
+"NoOpen"=""
+
+[HKCR\.url]
+@="InternetShortcut"
+[HKCR\InternetShortcut]
+"EditFlags"=dword:00000002
+"FriendlyTypeName"="@C:\\Windows\\System32\\ieframe.dll,-10046"
+"IsShortcut"=""
+"NeverShowExt"=""
+[HKCR\.website]
+@="Microsoft.Website"
+"Content Type"="application/x-mswebsite"
+"PerceivedType"="System"
+[HKCR\Microsoft.Website]
+@="Pinned Site Shortcut"
+"EditFlags"=dword:00020002
+"FriendlyTypeName"="@C:\\Windows\\System32\\ieframe.dll,-53504"
+"IsShortcut"=""
+"NeverShowExt"=""
+"NoOpenWith"=""
+[HKCR\.appref-ms]
+@="Application.Reference"
+[HKCR\Application.Reference]
+@="Application Reference"
+"EditFlags"=dword:00020000
+"FriendlyTypeName"="@C:\\Windows\\System32\\dfshim.dll,-201"
+"IsShortcut"=""
+"NeverShowExt"=""
+[HKCR\.scf]
+@="SHCmdFile"
+[HKCR\SHCmdFile]
+@="File Explorer Command"
+"NeverShowExt"=""
+[HKCR\.library-ms]
+@="LibraryFolder"
+"Content Type"="application/windows-library+xml"
+[HKCR\LibraryFolder]
+@="Library Folder"
+"EditFlags"=dword:00100000
+"FriendlyTypeName"="@shell32.dll,-34560"
+"NeverShowExt"=""
+"NoOpenWith"=""
+[HKCR\.search-ms]
+@="SearchFolder"
+[HKCR\SearchFolder]
+@="Saved Search"
+"EditFlags"=dword:00100000
+"FriendlyTypeName"=expand:"@%SystemRoot%\\System32\\searchfolder.dll,-9023"
+"NeverShowExt"=""
+"NoOpenWith"=""
+[HKCR\.searchConnector-ms]
+@="SearchConnectorFolder"
+"Content Type"="application/windows-search-connector+xml"
+[HKCR\SearchConnectorFolder]
+@="Search Connector Folder"
+"FriendlyTypeName"="@shell32.dll,-34574"
+"NeverShowExt"=""
+"NoOpenWith"=""
+[HKCR\.accountpicture-ms]
+@="accountpicturefile"
+"Content Type"="application/windows-accountpicture"
+[HKCR\accountpicturefile]
+@="Account Picture File"
+"EditFlags"=dword:00100000
+"FriendlyTypeName"="@Windows.UI.Immersive.dll,-38306"
+"NeverShowExt"=""
+"NoOpenWith"=""
