@@ -676,6 +676,7 @@ list(APPEND MIME_EXTRA_DLLS sensapi:0x7FEBF0000000 verifier:0x7FEBE0000000 wldp:
     iertutil:0x7FEA80000000 windows.web:0x7FEAA0000000 windows.web.http:0x7FEA90000000 certenroll:0x7FEA70000000)
 list(APPEND MIME_EXTRA_DLLS vaultcli:0x7FEA50000000)
 list(APPEND MIME_EXTRA_DLLS vaultsvc:0x7FEA30000000)
+list(APPEND MIME_EXTRA_DLLS wersvc:0x7FEA20000000)
 list(APPEND MIME_EXTRA_DLLS windows.system.diagnostics:0x7FEA60000000 windows.web.diagnostics:0x7FEA40000000)
 
 foreach(arch IN LISTS MIME_USER_ARCHS)
@@ -876,6 +877,7 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
         ${MIME_LIB_${arch}}/oleaut32.lib)
     set(libs_dhcpcore ${MIME_LIB_${arch}}/advapi32.lib ${MIME_LIB_${arch}}/rpcrt4.lib ${MIME_LIB_${arch}}/iphlpapi.lib)
     set(libs_dnsrslvr ${MIME_LIB_${arch}}/advapi32.lib ${MIME_LIB_${arch}}/rpcrt4.lib ${MIME_LIB_${arch}}/ws2_32.lib)
+    set(libs_wersvc ${MIME_LIB_${arch}}/advapi32.lib)
     set(libs_ngcsvc ${MIME_LIB_${arch}}/advapi32.lib ${MIME_LIB_${arch}}/rpcrt4.lib ${MIME_LIB_${arch}}/ncrypt.lib)
     set(libs_devmgr ${MIME_LIB_${arch}}/advapi32.lib ${MIME_LIB_${arch}}/comctl32.lib ${MIME_LIB_${arch}}/setupapi.lib
         ${MIME_LIB_${arch}}/cfgmgr32.lib ${MIME_LIB_${arch}}/uxtheme.lib)
@@ -1855,6 +1857,20 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
             FLAGS /subsystem:windows,10.0 /entry:entry /base:0x7FF6C8000000 /highentropyva /dynamicbase
                 /stack:0x100000,0x4000
             ROM ${MIME_ROM_${arch}}/harderror.exe GROUPS guest)
+    endif()
+endforeach()
+
+# ===================================== werfault =====================================
+
+# WerFault.exe, the reporter of a crash that mime's WerSvc starts, see guest/wersvc/main.c.
+foreach(arch IN LISTS MIME_USER_ARCHS)
+    if(arch STREQUAL MIME_GUEST_ARCH)
+        mime_objects(${arch}-werfault ${arch} SOURCES guest/werfault/main.c)
+        mime_link(${MIME_OUT_${arch}}/WerFault.exe ${arch} OBJECTS ${arch}-werfault ${arch}-chkstk
+            LIBS ${MIME_LIB_${arch}}/ntdll.lib ${MIME_LIB_${arch}}/kernel32.lib
+            FLAGS /subsystem:windows,10.0 /entry:entry /base:0x7FF6C3000000 /highentropyva /dynamicbase
+                /stack:0x100000,0x4000
+            ROM ${MIME_ROM_${arch}}/WerFault.exe GROUPS guest)
     endif()
 endforeach()
 

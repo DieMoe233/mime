@@ -106,6 +106,7 @@
 "LocalSystemNetworkRestricted"=multi:"NgcSvc"
 "NetworkService"=multi:"CryptSvc","LanmanWorkstation","Dnscache","DoSvc"
 "RPCSS"=multi:"RpcEptMapper","RpcSs"
+"WerSvcGroup"=multi:"wersvc"
 
 [HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost\LocalService]
 "AuthenticationCapabilities"=dword:00002000
@@ -136,6 +137,16 @@
 [HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Svchost\LocalSystemNetworkRestricted]
 "CoInitializeSecurityParam"=dword:00000001
 "COM_UnmarshalingPolicy"=dword:00000001
+
+; the settings of windows error reporting a new machine has, from windows 11 26300.
+[HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting]
+"ChangeDumpTypeByTelemetryLevel"=dword:00000001
+"EnableZip"=dword:00000001
+"ErrorPort"="\\WindowsErrorReportingServicePort"
+"OobeCompleted"=dword:00000001
+"ServiceTimeout"=dword:0000ea60
+
+[HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\{Assert Filtering Policy,BrokerUp,Consent,Hangs,LocalDumps,RuntimeExceptionHelperModules,TermReason}]
 
 ; the program folders. 32-bit programs read their own, installers read both.
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion]

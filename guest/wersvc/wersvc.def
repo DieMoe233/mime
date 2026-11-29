@@ -1,0 +1,4 @@
+LIBRARY WerSvc.dll
+EXPORTS
+    ServiceMain @1
+    SvchostPushServiceGlobals @2

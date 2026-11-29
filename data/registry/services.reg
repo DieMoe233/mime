@@ -649,3 +649,26 @@
 "DataType0"=dword:00000002
 "GUID"=hex:67,d1,90,bc,70,94,39,41,a9,ba,be,0b,bb,f5,b7,4d
 "Type"=dword:00000006
+
+; windows error reporting, mime's guest/wersvc. it starts on the custom trigger of its provider, which guest/services
+; follows through WNF_WER_SERVICE_START.
+[HKLM\SYSTEM\CurrentControlSet\Services\WerSvc]
+"Description"="@%SystemRoot%\\System32\\wersvc.dll,-101"
+"DisplayName"="@%SystemRoot%\\System32\\wersvc.dll,-100"
+"ErrorControl"=dword:00000000
+"FailureActions"=hex:80,51,01,00,00,00,00,00,00,00,00,00,03,00,00,00,14,00,00,00,01,00,00,00,c0,d4,01,00,01,00,00,00,e0,93,04,00,00,00,00,00,00,00,00,00
+"ImagePath"=expand:"%SystemRoot%\\System32\\svchost.exe -k WerSvcGroup"
+"ObjectName"="localSystem"
+"RequiredPrivileges"=multi:"SeDebugPrivilege","SeTcbPrivilege","SeImpersonatePrivilege","SeAssignPrimaryTokenPrivilege","SeSecurityPrivilege"
+"ServiceSidType"=dword:00000001
+"Start"=dword:00000003
+"Type"=dword:00000010
+
+[HKLM\SYSTEM\CurrentControlSet\Services\WerSvc\Parameters]
+"ServiceDll"=expand:"%SystemRoot%\\System32\\WerSvc.dll"
+"ServiceDllUnloadOnStop"=dword:00000001
+
+[HKLM\SYSTEM\CurrentControlSet\Services\WerSvc\TriggerInfo\0]
+"Action"=dword:00000001
+"GUID"=hex:d8,ea,6e,e4,54,0c,89,44,98,98,8f,a7,9d,05,9e,0e
+"Type"=dword:00000014
