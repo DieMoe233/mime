@@ -82,3 +82,54 @@
 
 [HKCU\Software\Microsoft\Windows NT\CurrentVersion\PrinterPorts]
 "Microsoft Print to PDF"="winspool,PORTPROMPT:,15,45"
+
+; the hot keys of input methods a new user of windows 11 has, which user32 gives the window manager.
+[HKCU\Control Panel\Input Method\Hot Keys\00000010]
+"Key Modifiers"=hex:02,c0,00,00
+"Target IME"=hex:00,00,00,00
+"Virtual Key"=hex:20,00,00,00
+
+[HKCU\Control Panel\Input Method\Hot Keys\00000011]
+"Key Modifiers"=hex:04,c0,00,00
+"Target IME"=hex:00,00,00,00
+"Virtual Key"=hex:20,00,00,00
+
+[HKCU\Control Panel\Input Method\Hot Keys\00000012]
+"Key Modifiers"=hex:02,c0,00,00
+"Target IME"=hex:00,00,00,00
+"Virtual Key"=hex:be,00,00,00
+
+[HKCU\Control Panel\Input Method\Hot Keys\00000070]
+"Key Modifiers"=hex:02,c0,00,00
+"Target IME"=hex:00,00,00,00
+"Virtual Key"=hex:20,00,00,00
+
+[HKCU\Control Panel\Input Method\Hot Keys\00000071]
+"Key Modifiers"=hex:04,c0,00,00
+"Target IME"=hex:00,00,00,00
+"Virtual Key"=hex:20,00,00,00
+
+[HKCU\Control Panel\Input Method\Hot Keys\00000072]
+"Key Modifiers"=hex:03,c0,00,00
+"Target IME"=hex:00,00,00,00
+"Virtual Key"=hex:bc,00,00,00
+
+[HKCU\Control Panel\Input Method\Hot Keys\00000104]
+"Key Modifiers"=hex:06,c0,00,00
+"Target IME"=hex:11,04,01,e0
+"Virtual Key"=hex:30,00,00,00
+
+[HKCU\Control Panel\Input Method\Hot Keys\00000200]
+"Key Modifiers"=hex:03,c0,00,00
+"Target IME"=hex:00,00,00,00
+"Virtual Key"=hex:47,00,00,00
+
+[HKCU\Control Panel\Input Method\Hot Keys\00000201]
+"Key Modifiers"=hex:03,c0,00,00
+"Target IME"=hex:00,00,00,00
+"Virtual Key"=hex:4b,00,00,00
+
+[HKCU\Control Panel\Input Method\Hot Keys\00000202]
+"Key Modifiers"=hex:03,c0,00,00
+"Target IME"=hex:00,00,00,00
+"Virtual Key"=hex:4c,00,00,00
