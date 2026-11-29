@@ -562,13 +562,7 @@ DWORD NTAPI NtUserGetKeyNameText(LONG lparam, LPWSTR user_buffer, int size)
     const LAYOUT_TABLES *tables = LayoutThreadTables(W32GetThread());
     if (tables) {
         /* the names of the layout of the thread, and for a key with none the character it types. */
-        name = LayoutKeyName(tables, scan, ext);
-        UINT ch = name ? 0 : LayoutMapVirtualKey(tables, LayoutMapVirtualKey(tables, scan, MAPVK_VSC_TO_VK),
-                                                 MAPVK_VK_TO_CHAR);
-        if (ch & 0xFFFF) {
-            single[0] = upper_char((WCHAR)ch);
-            name = single;
-        }
+        name = LayoutKeyName(tables, scan, ext, single);
     }
     for (ULONG i = 0; i < count && !name && !tables; i++)
         if (table[i].Scan == scan)

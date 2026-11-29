@@ -615,6 +615,7 @@ typedef struct W32PROCESS {
     UCHAR WheelRouting; /* NtUserSetProcessMousewheelRoutingMode: 0 for the system's, 1 the focus, 2 the pointer. */
     HINSTANCE ClientModule; /* user32 as the process loaded it, known from the first control class it registers. */
     DWORD StartupFlags; /* NtUserModifyUserStartupInfoFlags. */
+    DWORD Layout;       /* NtUserSetProcessDefaultLayout, LAYOUT_* for the windows it makes with no parent. */
     HICON ExeIcon;      /* the first icon of the program's file, for a window that has none. */
     BOOLEAN ExeIconTried;
     BOOLEAN ApiHookTried, ApiHookLoaded; /* the api hook of the themes, usershared.c. */
@@ -698,7 +699,7 @@ typedef struct LAYOUT_CHARS {
 } LAYOUT_CHARS;
 
 typedef struct LAYOUT_NAME {
-    UCHAR Scan;
+    USHORT Scan;
     WCHAR Text[32];
 } LAYOUT_NAME;
 
@@ -735,9 +736,9 @@ typedef struct LAYOUT_TABLES {
     LAYOUT_DEAD *Dead;
     ULONG DeadCount;
     LAYOUT_LIGATURE *Ligatures;
-    ULONG LigatureCount;
-    LAYOUT_NAME *Names, *Extended;
-    ULONG NameCount, ExtendedCount;
+    ULONG LigatureCount, LigatureMax; /* how many ligatures, and how many characters one may have. */
+    LAYOUT_NAME *Names, *Extended, *DeadNames; /* a dead name is filed under its accent. */
+    ULONG NameCount, ExtendedCount, DeadNameCount;
     USHORT ScanToVk[256];
     ULONG ScanCount;
     LAYOUT_SCAN E0[128], E1[16];
@@ -1576,7 +1577,7 @@ BOOLEAN LayoutTablesOf(W32THREAD *t, HKL handle, BOOL named, const LAYOUT_TABLES
 UINT LayoutTypingKey(const LAYOUT_TABLES *tables, UINT scan);
 UINT LayoutMapVirtualKey(const LAYOUT_TABLES *tables, UINT code, UINT type);
 SHORT LayoutVkKeyScan(const LAYOUT_TABLES *tables, WCHAR ch);
-const WCHAR *LayoutKeyName(const LAYOUT_TABLES *tables, UINT scan, BOOLEAN extended);
+const WCHAR *LayoutKeyName(const LAYOUT_TABLES *tables, UINT scan, BOOLEAN extended, WCHAR *single);
 int LayoutToUnicode(const LAYOUT_TABLES *tables, UINT vk, const UCHAR *state, WCHAR *pending, WCHAR *out, int room,
                     BOOLEAN keep);
 void LayoutForegroundChanged(void);

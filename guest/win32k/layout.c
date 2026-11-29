@@ -132,6 +132,7 @@ static void tables_free(LAYOUT_TABLES *tables)
     W32Free(tables->Ligatures);
     W32Free(tables->Names);
     W32Free(tables->Extended);
+    W32Free(tables->DeadNames);
     W32Free(tables);
 }
 
@@ -150,6 +151,32 @@ static ULONG read_names(const IMAGE_VIEW *view, ULONG64 address, LAYOUT_NAME **o
         names[count].Scan = entry->vsc;
         for (ULONG i = 0; i + 1 < RTL_NUMBER_OF(names[count].Text); i++) {
             const WCHAR *c = image_at(view, entry->pwsz + i * sizeof(WCHAR), sizeof(WCHAR));
+            if (!c || !*c)
+                break;
+            names[count].Text[i] = *c;
+        }
+    }
+    *out = names;
+    return count;
+}
+
+/* the names of the dead keys: each text starts with the accent and goes on with its name. */
+static ULONG read_dead_names(const IMAGE_VIEW *view, ULONG64 address, LAYOUT_NAME **out)
+{
+    if (!address)
+        return 0;
+    LAYOUT_NAME *names = W32Alloc(NAMES_LIMIT * sizeof(LAYOUT_NAME));
+    if (!names)
+        return 0;
+    ULONG count = 0;
+    for (; count < NAMES_LIMIT; count++) {
+        const DEADKEY_LPWSTR *entry = image_at(view, address + count * sizeof(DEADKEY_LPWSTR), sizeof(DEADKEY_LPWSTR));
+        const WCHAR *accent = entry && entry->pwsz ? image_at(view, entry->pwsz, sizeof(WCHAR)) : nullptr;
+        if (!accent || !*accent)
+            break;
+        names[count].Scan = *accent;
+        for (ULONG i = 0; i + 1 < RTL_NUMBER_OF(names[count].Text); i++) {
+            const WCHAR *c = image_at(view, entry->pwsz + (i + 1) * sizeof(WCHAR), sizeof(WCHAR));
             if (!c || !*c)
                 break;
             names[count].Text[i] = *c;
@@ -239,6 +266,7 @@ static LAYOUT_TABLES *tables_read(HANDLE file, ULONG table_offset, ULONG maker_o
     }
     if (layer->pLigature && layer->nLgMax && layer->nLgMax <= RTL_NUMBER_OF(tables->Ligatures[0].Chars) &&
         layer->cbLgEntry >= 4 + layer->nLgMax * sizeof(WCHAR)) {
+        tables->LigatureMax = layer->nLgMax;
         tables->Ligatures = W32Alloc(LIGATURES_LIMIT * sizeof(LAYOUT_LIGATURE));
         for (; tables->Ligatures && tables->LigatureCount < LIGATURES_LIMIT; tables->LigatureCount++) {
             const UCHAR *entry = image_at(&view, layer->pLigature + tables->LigatureCount * layer->cbLgEntry,
@@ -253,6 +281,7 @@ static LAYOUT_TABLES *tables_read(HANDLE file, ULONG table_offset, ULONG maker_o
     }
     tables->NameCount = read_names(&view, layer->pKeyNames, &tables->Names);
     tables->ExtendedCount = read_names(&view, layer->pKeyNamesExt, &tables->Extended);
+    tables->DeadNameCount = read_dead_names(&view, layer->pKeyNamesDead, &tables->DeadNames);
 
     tables->ScanCount = layer->bMaxVSCtoVK;
     const USHORT *scans = image_at(&view, layer->pusVSCtoVK, tables->ScanCount * sizeof(USHORT));
@@ -827,14 +856,27 @@ SHORT LayoutVkKeyScan(const LAYOUT_TABLES *tables, WCHAR ch)
     return ch < 0x20 ? (SHORT)((ch + 0x40) | 0x200) : -1;
 }
 
-const WCHAR *LayoutKeyName(const LAYOUT_TABLES *tables, UINT scan, BOOLEAN extended)
+/*
+ * GetKeyNameText: the name the layout has for the scan code, extended or not. a key with none is named by the
+ * character it types alone, a dead key by the name of its accent.
+ */
+const WCHAR *LayoutKeyName(const LAYOUT_TABLES *tables, UINT scan, BOOLEAN extended, WCHAR *single)
 {
     const LAYOUT_NAME *names = extended ? tables->Extended : tables->Names;
     ULONG count = extended ? tables->ExtendedCount : tables->NameCount;
     for (ULONG i = 0; i < count; i++)
         if (names[i].Scan == scan)
             return names[i].Text;
-    return nullptr;
+    UINT ch = LayoutMapVirtualKey(tables, LayoutMapVirtualKey(tables, scan, MAPVK_VSC_TO_VK), MAPVK_VK_TO_CHAR);
+    if (ch & 0x80000000)
+        for (ULONG i = 0; i < tables->DeadNameCount; i++)
+            if (tables->DeadNames[i].Scan == (ch & 0xFFFF))
+                return tables->DeadNames[i].Text;
+    if (!(ch & 0xFFFF))
+        return nullptr;
+    single[0] = (WCHAR)ch;
+    single[1] = 0;
+    return single;
 }
 
 /* an accent and the character typed after it: what the two make, and whether that is an accent again. */
@@ -868,7 +910,8 @@ int LayoutToUnicode(const LAYOUT_TABLES *tables, UINT vk, const UCHAR *state, WC
         if (state[tables->Bits[i].Vk] & 0x80)
             bits |= tables->Bits[i].ModBits;
     BOOLEAN caps = (state[VK_CAPITAL] & 1) != 0;
-    const LAYOUT_CHARS *row = chars_row(tables, vk);
+    /* 0xFF marks the row of accents under a dead key, it types nothing. */
+    const LAYOUT_CHARS *row = vk == 0xFF ? nullptr : chars_row(tables, vk);
     const LAYOUT_CHARS *end = tables->Chars + tables->CharCount;
     WCHAR ch = WCH_NONE;
     UINT column = SHFT_INVALID;
@@ -902,7 +945,7 @@ int LayoutToUnicode(const LAYOUT_TABLES *tables, UINT vk, const UCHAR *state, WC
             if (ligature->Vk != vk || ligature->Modification != column)
                 continue;
             int count = 0;
-            while (count < (int)RTL_NUMBER_OF(ligature->Chars) && count < room && ligature->Chars[count] != WCH_NONE)
+            while (count < (int)tables->LigatureMax && count < room && ligature->Chars[count] != WCH_NONE)
                 out[count] = ligature->Chars[count], count++;
             return count;
         }
@@ -924,10 +967,10 @@ int LayoutToUnicode(const LAYOUT_TABLES *tables, UINT vk, const UCHAR *state, WC
         if (compose(tables, accent, ch, &composed, &again)) {
             ch = composed;
             dead = again;
-        } else if (!dead) {
-            /* nothing the two make: the accent comes out as it is, then the character, a space left out. */
+        } else {
+            /* nothing the two make: the accent comes out as it is, then the character, be it an accent too. */
             out[0] = accent;
-            if (ch == L' ' || room < 2)
+            if (room < 2)
                 return 1;
             out[1] = ch;
             return 2;
