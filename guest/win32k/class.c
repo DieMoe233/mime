@@ -722,12 +722,13 @@ static ULONG_PTR set_class_value(HWND hwnd, int index, ULONG_PTR value, BOOL ans
     W32PROCESS *p = W32GetProcess();
     WND *w = WndLookup(hwnd);
     ULONG_PTR old = 0;
-    if (!w || !w->Class || w == WndDesktop() || !p) {
+    if (!w || !p || (!w->Class && w != WndDesktop())) {
         W32SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         UserLeave();
         return 0;
     }
-    if (!w->Thread || w->Thread->Process != p) {
+    /* measured on windows 11: the desktop window is refused as a window of another process is. */
+    if (w == WndDesktop() || !w->Thread || w->Thread->Process != p) {
         W32SetLastError(ERROR_ACCESS_DENIED);
         UserLeave();
         return 0;
