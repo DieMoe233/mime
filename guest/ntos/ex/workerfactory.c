@@ -470,6 +470,11 @@ NTSTATUS NTAPI NtWorkerFactoryWorkerReady(HANDLE handle)
         thread->WorkerReady = TRUE;
         factory->Pending--;
         factory->Total++;
+        /* as NtWorkerFactoryWorkerReady of ntoskrnl 26300: the creation in progress ends here, so another may start. */
+        if (!thread->WorkerWaited) {
+            thread->WorkerWaited = TRUE;
+            factory->Starting--;
+        }
     }
     KiReleaseRawLock(&factory->Lock, state);
     ObDereferenceObject(factory);
