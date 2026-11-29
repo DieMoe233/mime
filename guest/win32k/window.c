@@ -2574,6 +2574,8 @@ static void free_window(WND *w)
         w->Class->Windows--;
     W32Free((PVOID)w->Text);
     *WndEdit(w, Text) = nullptr;
+    W32Free(w->CreateName);
+    w->CreateName = nullptr;
     W32Free(w->Extra);
     w->Extra = nullptr;
     W32Free((PVOID)w->Scroll);
@@ -2988,9 +2990,12 @@ static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR ver
         /* the keyboard cues of a top level window are hidden until the keyboard is used. */
         w->UiState = MetricsKeyboardCues() ? 0 : UISF_HIDEFOCUS | UISF_HIDEACCEL;
     }
-    /* a name that is 0xffff and the number of a resource reaches WM_CREATE and is not the text of the window. */
-    if (name && name[0] != 0xFFFF)
-        *WndEdit(w, Text) = W32StrDup(name, name_chars), *WndEdit(w, TextLength) = w->Text ? (ULONG)name_chars : 0;
+    /*
+     * a name that is 0xffff and the number of a resource reaches WM_CREATE and is not the text of the window. the
+     * text is set by DefWindowProc's WM_NCCREATE, from the name the window was made with, as xxxRealDefWindowProc does.
+     */
+    if (name && name[0] != 0xFFFF && (w->CreateName = W32StrDup(name, name_chars)))
+        w->CreateNameChars = (ULONG)name_chars;
 
     /* default positions for overlapped windows. */
     UINT dpi = w->Dpi;
@@ -3082,6 +3087,10 @@ static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR ver
     if (!cs)
         goto fail;
     LRESULT r = send_kernel(w, WM_NCCREATE, 0, cs, MIME_LPARAM_CREATESTRUCT, cs_size);
+    if (alive(w)) {
+        W32Free(w->CreateName);
+        w->CreateName = nullptr;
+    }
     if (!alive(w) || !r) {
         W32Free(cs);
         goto fail;

@@ -2086,6 +2086,14 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
     }
     switch (msg) {
     case WM_NCCREATE:
+        if (w->CreateName) {
+            W32Free((PVOID)w->Text);
+            *WndEdit(w, Text) = w->CreateName;
+            *WndEdit(w, TextLength) = w->CreateNameChars;
+            w->CreateName = nullptr;
+            if (WndIsTopLevel(w))
+                WndUpdateHostConfig(w, FALSE);
+        }
         return TRUE;
 
     case WM_NCCALCSIZE: {
