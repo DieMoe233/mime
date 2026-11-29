@@ -4107,18 +4107,21 @@ HWND NTAPI NtUserFindWindowEx(HWND parent_h, HWND after_h, PUNICODE_STRING user_
 }
 
 /*
- * windows' shape, with the flag that leaves out immersive windows, which mime has none of. the list is the z order
- * from the top, hidden, disabled and owned windows included, message windows left out. one entry past the windows
- * closes it and is counted: user32 refuses a count of one and walks all but the last.
+ * NtUserBuildHwndList and InternalBuildHwndList of win32kfull 26300: with no window the top level windows, else with
+ * children asked the windows under it depth first, and without them the window itself and the siblings after it. a
+ * thread or a desktop given starts from the window of the desktop. the flag that leaves out immersive windows has none
+ * to leave out in mime. the list is the z order from the top, hidden, disabled and owned windows included, message
+ * windows left out. one entry past the windows closes it and is counted: user32 refuses a count of one and walks all
+ * but the last.
  */
 NTSTATUS NTAPI NtUserBuildHwndList(HDESK desktop, HWND parent_h, BOOL children, BOOL remove_immersive, ULONG thread,
                                    ULONG max, HWND *list, ULONG *count)
 {
     UserEnter();
-    WND *parent = parent_h ? WndLookup(parent_h) : WndDesktop();
+    WND *root = parent_h ? WndLookup(parent_h) : nullptr;
     ULONG n = 0;
     NTSTATUS status = STATUS_SUCCESS;
-    if (!parent) {
+    if (parent_h && !root) {
         W32SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         UserLeave();
         return STATUS_INVALID_HANDLE;
@@ -4128,8 +4131,19 @@ NTSTATUS NTAPI NtUserBuildHwndList(HDESK desktop, HWND parent_h, BOOL children, 
         UserLeave();
         return STATUS_INVALID_PARAMETER;
     }
-    /* walk depth first when children are requested, siblings otherwise. */
-    WND *c = parent->FirstChild;
+    if (thread || desktop)
+        root = WndDesktop();
+    WND *c;
+    BOOLEAN recurse = FALSE;
+    if (!root) {
+        c = WndDesktop() ? WndDesktop()->FirstChild : nullptr;
+    } else if (children) {
+        c = root->FirstChild;
+        recurse = TRUE;
+    } else {
+        c = root;
+    }
+    WND *level = c ? c->Parent : nullptr;
     while (c) {
         if (is_message_window(c)) {
             c = c->Next;
@@ -4145,11 +4159,11 @@ NTSTATUS NTAPI NtUserBuildHwndList(HDESK desktop, HWND parent_h, BOOL children, 
             }
             n++;
         }
-        if (children && c->FirstChild) {
+        if (recurse && c->FirstChild) {
             c = c->FirstChild;
             continue;
         }
-        while (c && !c->Next && c->Parent != parent)
+        while (c && !c->Next && c->Parent != level)
             c = c->Parent;
         c = c ? c->Next : nullptr;
     }
@@ -4163,7 +4177,6 @@ NTSTATUS NTAPI NtUserBuildHwndList(HDESK desktop, HWND parent_h, BOOL children, 
         status = STATUS_BUFFER_TOO_SMALL;
     MimeCopyToUser(count, &n, sizeof(n));
     UserLeave();
-    (void)desktop;
     (void)remove_immersive;
     return status;
 }
