@@ -2200,6 +2200,9 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
             return 0;
         }
         LRESULT r = FrameMouse(w, msg, (LONG)wparam, pt);
+        /* a release of the right button on the caption asks for the system menu. */
+        if (msg == WM_NCRBUTTONUP && !w->Header.Destroyed && (wparam == HTCAPTION || wparam == HTSYSMENU))
+            MsgSend(w, WM_CONTEXTMENU, (WPARAM)WndHandle(w), lparam);
         /* a press that no caption button took moves or sizes the window. */
         if (msg == WM_NCLBUTTONDOWN && !w->Header.Destroyed && !w->CaptionTracking)
             MoveSizeDefault(w, msg, wparam, lparam);
@@ -2208,9 +2211,6 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
 
     case WM_SYSCOMMAND:
         if (MoveSizeDefault(w, msg, wparam, lparam))
-        /* a release of the right button on the caption asks for the system menu. */
-        if (msg == WM_NCRBUTTONUP && !w->Header.Destroyed && (wparam == HTCAPTION || wparam == HTSYSMENU))
-            MsgSend(w, WM_CONTEXTMENU, (WPARAM)WndHandle(w), lparam);
             return 0;
         switch (wparam & 0xFFF0) {
         case SC_VSCROLL:
@@ -2438,19 +2438,11 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
         return ClientShutdown(w, (ULONG)wparam);
 
     case WM_CANCELMODE:
+        MenuCancel(w);
         if (w->Thread && w->Thread->Capture == WndHandle(w))
             InputSetCapture(w->Thread, nullptr, 0);
         return 0;
 
-    case WM_MOUSEWHEEL:
-    case WM_MOUSEHWHEEL:
-    case WM_CONTEXTMENU:
-    case WM_APPCOMMAND:
-        MenuCancel(w);
-    case WM_HELP:
-        if ((w->Style & WS_CHILD) && w->Parent && w->Parent != WndDesktop())
-            return MsgSend(w->Parent, msg, msg == WM_CONTEXTMENU ? (WPARAM)WndHandle(w) : wparam, lparam);
-        return 0;
     /* a release of the right button asks for the context menu, at the point of the screen. */
     case WM_RBUTTONUP: {
         POINT pt = {(SHORT)LOWORD(lparam) + w->ClientRect.left, (SHORT)HIWORD(lparam) + w->ClientRect.top};
@@ -2458,6 +2450,14 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
         return 0;
     }
 
+    case WM_MOUSEWHEEL:
+    case WM_MOUSEHWHEEL:
+    case WM_CONTEXTMENU:
+    case WM_APPCOMMAND:
+    case WM_HELP:
+        if ((w->Style & WS_CHILD) && w->Parent && w->Parent != WndDesktop())
+            return MsgSend(w->Parent, msg, msg == WM_CONTEXTMENU ? (WPARAM)WndHandle(w) : wparam, lparam);
+        return 0;
     }
     return 0;
 }

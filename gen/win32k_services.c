@@ -231,13 +231,13 @@ void NtUserEnableChildWindowDpiMessage(void);
 void NtUserEnableMenuItem(void);
 void NtUserEnableWindow(void);
 void NtUserEndMenu(void);
-void NtUserEndPaint(void);
-void NtUserEnumClipboardFormats(void);
 void NtUserTrackPopupMenuEx(void);
 void NtUserGetMenuBarInfo(void);
 void NtUserGetMenuItemRect(void);
 void NtUserMenuItemFromPoint(void);
 void NtUserHiliteMenuItem(void);
+void NtUserEndPaint(void);
+void NtUserEnumClipboardFormats(void);
 void NtUserEnumDisplayDevices(void);
 void NtUserLoadUserApiHook(void);
 void NtUserGetDpiForCurrentProcess(void);
@@ -1548,8 +1548,6 @@ void Win32kInitializeServices(SERVICE *table)
 #else
 #warning "NtUserEndMenu has no syscall number"
 #endif
-#ifdef MIME_SVC_NtUserEndPaint
-    table[MIME_SVC_NtUserEndPaint & 0xFFF] = (SERVICE){(void *)NtUserEndPaint, STACK_ARGS(2), 1, 0};
 #ifdef MIME_SVC_NtUserTrackPopupMenuEx
     table[MIME_SVC_NtUserTrackPopupMenuEx & 0xFFF] = (SERVICE){(void *)NtUserTrackPopupMenuEx, STACK_ARGS(6), 1, 0};
 #else
@@ -1575,6 +1573,8 @@ void Win32kInitializeServices(SERVICE *table)
 #else
 #warning "NtUserHiliteMenuItem has no syscall number"
 #endif
+#ifdef MIME_SVC_NtUserEndPaint
+    table[MIME_SVC_NtUserEndPaint & 0xFFF] = (SERVICE){(void *)NtUserEndPaint, STACK_ARGS(2), 1, 0};
 #else
 #warning "NtUserEndPaint has no syscall number"
 #endif
