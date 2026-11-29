@@ -502,6 +502,7 @@ static BOOLEAN low_level_mouse(const MimeInputEvent *ev, BOOLEAN injected, ULONG
 #define CHAR_OF_KEY 16 /* a flag of a character event, kept inside the guest. */
 #define WHEEL_TO_FOCUS 32 /* a flag of a wheel event that goes to the focus window, kept inside the guest. */
 #define KEY_INJECTED 64   /* a flag of a key event SendInput made, which the host types no characters for. */
+#define ALTGR_KEY 128     /* a flag of a right alt event whose control key was given already, kept inside the guest. */
 
 /*
  * where a turn of the wheel goes, as ComputeAndDeliverMouseWheel and ProcessMouseWheel of win32kbase 26300 decide
@@ -1396,6 +1397,25 @@ static BOOLEAN translate_key(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND fi
         if (vk)
             event.vk = vk;
     }
+    /*
+     * under a layout whose right alt is AltGr, KLLF_ALTGR, windows presses the left control key with it: control
+     * goes down before the alt and comes up before it, and stays down between the two. the event of the right alt is
+     * taken twice, first as that control key.
+     */
+    BOOLEAN control_of_altgr = FALSE;
+    if (tables && (tables->LocaleFlags & 1 /* KLLF_ALTGR */) && ev->type != MIME_INPUT_CHAR) {
+        BOOLEAN right_alt = (ev->scancode & 0x1FF) == 0x138 && !(ev->flags & KEY_INJECTED);
+        BOOLEAN pressed = ev->type == MIME_INPUT_KEY_DOWN;
+        if (right_alt && !(ev->flags & ALTGR_KEY)) {
+            control_of_altgr = TRUE;
+            event.vk = VK_LCONTROL;
+            event.scancode = 0x1D;
+            event.modifiers = pressed ? (event.modifiers & ~MIME_MOD_ALT) | MIME_MOD_CONTROL
+                                      : (event.modifiers | MIME_MOD_ALT) & ~MIME_MOD_CONTROL;
+        } else if (right_alt ? pressed : (W32InputOwner(owner ? owner : t)->KeyState[VK_RMENU] & 0x80) != 0) {
+            event.modifiers |= MIME_MOD_CONTROL | MIME_MOD_ALT;
+        }
+    }
     if (!target) {
         target = WndLookup(t->Active);
         to_active = TRUE;
@@ -1521,6 +1541,14 @@ static BOOLEAN translate_key(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND fi
             } else if (down) {
                 state->AltAlone = FALSE;
             }
+        }
+    }
+    if (control_of_altgr && remove) {
+        QUEUED_MESSAGE *again = W32Alloc(sizeof(*again));
+        if (again) {
+            *again = *qm;
+            again->Input.flags |= ALTGR_KEY;
+            InsertHeadList(&qm->Links, &again->Links);
         }
     }
     UINT vk = ev->vk;
