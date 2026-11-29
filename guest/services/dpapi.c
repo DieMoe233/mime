@@ -547,7 +547,8 @@ DWORD DpapiProtect(DWORD flags, const WCHAR *description, const BYTE *in, DWORD 
         return error;
     if (!SystemFunction036(salt, sizeof(salt)) || !SystemFunction036(sign_key, sizeof(sign_key)))
         return ERROR_NOT_ENOUGH_MEMORY;
-    DWORD text = (DWORD)((wcslen(description) + 1) * sizeof(WCHAR));
+    /* the security authority protects with no description at all, which leaves its length zero. */
+    DWORD text = description ? (DWORD)((wcslen(description) + 1) * sizeof(WCHAR)) : 0;
     DWORD padded = (in_size / 16 + 1) * 16;
     DWORD total = 44 + 4 + text + 8 + 4 + SALT_SIZE + 4 + 8 + 4 + SALT_SIZE + 4 + padded + 4 + SIGN_SIZE;
     BYTE *blob = MIDL_user_allocate(total);
@@ -561,7 +562,8 @@ DWORD DpapiProtect(DWORD flags, const WCHAR *description, const BYTE *in, DWORD 
     put(&at, &id, sizeof(GUID));
     put32(&at, flags & (DPAPI_LOCAL_MACHINE | DPAPI_SYSTEM));
     put32(&at, text);
-    put(&at, description, text);
+    if (text)
+        put(&at, description, text);
     put32(&at, CALG_AES_256_);
     put32(&at, 256);
     put32(&at, SALT_SIZE);
@@ -594,6 +596,34 @@ DWORD DpapiProtect(DWORD flags, const WCHAR *description, const BYTE *in, DWORD 
     return ERROR_SUCCESS;
 }
 
+/*
+ * whether the caller is the process of the security authority: its services protect for the user they impersonate
+ * with the system flag, which keeps the blobs from every other program as LsaICryptProtectData does on windows.
+ */
+static BOOL caller_is_authority(void)
+{
+    static const BYTE system_sid[] = {1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0};
+    ULONG pid = 0;
+    if (I_RpcBindingInqLocalClientPID(nullptr, &pid) != RPC_S_OK || !pid)
+        return FALSE;
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process)
+        return FALSE;
+    WCHAR image[MAX_PATH], expected[MAX_PATH];
+    DWORD size = RTL_NUMBER_OF(image);
+    BOOL ok = QueryFullProcessImageNameW(process, 0, image, &size) &&
+              ExpandEnvironmentStringsW(L"%SystemRoot%\\System32\\lsass.exe", expected, MAX_PATH) &&
+              !_wcsicmp(image, expected);
+    HANDLE token = nullptr;
+    BYTE user[96];
+    ok = ok && OpenProcessToken(process, TOKEN_QUERY, &token) &&
+         GetTokenInformation(token, TokenUser, user, sizeof(user), &size) && EqualSid(*(PSID *)user, (PSID)system_sid);
+    if (token)
+        CloseHandle(token);
+    CloseHandle(process);
+    return ok;
+}
+
 unsigned long WINAPI dpapi_SSCryptProtectData_s(handle_t h, byte **out, unsigned long *out_size, byte *in,
                                                 unsigned long in_size, unsigned short *description, byte *entropy,
                                                 unsigned long entropy_size, SSCRYPTPROTECTDATA_PROMPTSTRUCT *prompt,
@@ -610,8 +640,12 @@ unsigned long WINAPI dpapi_SSCryptProtectData_s(handle_t h, byte **out, unsigned
     if (!padding || padding > 8)
         return ERROR_INVALID_PARAMETER;
     DWORD size = 0;
-    DWORD error = DpapiProtect(flags & DPAPI_LOCAL_MACHINE, (const WCHAR *)description, in, in_size - padding, entropy,
-                               entropy ? entropy_size : 0, out, &size);
+    BOOL system = (flags & DPAPI_SYSTEM) && caller_is_authority();
+    const WCHAR *text = (const WCHAR *)description;
+    if (system && text && !*text)
+        text = nullptr;
+    DWORD error = DpapiProtect(flags & (system ? DPAPI_LOCAL_MACHINE | DPAPI_SYSTEM : DPAPI_LOCAL_MACHINE), text, in,
+                               in_size - padding, entropy, entropy ? entropy_size : 0, out, &size);
     *out_size = size;
     return error;
 }
@@ -755,7 +789,8 @@ unsigned long WINAPI dpapi_SSCryptUnprotectData_s(handle_t h, byte **out, unsign
     *out = nullptr;
     *out_size = 0;
     *description = nullptr;
-    DWORD error = DpapiUnprotect(in, in_size, entropy, entropy ? entropy_size : 0, FALSE, &plain, &plain_size, &text);
+    DWORD error = DpapiUnprotect(in, in_size, entropy, entropy ? entropy_size : 0,
+                                 (flags & DPAPI_SYSTEM) && caller_is_authority(), &plain, &plain_size, &text);
     if (error)
         return error;
     DWORD sealed_size = (plain_size / 8 + 1) * 8;
