@@ -1947,7 +1947,7 @@ static BOOLEAN render_aliased(FONT_INSTANCE *fi, USHORT index, GLYPH *g)
         params.scale_y = fi->ScaleY;
     }
     params.oblique = fi->SimItalic ? 0.2f : 0.0f;
-    params.embolden = fi->SimBold ? (float)W32Max(1, fi->EmPixels / 24) : 0.0f;
+    params.embolden = fi->SimBold ? FontBoldPixels(fi->EmPixels) : 0.0f;
     MimeTtfScan scan = {0, 0, (int)fi->EmPixels, false, false};
     if (params.hinter)
         mime_ttf_hinter_scan(params.hinter, &scan.control, &scan.type);
@@ -2028,10 +2028,10 @@ static BOOLEAN render_glyph(FONT_INSTANCE *fi, USHORT index, GLYPH *g)
         return render_raster(fi, index, g);
     FONT_FACE *face = fi->Face;
     MimeTtfRenderParams params = {fi->ScaleX, fi->ScaleY, 0, 0, fi->SimItalic ? 0.2f : 0.0f,
-                                  fi->SimBold ? (float)W32Max(1, fi->EmPixels / 24) : 0.0f};
+                                  fi->SimBold ? FontBoldPixels(fi->EmPixels) : 0.0f};
     params.hinter = FontHinter(fi);
     g->Index = index;
-    g->Advance = (SHORT)(FontGlyphAdvance(fi, index) + (fi->SimBold ? W32Max(1, fi->EmPixels / 24) : 0));
+    g->Advance = (SHORT)(FontGlyphAdvance(fi, index) + (fi->SimBold ? 1 : 0));
     if (fi->Smooth >= FONT_SMOOTH_CLEARTYPE)
         render_clear_type(fi, index, g);
     if (fi->Smooth == FONT_SMOOTH_ALIASED)

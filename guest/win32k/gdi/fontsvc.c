@@ -804,7 +804,7 @@ UCHAR *FontRenderTransformed(FONT_INSTANCE *fi, USHORT index, const XFORM *m, LO
         return nullptr;
     if (a12 == 0 && a11 > 0 && a22 > 0) {
         MimeTtfRenderParams params = {sx * a11, sy * a22, 0, 0, (shear * a11 + a21) / a22,
-                                      fi->SimBold ? (float)W32Max(1, fi->EmPixels / 24) : 0.0f};
+                                      fi->SimBold ? FontBoldPixels(fi->EmPixels) : 0.0f};
         int x0, y0, x1, y1;
         if (!mime_ttf_glyph_box_ex(&fi->Face->Ttf, index, &params, &x0, &y0, &x1, &y1) || x1 <= x0 || y1 <= y0)
             return nullptr;
@@ -906,7 +906,7 @@ ULONG NTAPI NtGdiGetGlyphOutline(HDC hdc, WCHAR ch, UINT format, LPGLYPHMETRICS 
     LONG bx0 = 0, by0 = 0, bx1 = 0, by1 = 0; /* bitmap box, y down. */
     /* without rotation the rasterizer takes the matrix as scales and a shear: oblique = (shear m11 + m21) / m22. */
     MimeTtfRenderParams params = {sx * m11, sy * m22, 0, 0, m22 ? (shear * m11 + m21) / m22 : 0,
-                                  fi->SimBold ? (float)W32Max(1, fi->EmPixels / 24) : 0.0f};
+                                  fi->SimBold ? FontBoldPixels(fi->EmPixels) : 0.0f};
     OUTLINE o;
     BOOLEAN have_outline = outline_load_ex(fi, index, identity && !rotated && !(format & GGO_UNHINTED), &o);
     if (have_outline && o.Pixels) {

@@ -91,6 +91,15 @@ typedef struct FONT_FACE {
 
 extern const MimeAllocator FontAllocator;
 
+/*
+ * measured on windows 11: a simulated bold is a pixel thicker up to 100 pixels to the em and about a fiftieth of the
+ * em above, while the advance is always one pixel more.
+ */
+static inline float FontBoldPixels(LONG em_pixels)
+{
+    return em_pixels <= 100 ? 1.0f : (float)(em_pixels / 50);
+}
+
 FONT_FACE *FontMatchFace(const LOGFONTW *lf);
 BOOLEAN FontLoadFace(FONT_FACE *f);
 /* loads only the asked range from disk when the file is not loaded. tag 0 means the whole face. */
