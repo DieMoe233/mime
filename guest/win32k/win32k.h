@@ -1553,6 +1553,12 @@ const LAYOUT_TABLES *LayoutThreadTables(const W32THREAD *t);
 const LAYOUT_TABLES *LayoutForegroundTables(void);
 HKL LayoutForegroundHandle(void);
 BOOLEAN LayoutTablesOf(W32THREAD *t, HKL handle, BOOL named, const LAYOUT_TABLES **tables);
+UINT LayoutTypingKey(const LAYOUT_TABLES *tables, UINT scan);
+UINT LayoutMapVirtualKey(const LAYOUT_TABLES *tables, UINT code, UINT type);
+SHORT LayoutVkKeyScan(const LAYOUT_TABLES *tables, WCHAR ch);
+const WCHAR *LayoutKeyName(const LAYOUT_TABLES *tables, UINT scan, BOOLEAN extended);
+int LayoutToUnicode(const LAYOUT_TABLES *tables, UINT vk, const UCHAR *state, WCHAR *pending, WCHAR *out, int room,
+                    BOOLEAN keep);
 void LayoutForegroundChanged(void);
 void LayoutThreadDestroyed(W32THREAD *t);
 /* the character a virtual key types with a key state, as ToUnicode of the layout gives it. */

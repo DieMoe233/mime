@@ -1308,7 +1308,18 @@ BOOL NTAPI NtUserTranslateMessage(const MSG *user_msg, UINT flags)
         return TRUE;
     UserEnter();
     W32THREAD *t = W32GetThread();
-    if (t) {
+    const LAYOUT_TABLES *tables = t ? LayoutThreadTables(t) : nullptr;
+    if (tables) {
+        /* a layout with tables types by them: an accent is told as a dead character and waits for its letter. */
+        BOOLEAN sys = m.message == WM_SYSKEYDOWN;
+        WCHAR typed[8];
+        int n = LayoutToUnicode(tables, (UINT)m.wParam & 0xFF, W32InputOwner(t)->KeyState, &t->DeadChar, typed,
+                                RTL_NUMBER_OF(typed), FALSE);
+        if (n < 0)
+            QueuePost(t, m.hwnd, sys ? WM_SYSDEADCHAR : WM_DEADCHAR, typed[0], m.lParam);
+        for (int i = 0; i < n; i++)
+            QueuePost(t, m.hwnd, sys ? WM_SYSCHAR : WM_CHAR, typed[i], m.lParam);
+    } else if (t) {
         const UCHAR *keys = W32InputOwner(t)->KeyState;
         WCHAR ch = control_char((UINT)m.wParam, keys[VK_SHIFT] >> 7, keys[VK_CONTROL] >> 7, keys[VK_MENU] >> 7);
         if (ch)

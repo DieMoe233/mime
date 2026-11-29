@@ -674,3 +674,270 @@ void LayoutThreadDestroyed(W32THREAD *t)
     t->Layout = nullptr;
     layout_release(old);
 }
+
+/* ------------------------------------------------------------------ translation by the tables of a file */
+
+#define DKF_DEAD 0x0001
+
+static const LAYOUT_CHARS *chars_row(const LAYOUT_TABLES *tables, UINT vk)
+{
+    for (ULONG i = 0; i < tables->CharCount; i++)
+        if (tables->Chars[i].Vk == vk)
+            return &tables->Chars[i];
+    return nullptr;
+}
+
+static UINT modification(const LAYOUT_TABLES *tables, UINT bits)
+{
+    return bits <= tables->MaxBits ? tables->ModNumber[bits] : SHFT_INVALID;
+}
+
+/* the virtual key of a scan code, with the flags the table has on it, or 0. */
+static UINT scan_entry(const LAYOUT_TABLES *tables, UINT scan, UINT prefix)
+{
+    if (prefix == 0xE0 || prefix == 0xE1) {
+        const LAYOUT_SCAN *list = prefix == 0xE0 ? tables->E0 : tables->E1;
+        ULONG count = prefix == 0xE0 ? tables->E0Count : tables->E1Count;
+        for (ULONG i = 0; i < count; i++)
+            if (list[i].Vsc == scan)
+                return list[i].Vk;
+        return 0;
+    }
+    return scan < tables->ScanCount ? tables->ScanToVk[scan] : 0;
+}
+
+/*
+ * the virtual key a typing key has under the layout, 0 for the keys the layout leaves alone: the ones with the E0
+ * prefix, the number pad and the keys whose virtual key depends on more than the layout.
+ */
+UINT LayoutTypingKey(const LAYOUT_TABLES *tables, UINT scan)
+{
+    UINT entry = scan_entry(tables, scan, 0);
+    if (!entry || (entry & 0xFF) == 0xFF || (entry & (KBDEXT | KBDMULTIVK | KBDSPECIAL | KBDNUMPAD)))
+        return 0;
+    return entry & 0xFF;
+}
+
+static UINT generic_key(UINT vk)
+{
+    switch (vk) {
+    case VK_LSHIFT:
+    case VK_RSHIFT:
+        return VK_SHIFT;
+    case VK_LCONTROL:
+    case VK_RCONTROL:
+        return VK_CONTROL;
+    case VK_LMENU:
+    case VK_RMENU:
+        return VK_MENU;
+    }
+    return vk;
+}
+
+/* MapVirtualKeyEx, as InternalMapVirtualKeyEx does it over the tables of a layout. */
+UINT LayoutMapVirtualKey(const LAYOUT_TABLES *tables, UINT code, UINT type)
+{
+    static constexpr UCHAR numpad_scan[10] = {0x52, 0x4F, 0x50, 0x51, 0x4B, 0x4C, 0x4D, 0x47, 0x48, 0x49};
+    switch (type) {
+    case MAPVK_VK_TO_VSC:
+    case MAPVK_VK_TO_VSC_EX: {
+        UINT vk = code & 0xFF;
+        if (vk == VK_SHIFT)
+            vk = VK_LSHIFT;
+        else if (vk == VK_CONTROL)
+            vk = VK_LCONTROL;
+        else if (vk == VK_MENU)
+            vk = VK_LMENU;
+        if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9)
+            return numpad_scan[vk - VK_NUMPAD0];
+        if (vk == VK_DECIMAL)
+            return 0x53;
+        for (UINT scan = 0; scan < tables->ScanCount; scan++)
+            if ((tables->ScanToVk[scan] & 0xFF) == vk)
+                return scan;
+        for (ULONG i = 0; i < tables->E0Count; i++)
+            if ((tables->E0[i].Vk & 0xFF) == vk)
+                return type == MAPVK_VK_TO_VSC_EX ? 0xE000 | tables->E0[i].Vsc : tables->E0[i].Vsc;
+        /* a key with the E1 prefix has a scan code only in the wide form. */
+        for (ULONG i = 0; i < tables->E1Count && type == MAPVK_VK_TO_VSC_EX; i++)
+            if ((tables->E1[i].Vk & 0xFF) == vk)
+                return 0xE100 | tables->E1[i].Vsc;
+        return 0;
+    }
+    case MAPVK_VSC_TO_VK:
+    case MAPVK_VSC_TO_VK_EX: {
+        UINT prefix = (code >> 8) & 0xFF;
+        UINT vk = scan_entry(tables, code & 0xFF, prefix == 0xE0 || prefix == 0xE1 ? prefix : 0) & 0xFF;
+        if (vk == 0xFF)
+            return 0;
+        return type == MAPVK_VSC_TO_VK ? generic_key(vk) : vk;
+    }
+    case MAPVK_VK_TO_CHAR: {
+        if (code >= 'A' && code <= 'Z')
+            return code;
+        const LAYOUT_CHARS *row = chars_row(tables, code & 0xFF);
+        if (!row || !row->Count || row->Chars[0] == WCH_LGTR || row->Chars[0] == WCH_NONE)
+            return 0;
+        if (row->Chars[0] == WCH_DEAD)
+            return row + 1 < tables->Chars + tables->CharCount ? 0x80000000u | row[1].Chars[0] : 0;
+        return row->Chars[0];
+    }
+    }
+    W32SetLastError(ERROR_INVALID_PARAMETER);
+    return 0;
+}
+
+/*
+ * VkKeyScanEx, as InternalVkKeyScanEx does it: the first key that types the character, with the modifiers of its
+ * column. a key that types it with ctrl, or with ctrl and shift, only counts when no other does, and a control
+ * character no key lists is ctrl with its letter. -1 when nothing types it.
+ */
+SHORT LayoutVkKeyScan(const LAYOUT_TABLES *tables, WCHAR ch)
+{
+    UINT ctrl_column = tables->MaxBits >= 2 ? tables->ModNumber[KBDCTRL] : SHFT_INVALID;
+    UINT ctrl_shift_column = tables->MaxBits >= 3 ? tables->ModNumber[KBDCTRL | KBDSHIFT] : SHFT_INVALID;
+    SHORT with_ctrl = 0, with_ctrl_shift = 0;
+    for (ULONG i = 0; i < tables->CharCount; i++) {
+        const LAYOUT_CHARS *row = &tables->Chars[i];
+        for (UINT column = 0; column < row->Count; column++) {
+            if (row->Chars[column] != ch)
+                continue;
+            /* the row under a dead key holds its accents: the key is the row above. */
+            UINT vk = row->Vk == 0xFF && i ? row[-1].Vk : row->Vk;
+            if (column == ctrl_column) {
+                if (!with_ctrl)
+                    with_ctrl = (SHORT)(vk | 0x200);
+                continue;
+            }
+            if (column == ctrl_shift_column) {
+                if (!with_ctrl_shift)
+                    with_ctrl_shift = (SHORT)(vk | 0x300);
+                continue;
+            }
+            for (UINT bits = 0; bits <= tables->MaxBits; bits++)
+                if (tables->ModNumber[bits] == column)
+                    return (SHORT)(vk | (bits << 8));
+            return -1;
+        }
+    }
+    if (with_ctrl)
+        return with_ctrl;
+    if (with_ctrl_shift)
+        return with_ctrl_shift;
+    return ch < 0x20 ? (SHORT)((ch + 0x40) | 0x200) : -1;
+}
+
+const WCHAR *LayoutKeyName(const LAYOUT_TABLES *tables, UINT scan, BOOLEAN extended)
+{
+    const LAYOUT_NAME *names = extended ? tables->Extended : tables->Names;
+    ULONG count = extended ? tables->ExtendedCount : tables->NameCount;
+    for (ULONG i = 0; i < count; i++)
+        if (names[i].Scan == scan)
+            return names[i].Text;
+    return nullptr;
+}
+
+/* an accent and the character typed after it: what the two make, and whether that is an accent again. */
+static BOOLEAN compose(const LAYOUT_TABLES *tables, WCHAR accent, WCHAR ch, WCHAR *composed, BOOLEAN *dead)
+{
+    ULONG both = MAKELONG(ch, accent);
+    for (ULONG i = 0; i < tables->DeadCount; i++)
+        if (tables->Dead[i].Both == both) {
+            *composed = tables->Dead[i].Composed;
+            *dead = (tables->Dead[i].Flags & DKF_DEAD) != 0;
+            return TRUE;
+        }
+    return FALSE;
+}
+
+/*
+ * ToUnicode over the tables of a layout, as xxxInternalToUnicode does it: the modifiers that are down choose a
+ * column, caps lock and the kana lock change it for the keys that say so, and an accent waits in *pending for the
+ * character it goes on. the count of characters is the answer, -1 for an accent that now waits.
+ */
+int LayoutToUnicode(const LAYOUT_TABLES *tables, UINT vk, const UCHAR *state, WCHAR *pending, WCHAR *out, int room,
+                    BOOLEAN keep)
+{
+    static const UCHAR none[256];
+    if (!state)
+        state = none;
+    if (room <= 0)
+        return 0;
+    UINT bits = 0;
+    for (ULONG i = 0; i < tables->BitCount; i++)
+        if (state[tables->Bits[i].Vk] & 0x80)
+            bits |= tables->Bits[i].ModBits;
+    BOOLEAN caps = (state[VK_CAPITAL] & 1) != 0;
+    const LAYOUT_CHARS *row = chars_row(tables, vk);
+    const LAYOUT_CHARS *end = tables->Chars + tables->CharCount;
+    WCHAR ch = WCH_NONE;
+    UINT column = SHFT_INVALID;
+    if (row) {
+        if ((row->Attributes & CAPLOK) && !(bits & ~KBDSHIFT) && caps)
+            bits ^= KBDSHIFT;
+        else if ((row->Attributes & CAPLOKALTGR) && (bits & (KBDALT | KBDCTRL)) == (KBDALT | KBDCTRL) && caps)
+            bits ^= KBDSHIFT;
+        if ((row->Attributes & SGCAPS) && !(bits & ~KBDSHIFT) && caps && row + 1 < end)
+            row++;
+        if ((row->Attributes & KANALOK) && (state[VK_KANA] & 1))
+            bits |= KBDKANA;
+        column = modification(tables, bits);
+        /* alt alone is the menu's: the key types what it types without it. */
+        if (column == SHFT_INVALID && (bits & KBDALT) && !(bits & KBDCTRL))
+            column = modification(tables, bits & ~KBDALT);
+        if (column != SHFT_INVALID && column < row->Count)
+            ch = row->Chars[column];
+    }
+    if (ch == WCH_NONE) {
+        /* ctrl with a letter is its control character, whatever the tables list. */
+        if ((bits == KBDCTRL || bits == (KBDCTRL | KBDSHIFT)) && vk >= 'A' && vk <= 'Z') {
+            out[0] = (WCHAR)(vk & 0x1F);
+            return 1;
+        }
+        return 0;
+    }
+    if (ch == WCH_LGTR) {
+        for (ULONG i = 0; i < tables->LigatureCount; i++) {
+            const LAYOUT_LIGATURE *ligature = &tables->Ligatures[i];
+            if (ligature->Vk != vk || ligature->Modification != column)
+                continue;
+            int count = 0;
+            while (count < (int)RTL_NUMBER_OF(ligature->Chars) && count < room && ligature->Chars[count] != WCH_NONE)
+                out[count] = ligature->Chars[count], count++;
+            return count;
+        }
+        return 0;
+    }
+    BOOLEAN dead = FALSE;
+    if (ch == WCH_DEAD) {
+        if (row + 1 >= end || column >= row[1].Count)
+            return 0;
+        ch = row[1].Chars[column];
+        dead = TRUE;
+    }
+    WCHAR accent = *pending;
+    if (accent) {
+        WCHAR composed;
+        BOOLEAN again = FALSE;
+        if (!keep)
+            *pending = 0;
+        if (compose(tables, accent, ch, &composed, &again)) {
+            ch = composed;
+            dead = again;
+        } else if (!dead) {
+            /* nothing the two make: the accent comes out as it is, then the character, a space left out. */
+            out[0] = accent;
+            if (ch == L' ' || room < 2)
+                return 1;
+            out[1] = ch;
+            return 2;
+        }
+    }
+    out[0] = ch;
+    if (dead) {
+        if (!keep)
+            *pending = ch;
+        return -1;
+    }
+    return 1;
+}

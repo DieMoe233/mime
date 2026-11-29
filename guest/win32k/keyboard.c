@@ -348,6 +348,11 @@ static UINT scan_to_vk(UINT scan, BOOLEAN distinguish)
 /* the character a key produces for a keyboard state, or 0. */
 WCHAR KeyboardChar(UINT vk, const BYTE *state)
 {
+    const LAYOUT_TABLES *tables = LayoutThreadTables(W32GetThread());
+    if (tables) {
+        WCHAR out[4], pending = 0;
+        return LayoutToUnicode(tables, vk, state, &pending, out, RTL_NUMBER_OF(out), TRUE) > 0 ? out[0] : 0;
+    }
     BOOLEAN shift = state && (state[VK_SHIFT] & 0x80);
     BOOLEAN ctrl = state && (state[VK_CONTROL] & 0x80);
     BOOLEAN alt = state && (state[VK_MENU] & 0x80);
@@ -442,13 +447,17 @@ static UINT map_virtual_key(UINT code, UINT type)
     return 0;
 }
 
-/* MapVirtualKey passes no layout and MapVirtualKeyEx one with use_layout set: there is one layout here, the host's. */
+/*
+ * MapVirtualKey passes no layout and MapVirtualKeyEx one with use_layout set. the layout of the thread, or the one
+ * named, answers from its tables, and the one of the host from what the host gave. a handle no layout has is 0.
+ */
 UINT NTAPI NtUserMapVirtualKeyEx(UINT code, UINT type, HKL layout, BOOL use_layout)
 {
-    (void)layout;
-    (void)use_layout;
     UserEnter();
-    UINT r = map_virtual_key(code, type);
+    const LAYOUT_TABLES *tables;
+    UINT r = 0;
+    if (LayoutTablesOf(W32GetThread(), layout, use_layout, &tables))
+        r = tables ? LayoutMapVirtualKey(tables, code, type) : map_virtual_key(code, type);
     UserLeave();
     return r;
 }
@@ -456,15 +465,35 @@ UINT NTAPI NtUserMapVirtualKeyEx(UINT code, UINT type, HKL layout, BOOL use_layo
 int NTAPI NtUserToUnicodeEx(UINT vk, UINT scan, const BYTE *user_state, LPWSTR user_buffer, int count, UINT flags,
                             HKL layout)
 {
-    (void)flags;
-    (void)layout;
     BYTE state[256];
     /* bit 15 of the scan code marks a key release, which produces nothing. */
     if ((scan & 0x8000) || !user_buffer || count <= 0)
         return 0;
     if (user_state && !NT_SUCCESS(MimeCopyFromUser(state, user_state, sizeof(state))))
         return 0;
+    /* the packet key carries its character in the high word of the key. */
+    if ((vk & 0xFF) == VK_PACKET) {
+        WCHAR packet = (WCHAR)HIWORD(vk);
+        return NT_SUCCESS(MimeCopyToUser(user_buffer, &packet, sizeof(packet))) ? 1 : 0;
+    }
     UserEnter();
+    W32THREAD *t = W32GetThread();
+    const LAYOUT_TABLES *tables;
+    /* ToUnicode names no layout and passes none: the one of the thread translates. */
+    if (!LayoutTablesOf(t, layout, layout != nullptr, &tables)) {
+        UserLeave();
+        return 0;
+    }
+    if (tables) {
+        /* bit 2 of the flags leaves the accent that waits as it is. */
+        WCHAR typed[8], none = 0;
+        int n = LayoutToUnicode(tables, vk & 0xFF, user_state ? state : nullptr, t ? &t->DeadChar : &none, typed,
+                                min(count, (int)RTL_NUMBER_OF(typed)), (flags & 4) != 0);
+        UserLeave();
+        if (n && !NT_SUCCESS(MimeCopyToUser(user_buffer, typed, (SIZE_T)(n < 0 ? 1 : n) * sizeof(WCHAR))))
+            return 0;
+        return n;
+    }
     WCHAR out[2] = {KeyboardChar(vk & 0xFF, user_state ? state : nullptr), 0};
     UserLeave();
     if (!out[0] || !NT_SUCCESS(MimeCopyToUser(user_buffer, out, (count > 1 ? 2 : 1) * sizeof(WCHAR))))
@@ -474,10 +503,15 @@ int NTAPI NtUserToUnicodeEx(UINT vk, UINT scan, const BYTE *user_state, LPWSTR u
 
 DWORD NTAPI NtUserVkKeyScanEx(WCHAR ch, HKL layout, BOOL use_layout)
 {
-    (void)layout;
-    (void)use_layout;
     UserEnter();
     SHORT r = -1;
+    const LAYOUT_TABLES *tables;
+    if (!LayoutTablesOf(W32GetThread(), layout, use_layout, &tables) || tables) {
+        if (tables)
+            r = LayoutVkKeyScan(tables, ch);
+        UserLeave();
+        return (DWORD)(LONG)r;
+    }
     const MimeKeyboardLayout *l = host_layout();
     if (l && ch >= 0x20) {
         static const SHORT SHIFTS[3] = {0, 0x100, 0x600};
@@ -524,11 +558,22 @@ DWORD NTAPI NtUserGetKeyNameText(LONG lparam, LPWSTR user_buffer, int size)
     WCHAR single[2] = {0, 0};
     const KEY_NAME *table = ext ? g_key_names_ext : g_key_names;
     ULONG count = ext ? RTL_NUMBER_OF(g_key_names_ext) : RTL_NUMBER_OF(g_key_names);
-    for (ULONG i = 0; i < count && !name; i++)
+    UserEnter();
+    const LAYOUT_TABLES *tables = LayoutThreadTables(W32GetThread());
+    if (tables) {
+        /* the names of the layout of the thread, and for a key with none the character it types. */
+        name = LayoutKeyName(tables, scan, ext);
+        UINT ch = name ? 0 : LayoutMapVirtualKey(tables, LayoutMapVirtualKey(tables, scan, MAPVK_VSC_TO_VK),
+                                                 MAPVK_VK_TO_CHAR);
+        if (ch & 0xFFFF) {
+            single[0] = upper_char((WCHAR)ch);
+            name = single;
+        }
+    }
+    for (ULONG i = 0; i < count && !name && !tables; i++)
         if (table[i].Scan == scan)
             name = table[i].Name;
-    UserEnter();
-    if (!name && !ext) {
+    if (!name && !ext && !tables) {
         UINT ch = map_virtual_key(scan_to_vk(scan, FALSE), MAPVK_VK_TO_CHAR);
         if (ch) {
             single[0] = upper_char((WCHAR)ch);

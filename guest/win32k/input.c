@@ -1377,10 +1377,25 @@ static LPARAM key_lparam(const MimeInputEvent *ev, BOOLEAN alt)
 static BOOLEAN translate_key(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND filter, UINT min, UINT max,
                              BOOLEAN remove, BOOLEAN *consumed)
 {
-    const MimeInputEvent *ev = &qm->Input;
+    MimeInputEvent event = qm->Input;
+    const MimeInputEvent *ev = &event;
     W32THREAD *owner = foreign_focus_thread(t);
     WND *target = WndLookup(owner ? owner->Focus : t->Focus);
     BOOLEAN to_active = FALSE;
+    /*
+     * a thread whose layout has tables reads the keyboard by them: a typing key has the virtual key of the layout,
+     * and the characters the host typed for the press are not its own, TranslateMessage makes them.
+     */
+    const LAYOUT_TABLES *tables = LayoutThreadTables(owner ? owner : t);
+    if (tables && ev->type == MIME_INPUT_CHAR && (ev->flags & CHAR_OF_KEY)) {
+        *consumed = remove;
+        return FALSE;
+    }
+    if (tables && ev->type != MIME_INPUT_CHAR && !(ev->flags & KEY_INJECTED) && !(ev->scancode & 0x100)) {
+        UINT vk = LayoutTypingKey(tables, ev->scancode & 0xFF);
+        if (vk)
+            event.vk = vk;
+    }
     if (!target) {
         target = WndLookup(t->Active);
         to_active = TRUE;
