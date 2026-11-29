@@ -666,6 +666,9 @@ static NTSTATUS key_parse(PVOID object, PVOID type, ULONG attributes, PUNICODE_S
             status = SeCheckAccess(sd, key_mapping(), ctx->Access & ~(ACCESS_MASK)(KEY_WOW64_64KEY_ | KEY_WOW64_32KEY_), 0,
                                    (ctx->Options & REG_OPTION_BACKUP_RESTORE_) ? SE_ACCESS_BACKUP_INTENT : 0, &ctx->Granted);
             SeSdDereference(sd);
+            /* a key asked for its system list without the security privilege is denied, not refused the privilege. */
+            if (status == STATUS_PRIVILEGE_NOT_HELD)
+                status = STATUS_ACCESS_DENIED;
         }
         if (NT_SUCCESS(status))
             ctx->Checked = TRUE;
