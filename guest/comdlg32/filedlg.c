@@ -74,6 +74,7 @@ typedef struct _FD_CONTROL {
     int State;
     BOOL Checked;
     DWORD Selected;
+    BOOL HasSelection;
     BOOL Prominent;
     struct _FD_ITEM {
         struct _FD_ITEM *Next;
@@ -113,8 +114,10 @@ struct _FILEDLG {
     HFONT Font;
     int UnitX, UnitY;
     BOOL Showing;
-    BOOL Closed;
-    HRESULT Result;
+    /* Close asked for an end with CloseResult, and Closed says the dialog ended for it. */
+    BOOL ClosePending, Closed;
+    HRESULT Result, CloseResult;
+    BOOL GroupOpen, HasProminent, HasOpenDrop;
     DWORD ThreadId;
 
     WCHAR Folder[MAX_PATH];
@@ -519,12 +522,32 @@ void FdFreePaths(LPWSTR *paths, UINT count)
     fd_free(paths);
 }
 
+/*
+ * windows only notes the request and its result. the dialog looks at the note when it has laid itself out after a
+ * change it tells its listeners of: the first folder, a folder, a selection or a type. so a Close before Show or from a
+ * listener ends the dialog with the result, and one from another thread waits for the next such change; a dialog the
+ * user cancels first answers the cancel.
+ */
 void FdClose(FILEDLG *dialog, HRESULT result)
 {
-    dialog->Result = result;
-    dialog->Closed = TRUE;
+    dialog->CloseResult = result;
+    dialog->ClosePending = TRUE;
+}
+
+void FdEnd(FILEDLG *dialog, HRESULT result)
+{
+    dialog->CloseResult = result;
+    dialog->ClosePending = FALSE;
     if (dialog->Hwnd)
         PostMessageW(dialog->Hwnd, WM_FD_CLOSE, 0, 0);
+}
+
+static void look_for_close(FILEDLG *dialog)
+{
+    if (dialog->ClosePending && dialog->Hwnd) {
+        dialog->ClosePending = FALSE;
+        PostMessageW(dialog->Hwnd, WM_FD_CLOSE, 0, 0);
+    }
 }
 
 /* ------------------------------------------------------------------ file system helpers */
@@ -1685,6 +1708,7 @@ static BOOL navigate(FILEDLG *dialog, LPCWSTR where, BOOL record, BOOL sync_tree
     dialog->Navigating = FALSE;
     if (dialog->Events.FolderChange)
         dialog->Events.FolderChange(dialog, dialog->Context);
+    look_for_close(dialog);
     return TRUE;
 }
 
@@ -2173,8 +2197,11 @@ static void create_control_windows(FILEDLG *dialog, FD_CONTROL *control)
         SendMessageW(control->Window, BM_SETCHECK, control->Checked ? BST_CHECKED : BST_UNCHECKED, 0);
         break;
     case FDC_BUTTON:
+    case FDC_MENU:
         control->Window = make_child(dialog, L"Button", control->Text ? control->Text : L"",
                                      BS_PUSHBUTTON | WS_TABSTOP, 0, id);
+        break;
+    case FDC_OPENDROP:
         break;
     case FDC_COMBO:
         control->Label = make_child(dialog, L"Static", control->Text ? control->Text : L"", SS_LEFT | SS_NOPREFIX, 0, -1);
@@ -2182,7 +2209,7 @@ static void create_control_windows(FILEDLG *dialog, FD_CONTROL *control)
         for (struct _FD_ITEM *item = control->Items; item; item = item->Next) {
             int at = (int)SendMessageW(control->Window, CB_ADDSTRING, 0, (LPARAM)(item->Text ? item->Text : L""));
             SendMessageW(control->Window, CB_SETITEMDATA, at, item->Id);
-            if (item->Id == control->Selected)
+            if (control->HasSelection && item->Id == control->Selected)
                 SendMessageW(control->Window, CB_SETCURSEL, at, 0);
         }
         break;
@@ -2192,7 +2219,7 @@ static void create_control_windows(FILEDLG *dialog, FD_CONTROL *control)
         for (struct _FD_ITEM *item = control->Items; item; item = item->Next, n++) {
             item->Window = make_child(dialog, L"Button", item->Text ? item->Text : L"",
                                       BS_AUTORADIOBUTTON | WS_TABSTOP | (n ? 0 : WS_GROUP), 0, id + 1 + n);
-            if (item->Id == control->Selected)
+            if (control->HasSelection && item->Id == control->Selected)
                 SendMessageW(item->Window, BM_SETCHECK, BST_CHECKED, 0);
         }
         break;
@@ -2231,10 +2258,30 @@ static void apply_control_state(FD_CONTROL *control)
     }
 }
 
+/*
+ * what the customize calls answer, measured on windows 11: a control that is not there is E_INVALIDARG, as is an item
+ * that is not; an identifier or a single thing used twice is E_UNEXPECTED; items asked of a control that holds none are
+ * E_NOINTERFACE; the check and edit calls on another kind of control are E_NOTIMPL.
+ */
+static BOOL holds_items(const FD_CONTROL *control)
+{
+    return control->Kind == FDC_COMBO || control->Kind == FDC_RADIO || control->Kind == FDC_MENU ||
+           control->Kind == FDC_OPENDROP;
+}
+
+static HRESULT item_holder(FILEDLG *dialog, DWORD id, FD_CONTROL **control)
+{
+    *control = find_control(dialog, id);
+    if (!*control)
+        return E_INVALIDARG;
+    return holds_items(*control) ? S_OK : E_NOINTERFACE;
+}
+
 HRESULT FdAddControl(FILEDLG *dialog, FD_CONTROL_KIND kind, DWORD id, LPCWSTR text)
 {
-    if (find_control(dialog, id))
-        return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+    if (find_control(dialog, id) || (kind == FDC_GROUP && dialog->GroupOpen) ||
+        (kind == FDC_OPENDROP && dialog->HasOpenDrop))
+        return E_UNEXPECTED;
     FD_CONTROL *control = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*control));
     if (!control)
         return E_OUTOFMEMORY;
@@ -2245,8 +2292,10 @@ HRESULT FdAddControl(FILEDLG *dialog, FD_CONTROL_KIND kind, DWORD id, LPCWSTR te
         fd_free(control);
         return E_OUTOFMEMORY;
     }
-    if (kind == FDC_CHECK && text)
-        control->Checked = FALSE;
+    if (kind == FDC_GROUP)
+        dialog->GroupOpen = TRUE;
+    if (kind == FDC_OPENDROP)
+        dialog->HasOpenDrop = TRUE;
     FD_CONTROL **tail = &dialog->Controls;
     while (*tail)
         tail = &(*tail)->Next;
@@ -2259,13 +2308,34 @@ HRESULT FdAddControl(FILEDLG *dialog, FD_CONTROL_KIND kind, DWORD id, LPCWSTR te
     return S_OK;
 }
 
-HRESULT FdAddControlItem(FILEDLG *dialog, DWORD id, DWORD item_id, LPCWSTR text)
+HRESULT FdEndGroup(FILEDLG *dialog)
+{
+    if (!dialog->GroupOpen)
+        return E_UNEXPECTED;
+    dialog->GroupOpen = FALSE;
+    return S_OK;
+}
+
+/* one control may stand beside the buttons, which this dialog does not do: it stays in the column. */
+HRESULT FdMakeProminent(FILEDLG *dialog, DWORD id)
 {
     FD_CONTROL *control = find_control(dialog, id);
-    if (!control || (control->Kind != FDC_COMBO && control->Kind != FDC_RADIO))
-        return E_FAIL;
+    if (!control)
+        return E_INVALIDARG;
+    if (dialog->HasProminent)
+        return E_UNEXPECTED;
+    dialog->HasProminent = control->Prominent = TRUE;
+    return S_OK;
+}
+
+HRESULT FdAddControlItem(FILEDLG *dialog, DWORD id, DWORD item_id, LPCWSTR text)
+{
+    FD_CONTROL *control;
+    HRESULT hr = item_holder(dialog, id, &control);
+    if (FAILED(hr))
+        return hr;
     if (find_item(control, item_id))
-        return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+        return E_INVALIDARG;
     struct _FD_ITEM *item = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*item));
     if (!item)
         return E_OUTOFMEMORY;
@@ -2279,13 +2349,9 @@ HRESULT FdAddControlItem(FILEDLG *dialog, DWORD id, DWORD item_id, LPCWSTR text)
     while (*tail)
         tail = &(*tail)->Next;
     *tail = item;
-    if (dialog->Hwnd && control->Window) {
-        if (control->Kind == FDC_COMBO) {
-            int at = (int)SendMessageW(control->Window, CB_ADDSTRING, 0, (LPARAM)(text ? text : L""));
-            SendMessageW(control->Window, CB_SETITEMDATA, at, item_id);
-            if (SendMessageW(control->Window, CB_GETCURSEL, 0, 0) == CB_ERR)
-                SendMessageW(control->Window, CB_SETCURSEL, at, 0);
-        }
+    if (dialog->Hwnd && control->Window && control->Kind == FDC_COMBO) {
+        int at = (int)SendMessageW(control->Window, CB_ADDSTRING, 0, (LPARAM)(text ? text : L""));
+        SendMessageW(control->Window, CB_SETITEMDATA, at, item_id);
     }
     if (dialog->Hwnd && control->Kind == FDC_RADIO) {
         int n = 0, id_base = control_command_id(dialog, control);
@@ -2298,88 +2364,128 @@ HRESULT FdAddControlItem(FILEDLG *dialog, DWORD id, DWORD item_id, LPCWSTR text)
     return S_OK;
 }
 
-HRESULT FdRemoveControlItem(FILEDLG *dialog, DWORD id, DWORD item_id, BOOL all)
+static int combo_row(FD_CONTROL *control, DWORD item_id)
 {
-    FD_CONTROL *control = find_control(dialog, id);
-    if (!control)
-        return E_FAIL;
-    for (struct _FD_ITEM **p = &control->Items; *p;) {
-        struct _FD_ITEM *item = *p;
-        if (!all && item->Id != item_id) {
-            p = &item->Next;
-            continue;
-        }
-        *p = item->Next;
-        if (control->Kind == FDC_COMBO && control->Window) {
-            int count = (int)SendMessageW(control->Window, CB_GETCOUNT, 0, 0);
-            for (int i = 0; i < count; i++)
-                if ((DWORD)SendMessageW(control->Window, CB_GETITEMDATA, i, 0) == item->Id) {
-                    SendMessageW(control->Window, CB_DELETESTRING, i, 0);
-                    break;
-                }
-        }
-        if (item->Window)
-            DestroyWindow(item->Window);
-        fd_free(item->Text);
-        fd_free(item);
-        if (!all)
-            break;
-    }
+    int count = control->Window ? (int)SendMessageW(control->Window, CB_GETCOUNT, 0, 0) : 0;
+    for (int i = 0; i < count; i++)
+        if ((DWORD)SendMessageW(control->Window, CB_GETITEMDATA, i, 0) == item_id)
+            return i;
+    return -1;
+}
+
+HRESULT FdRemoveControlItem(FILEDLG *dialog, DWORD id, DWORD item_id)
+{
+    FD_CONTROL *control;
+    HRESULT hr = item_holder(dialog, id, &control);
+    if (FAILED(hr))
+        return hr;
+    struct _FD_ITEM **p = &control->Items;
+    while (*p && (*p)->Id != item_id)
+        p = &(*p)->Next;
+    struct _FD_ITEM *item = *p;
+    if (!item)
+        return E_INVALIDARG;
+    *p = item->Next;
+    if (control->Kind == FDC_COMBO && combo_row(control, item_id) >= 0)
+        SendMessageW(control->Window, CB_DELETESTRING, combo_row(control, item_id), 0);
+    if (control->HasSelection && control->Selected == item_id)
+        control->HasSelection = FALSE;
+    if (item->Window)
+        DestroyWindow(item->Window);
+    fd_free(item->Text);
+    fd_free(item);
     if (dialog->Hwnd)
         SendMessageW(dialog->Hwnd, WM_SIZE, SIZE_RESTORED, 0);
     return S_OK;
 }
 
-HRESULT FdSetControlText(FILEDLG *dialog, DWORD id, DWORD item_id, LPCWSTR text, BOOL label)
+/* the items of a combo box keep the text they were added with, windows has no such call for them. */
+HRESULT FdSetControlItemText(FILEDLG *dialog, DWORD id, DWORD item_id, LPCWSTR text)
+{
+    FD_CONTROL *control;
+    HRESULT hr = item_holder(dialog, id, &control);
+    if (FAILED(hr))
+        return hr;
+    if (control->Kind == FDC_COMBO)
+        return E_NOTIMPL;
+    struct _FD_ITEM *item = find_item(control, item_id);
+    if (!item || !text)
+        return E_INVALIDARG;
+    hr = set_text(&item->Text, text);
+    if (item->Window)
+        SetWindowTextW(item->Window, text);
+    return hr;
+}
+
+HRESULT FdGetControlItemState(FILEDLG *dialog, DWORD id, DWORD item_id, int *state)
+{
+    FD_CONTROL *control;
+    HRESULT hr = item_holder(dialog, id, &control);
+    if (FAILED(hr))
+        return hr;
+    struct _FD_ITEM *item = find_item(control, item_id);
+    if (!item)
+        return E_INVALIDARG;
+    *state = item->State;
+    return S_OK;
+}
+
+HRESULT FdSetControlItemState(FILEDLG *dialog, DWORD id, DWORD item_id, int state)
+{
+    FD_CONTROL *control;
+    HRESULT hr = item_holder(dialog, id, &control);
+    if (FAILED(hr))
+        return hr;
+    struct _FD_ITEM *item = find_item(control, item_id);
+    if (!item)
+        return E_INVALIDARG;
+    item->State = state;
+    apply_control_state(control);
+    if (dialog->Hwnd)
+        SendMessageW(dialog->Hwnd, WM_SIZE, SIZE_RESTORED, 0);
+    return S_OK;
+}
+
+HRESULT FdSetControlLabel(FILEDLG *dialog, DWORD id, LPCWSTR text)
 {
     FD_CONTROL *control = find_control(dialog, id);
-    if (!control)
-        return E_FAIL;
-    if (!label && control->Kind == FDC_EDIT) {
-        HRESULT hr = set_text(&control->Content, text);
-        if (control->Window)
-            SetWindowTextW(control->Window, text ? text : L"");
-        return hr;
-    }
-    if (!label) {
-        struct _FD_ITEM *item = find_item(control, item_id);
-        if (!item)
-            return E_FAIL;
-        set_text(&item->Text, text);
-        if (item->Window)
-            SetWindowTextW(item->Window, text ? text : L"");
-        if (control->Kind == FDC_COMBO && control->Window) {
-            int count = (int)SendMessageW(control->Window, CB_GETCOUNT, 0, 0);
-            for (int i = 0; i < count; i++)
-                if ((DWORD)SendMessageW(control->Window, CB_GETITEMDATA, i, 0) == item_id) {
-                    int selected = (int)SendMessageW(control->Window, CB_GETCURSEL, 0, 0);
-                    SendMessageW(control->Window, CB_DELETESTRING, i, 0);
-                    SendMessageW(control->Window, CB_INSERTSTRING, i, (LPARAM)(text ? text : L""));
-                    SendMessageW(control->Window, CB_SETITEMDATA, i, item_id);
-                    SendMessageW(control->Window, CB_SETCURSEL, selected, 0);
-                    break;
-                }
-        }
-        return S_OK;
-    }
+    if (!control || !text)
+        return E_INVALIDARG;
+    if (control->Kind == FDC_OPENDROP)
+        return E_NOTIMPL;
     HRESULT hr = set_text(&control->Text, text);
     if (control->Kind == FDC_COMBO || control->Kind == FDC_RADIO || control->Kind == FDC_EDIT) {
         if (control->Label)
-            SetWindowTextW(control->Label, text ? text : L"");
+            SetWindowTextW(control->Label, text);
     } else if (control->Window && control->Kind != FDC_SEPARATOR) {
-        SetWindowTextW(control->Window, text ? text : L"");
+        SetWindowTextW(control->Window, text);
     }
     if (dialog->Hwnd)
         SendMessageW(dialog->Hwnd, WM_SIZE, SIZE_RESTORED, 0);
     return hr;
 }
 
+HRESULT FdSetEditText(FILEDLG *dialog, DWORD id, LPCWSTR text)
+{
+    FD_CONTROL *control = find_control(dialog, id);
+    if (!control || !text)
+        return E_INVALIDARG;
+    if (control->Kind != FDC_EDIT)
+        return E_NOTIMPL;
+    HRESULT hr = set_text(&control->Content, text);
+    if (control->Window)
+        SetWindowTextW(control->Window, text);
+    return hr;
+}
+
 HRESULT FdGetControlText(FILEDLG *dialog, DWORD id, LPWSTR *text)
 {
     FD_CONTROL *control = find_control(dialog, id);
+    if (!control)
+        return E_INVALIDARG;
+    if (control->Kind != FDC_EDIT)
+        return E_NOTIMPL;
     *text = nullptr;
-    if (!control || control->Kind != FDC_EDIT)
-        return E_FAIL;
     if (control->Window) {
         int length = GetWindowTextLengthW(control->Window);
         WCHAR *buffer = HeapAlloc(GetProcessHeap(), 0, ((SIZE_T)length + 1) * sizeof(WCHAR));
@@ -2396,7 +2502,9 @@ HRESULT FdSetControlState(FILEDLG *dialog, DWORD id, int state)
 {
     FD_CONTROL *control = find_control(dialog, id);
     if (!control)
-        return E_FAIL;
+        return E_INVALIDARG;
+    if (control->Kind == FDC_OPENDROP)
+        return E_NOTIMPL;
     control->State = state;
     apply_control_state(control);
     if (dialog->Hwnd)
@@ -2408,7 +2516,9 @@ HRESULT FdGetControlState(FILEDLG *dialog, DWORD id, int *state)
 {
     FD_CONTROL *control = find_control(dialog, id);
     if (!control)
-        return E_FAIL;
+        return E_INVALIDARG;
+    if (control->Kind == FDC_OPENDROP)
+        return E_NOTIMPL;
     *state = control->State;
     return S_OK;
 }
@@ -2416,8 +2526,10 @@ HRESULT FdGetControlState(FILEDLG *dialog, DWORD id, int *state)
 HRESULT FdSetControlChecked(FILEDLG *dialog, DWORD id, BOOL checked)
 {
     FD_CONTROL *control = find_control(dialog, id);
-    if (!control || control->Kind != FDC_CHECK)
-        return E_FAIL;
+    if (!control)
+        return E_INVALIDARG;
+    if (control->Kind != FDC_CHECK)
+        return E_NOTIMPL;
     control->Checked = checked;
     if (control->Window)
         SendMessageW(control->Window, BM_SETCHECK, checked ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -2427,26 +2539,31 @@ HRESULT FdSetControlChecked(FILEDLG *dialog, DWORD id, BOOL checked)
 HRESULT FdGetControlChecked(FILEDLG *dialog, DWORD id, BOOL *checked)
 {
     FD_CONTROL *control = find_control(dialog, id);
-    if (!control || control->Kind != FDC_CHECK)
-        return E_FAIL;
+    if (!control)
+        return E_INVALIDARG;
+    if (control->Kind != FDC_CHECK)
+        return E_NOTIMPL;
     if (control->Window)
         control->Checked = SendMessageW(control->Window, BM_GETCHECK, 0, 0) == BST_CHECKED;
     *checked = control->Checked;
     return S_OK;
 }
 
+/* a menu and the drop down of the Open button have no selected item. */
 HRESULT FdSetControlSelection(FILEDLG *dialog, DWORD id, DWORD item_id)
 {
-    FD_CONTROL *control = find_control(dialog, id);
-    if (!control || (control->Kind != FDC_COMBO && control->Kind != FDC_RADIO) || !find_item(control, item_id))
-        return E_FAIL;
+    FD_CONTROL *control;
+    HRESULT hr = item_holder(dialog, id, &control);
+    if (FAILED(hr))
+        return hr;
+    if (control->Kind != FDC_COMBO && control->Kind != FDC_RADIO)
+        return E_NOTIMPL;
+    if (!find_item(control, item_id))
+        return E_INVALIDARG;
     control->Selected = item_id;
-    if (control->Kind == FDC_COMBO && control->Window) {
-        int count = (int)SendMessageW(control->Window, CB_GETCOUNT, 0, 0);
-        for (int i = 0; i < count; i++)
-            if ((DWORD)SendMessageW(control->Window, CB_GETITEMDATA, i, 0) == item_id)
-                SendMessageW(control->Window, CB_SETCURSEL, i, 0);
-    }
+    control->HasSelection = TRUE;
+    if (control->Kind == FDC_COMBO && combo_row(control, item_id) >= 0)
+        SendMessageW(control->Window, CB_SETCURSEL, combo_row(control, item_id), 0);
     if (control->Kind == FDC_RADIO)
         for (struct _FD_ITEM *item = control->Items; item; item = item->Next)
             if (item->Window)
@@ -2454,20 +2571,37 @@ HRESULT FdSetControlSelection(FILEDLG *dialog, DWORD id, DWORD item_id)
     return S_OK;
 }
 
+/*
+ * nothing is selected until the program or the user selects, and then the call fails and leaves the answer alone. the
+ * drop down of the Open button answers its first item, the one the button does.
+ */
 HRESULT FdGetControlSelection(FILEDLG *dialog, DWORD id, DWORD *item_id)
 {
-    FD_CONTROL *control = find_control(dialog, id);
-    if (!control || (control->Kind != FDC_COMBO && control->Kind != FDC_RADIO))
-        return E_FAIL;
+    FD_CONTROL *control;
+    HRESULT hr = item_holder(dialog, id, &control);
+    if (FAILED(hr))
+        return hr;
+    if (control->Kind == FDC_OPENDROP && control->Items) {
+        *item_id = control->Items->Id;
+        return S_OK;
+    }
+    if (control->Kind != FDC_COMBO && control->Kind != FDC_RADIO)
+        return control->Kind == FDC_OPENDROP ? E_FAIL : E_NOTIMPL;
     if (control->Kind == FDC_COMBO && control->Window) {
         int at = (int)SendMessageW(control->Window, CB_GETCURSEL, 0, 0);
-        if (at != CB_ERR)
+        if (at != CB_ERR) {
             control->Selected = (DWORD)SendMessageW(control->Window, CB_GETITEMDATA, at, 0);
+            control->HasSelection = TRUE;
+        }
     }
     if (control->Kind == FDC_RADIO)
         for (struct _FD_ITEM *item = control->Items; item; item = item->Next)
-            if (item->Window && SendMessageW(item->Window, BM_GETCHECK, 0, 0) == BST_CHECKED)
+            if (item->Window && SendMessageW(item->Window, BM_GETCHECK, 0, 0) == BST_CHECKED) {
                 control->Selected = item->Id;
+                control->HasSelection = TRUE;
+            }
+    if (!control->HasSelection)
+        return E_FAIL;
     *item_id = control->Selected;
     return S_OK;
 }
@@ -2478,7 +2612,7 @@ static int place_controls(FILEDLG *dialog, int x, int y, int width, BOOL move)
     int row = MulDiv(14, dialog->UnitY, 8), gap = MulDiv(2, dialog->UnitY, 8);
     int start = y, label_width = MulDiv(54, dialog->UnitX, 4);
     for (FD_CONTROL *c = dialog->Controls; c; c = c->Next) {
-        if (!(c->State & CDCS_VISIBLE))
+        if (!(c->State & CDCS_VISIBLE) || c->Kind == FDC_OPENDROP)
             continue;
         int height = row;
         switch (c->Kind) {
@@ -2489,6 +2623,7 @@ static int place_controls(FILEDLG *dialog, int x, int y, int width, BOOL move)
                 MoveWindow(c->Window, x, y, width, row, TRUE);
             break;
         case FDC_BUTTON:
+        case FDC_MENU:
             if (move && c->Window)
                 MoveWindow(c->Window, x, y, MulDiv(70, dialog->UnitX, 4), row, TRUE);
             break;
@@ -2896,6 +3031,32 @@ static void on_type_changed(FILEDLG *dialog)
     refresh(dialog);
     if (dialog->Events.TypeChange)
         dialog->Events.TypeChange(dialog, dialog->Context);
+    look_for_close(dialog);
+}
+
+/* the items of a menu drop under its button, and the one picked is told as a selected item. */
+static void drop_menu(FILEDLG *dialog, FD_CONTROL *control)
+{
+    HMENU menu = CreatePopupMenu();
+    if (!menu)
+        return;
+    UINT n = 0;
+    for (struct _FD_ITEM *item = control->Items; item; item = item->Next) {
+        n++;
+        if (item->State & CDCS_VISIBLE)
+            AppendMenuW(menu, MF_STRING | (item->State & CDCS_ENABLED ? 0 : MF_GRAYED), n, item->Text ? item->Text : L"");
+    }
+    RECT at;
+    GetWindowRect(control->Window, &at);
+    UINT picked = (UINT)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN, at.left, at.bottom,
+                                       0, dialog->Hwnd, nullptr);
+    DestroyMenu(menu);
+    n = 0;
+    for (struct _FD_ITEM *item = control->Items; picked && item; item = item->Next)
+        if (++n == picked) {
+            dialog->ControlHandler(dialog, dialog->ControlContext, 2, control->Id, item->Id, FALSE);
+            break;
+        }
 }
 
 static void on_control_command(FILEDLG *dialog, int id, int code)
@@ -2910,6 +3071,10 @@ static void on_control_command(FILEDLG *dialog, int id, int code)
     case FDC_BUTTON:
         if (code == BN_CLICKED)
             dialog->ControlHandler(dialog, dialog->ControlContext, 0, control->Id, 0, FALSE);
+        break;
+    case FDC_MENU:
+        if (code == BN_CLICKED)
+            drop_menu(dialog, control);
         break;
     case FDC_CHECK:
         if (code == BN_CLICKED) {
@@ -2930,6 +3095,7 @@ static void on_control_command(FILEDLG *dialog, int id, int code)
             for (struct _FD_ITEM *item = control->Items; item; item = item->Next, index++)
                 if (index == sub) {
                     control->Selected = item->Id;
+                    control->HasSelection = TRUE;
                     dialog->ControlHandler(dialog, dialog->ControlContext, 2, control->Id, item->Id, FALSE);
                     break;
                 }
@@ -2943,7 +3109,7 @@ static void on_control_command(FILEDLG *dialog, int id, int code)
 static void end_dialog(FILEDLG *dialog, HRESULT result, INT_PTR code)
 {
     if (dialog->Closed)
-        result = dialog->Result;
+        result = dialog->CloseResult;
     dialog->Result = result;
     EndDialog(dialog->Hwnd, code);
 }
@@ -3022,6 +3188,7 @@ static void on_list_notify(FILEDLG *dialog, NMHDR *header)
         name_from_selection(dialog);
         if (dialog->Events.SelectionChange && !dialog->Navigating)
             dialog->Events.SelectionChange(dialog, dialog->Context);
+        look_for_close(dialog);
         break;
     }
     case LVN_COLUMNCLICK: {
@@ -3125,6 +3292,7 @@ static INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
         layout(dialog);
         if (dialog->Events.Initialized)
             dialog->Events.Initialized(dialog, dialog->Context);
+        look_for_close(dialog);
         SetFocus(dialog->NameEdit);
         return FALSE;
     }
@@ -3245,7 +3413,8 @@ static INT_PTR CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
         FdSetDefaultExtension(dialog, (LPCWSTR)lparam);
         return TRUE;
     case WM_FD_CLOSE:
-        end_dialog(dialog, dialog->Result, IDABORT);
+        dialog->Closed = TRUE;
+        end_dialog(dialog, dialog->CloseResult, IDABORT);
         return TRUE;
     case WM_FD_NAVIGATE:
         if (lparam) {

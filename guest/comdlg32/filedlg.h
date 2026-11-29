@@ -39,6 +39,8 @@ typedef enum _FD_CONTROL_KIND {
     FDC_EDIT,
     FDC_SEPARATOR,
     FDC_GROUP,
+    FDC_MENU,     /* a button that drops its items as a menu. */
+    FDC_OPENDROP, /* the items of the drop down of the Open button, which has no window here. */
 } FD_CONTROL_KIND;
 
 FILEDLG *FdCreate(BOOL save);
@@ -74,7 +76,10 @@ void FdFreePaths(LPWSTR *paths, UINT count);
 void FdSetCustomFilter(FILEDLG *dialog, BOOL (*filter)(void *context, LPCWSTR path, BOOL folder), void *context);
 
 HRESULT FdShow(FILEDLG *dialog, HWND owner);
+/* asks the dialog to end with the result at the next point windows looks, see FdClose in filedlg.c. */
 void FdClose(FILEDLG *dialog, HRESULT result);
+/* ends the dialog now, from the dialog's own code. */
+void FdEnd(FILEDLG *dialog, HRESULT result);
 HWND FdWindow(const FILEDLG *dialog);
 /* valid once FdShow succeeded. */
 UINT FdResultCount(const FILEDLG *dialog);
@@ -85,8 +90,14 @@ void FdSetReadOnlyBox(FILEDLG *dialog, BOOL shown, BOOL checked);
 /* controls added by the owner, with the owner's own ids. */
 HRESULT FdAddControl(FILEDLG *dialog, FD_CONTROL_KIND kind, DWORD id, LPCWSTR text);
 HRESULT FdAddControlItem(FILEDLG *dialog, DWORD id, DWORD item, LPCWSTR text);
-HRESULT FdRemoveControlItem(FILEDLG *dialog, DWORD id, DWORD item, BOOL all);
-HRESULT FdSetControlText(FILEDLG *dialog, DWORD id, DWORD item, LPCWSTR text, BOOL label);
+HRESULT FdRemoveControlItem(FILEDLG *dialog, DWORD id, DWORD item);
+HRESULT FdEndGroup(FILEDLG *dialog);
+HRESULT FdMakeProminent(FILEDLG *dialog, DWORD id);
+HRESULT FdSetControlLabel(FILEDLG *dialog, DWORD id, LPCWSTR text);
+HRESULT FdSetEditText(FILEDLG *dialog, DWORD id, LPCWSTR text);
+HRESULT FdSetControlItemText(FILEDLG *dialog, DWORD id, DWORD item, LPCWSTR text);
+HRESULT FdGetControlItemState(FILEDLG *dialog, DWORD id, DWORD item, int *state);
+HRESULT FdSetControlItemState(FILEDLG *dialog, DWORD id, DWORD item, int state);
 HRESULT FdGetControlText(FILEDLG *dialog, DWORD id, LPWSTR *text);
 HRESULT FdSetControlState(FILEDLG *dialog, DWORD id, int state);
 HRESULT FdGetControlState(FILEDLG *dialog, DWORD id, int *state);

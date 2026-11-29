@@ -165,7 +165,7 @@ static BOOL ofn_file_ok(FILEDLG *dialog, void *context)
 {
     OFN_RUN *run = context;
     if (!store_results(run, dialog)) {
-        FdClose(dialog, E_FAIL);
+        FdEnd(dialog, E_FAIL);
         return TRUE;
     }
     return notify_hook(run, CDN_FILEOK, run->Ofn->lpstrFile) == 0;

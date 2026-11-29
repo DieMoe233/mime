@@ -53,14 +53,34 @@ static const IOleWindowVtbl g_window_vtbl;
 
 /* ------------------------------------------------------------------ items */
 
-/* the path need not exist yet. */
+/*
+ * the path need not exist yet: it is parsed as a file to be made, which gives the item of a file that is not there the
+ * attributes of a normal file, as the item a save dialog of windows answers has them.
+ */
+static HRESULT list_from_path(LPCWSTR path, PIDLIST_ABSOLUTE *pidl)
+{
+    *pidl = nullptr;
+    IBindCtx *bind = nullptr;
+    if (SUCCEEDED(CreateBindCtx(0, &bind))) {
+        BIND_OPTS options = {sizeof(options), 0, STGM_CREATE, 0};
+        bind->lpVtbl->SetBindOptions(bind, &options);
+        if (FAILED(SHParseDisplayName(path, bind, pidl, 0, nullptr)))
+            *pidl = nullptr;
+        bind->lpVtbl->Release(bind);
+    }
+    if (!*pidl)
+        *pidl = SHSimpleIDListFromPath(path);
+    return *pidl ? S_OK : HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+}
+
 static HRESULT item_from_path(LPCWSTR path, IShellItem **item)
 {
     *item = nullptr;
-    PIDLIST_ABSOLUTE pidl = SHSimpleIDListFromPath(path);
-    if (!pidl)
-        return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
-    HRESULT hr = SHCreateItemFromIDList(pidl, &IID_IShellItem, (void **)item);
+    PIDLIST_ABSOLUTE pidl;
+    HRESULT hr = list_from_path(path, &pidl);
+    if (FAILED(hr))
+        return hr;
+    hr = SHCreateItemFromIDList(pidl, &IID_IShellItem, (void **)item);
     ILFree(pidl);
     return hr;
 }
@@ -99,11 +119,8 @@ static HRESULT array_from_paths(LPWSTR *paths, UINT count, IShellItemArray **arr
     if (!lists)
         return E_OUTOFMEMORY;
     HRESULT hr = S_OK;
-    for (UINT i = 0; i < count && SUCCEEDED(hr); i++) {
-        lists[i] = SHSimpleIDListFromPath(paths[i]);
-        if (!lists[i])
-            hr = HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
-    }
+    for (UINT i = 0; i < count && SUCCEEDED(hr); i++)
+        hr = list_from_path(paths[i], (PIDLIST_ABSOLUTE *)&lists[i]);
     if (SUCCEEDED(hr))
         hr = SHCreateShellItemArrayFromIDLists(count, lists, array);
     for (UINT i = 0; i < count; i++)
@@ -420,11 +437,12 @@ static HRESULT STDMETHODCALLTYPE d_get_options(IFileDialog *This, FILEOPENDIALOG
     return S_OK;
 }
 
+/* no item takes the folder away again. */
 static HRESULT STDMETHODCALLTYPE d_set_default_folder(IFileDialog *This, IShellItem *folder)
 {
     WCHAR path[MAX_PATH];
     if (!folder)
-        return E_INVALIDARG;
+        return FdSetDefaultFolder(OWNER(This)->Dialog, nullptr);
     if (FAILED(path_of_item(folder, path)))
         return S_OK;
     return FdSetDefaultFolder(OWNER(This)->Dialog, path);
@@ -434,7 +452,7 @@ static HRESULT STDMETHODCALLTYPE d_set_folder(IFileDialog *This, IShellItem *fol
 {
     WCHAR path[MAX_PATH];
     if (!folder)
-        return E_INVALIDARG;
+        return FdIsShowing(OWNER(This)->Dialog) ? S_OK : FdSetFolder(OWNER(This)->Dialog, nullptr);
     if (FAILED(path_of_item(folder, path)))
         return S_OK;
     return FdSetFolder(OWNER(This)->Dialog, path);
@@ -590,7 +608,7 @@ static HRESULT STDMETHODCALLTYPE d_set_save_as_item(IFileSaveDialog *This, IShel
     ITEMDLG *d = OWNER(This);
     WCHAR path[MAX_PATH];
     if (!item)
-        return E_INVALIDARG;
+        return S_OK;
     HRESULT hr = path_of_item(item, path);
     if (FAILED(hr))
         return hr;
@@ -642,26 +660,27 @@ static HRESULT STDMETHODCALLTYPE d2_set_cancel_button_label(IFileDialog2 *This, 
 
 static HRESULT STDMETHODCALLTYPE d2_set_navigation_root(IFileDialog2 *This, IShellItem *root)
 {
-    return S_OK;
+    return root ? S_OK : E_INVALIDARG;
 }
 
 /* ------------------------------------------------------------------ IFileDialogCustomize */
 
 #define CUSTOM_DIALOG(This) (OWNER(This)->Dialog)
 
+/* a label, a text or an answer that is not given is E_INVALIDARG in every call, before the control is looked for. */
 static HRESULT STDMETHODCALLTYPE c_enable_open_drop_down(IFileDialogCustomize *This, DWORD id)
 {
-    return S_OK;
+    return FdAddControl(CUSTOM_DIALOG(This), FDC_OPENDROP, id, nullptr);
 }
 
 static HRESULT STDMETHODCALLTYPE c_add_menu(IFileDialogCustomize *This, DWORD id, LPCWSTR label)
 {
-    return FdAddControl(CUSTOM_DIALOG(This), FDC_BUTTON, id, label);
+    return label ? FdAddControl(CUSTOM_DIALOG(This), FDC_MENU, id, label) : E_INVALIDARG;
 }
 
 static HRESULT STDMETHODCALLTYPE c_add_push_button(IFileDialogCustomize *This, DWORD id, LPCWSTR label)
 {
-    return FdAddControl(CUSTOM_DIALOG(This), FDC_BUTTON, id, label);
+    return label ? FdAddControl(CUSTOM_DIALOG(This), FDC_BUTTON, id, label) : E_INVALIDARG;
 }
 
 static HRESULT STDMETHODCALLTYPE c_add_combo_box(IFileDialogCustomize *This, DWORD id)
@@ -676,6 +695,8 @@ static HRESULT STDMETHODCALLTYPE c_add_radio_button_list(IFileDialogCustomize *T
 
 static HRESULT STDMETHODCALLTYPE c_add_check_button(IFileDialogCustomize *This, DWORD id, LPCWSTR label, BOOL checked)
 {
+    if (!label)
+        return E_INVALIDARG;
     HRESULT hr = FdAddControl(CUSTOM_DIALOG(This), FDC_CHECK, id, label);
     if (SUCCEEDED(hr))
         FdSetControlChecked(CUSTOM_DIALOG(This), id, checked);
@@ -684,7 +705,7 @@ static HRESULT STDMETHODCALLTYPE c_add_check_button(IFileDialogCustomize *This, 
 
 static HRESULT STDMETHODCALLTYPE c_add_edit_box(IFileDialogCustomize *This, DWORD id, LPCWSTR text)
 {
-    return FdAddControl(CUSTOM_DIALOG(This), FDC_EDIT, id, text);
+    return text ? FdAddControl(CUSTOM_DIALOG(This), FDC_EDIT, id, text) : E_INVALIDARG;
 }
 
 static HRESULT STDMETHODCALLTYPE c_add_separator(IFileDialogCustomize *This, DWORD id)
@@ -694,19 +715,21 @@ static HRESULT STDMETHODCALLTYPE c_add_separator(IFileDialogCustomize *This, DWO
 
 static HRESULT STDMETHODCALLTYPE c_add_text(IFileDialogCustomize *This, DWORD id, LPCWSTR text)
 {
-    return FdAddControl(CUSTOM_DIALOG(This), FDC_TEXT, id, text);
+    return text ? FdAddControl(CUSTOM_DIALOG(This), FDC_TEXT, id, text) : E_INVALIDARG;
 }
 
 static HRESULT STDMETHODCALLTYPE c_set_control_label(IFileDialogCustomize *This, DWORD id, LPCWSTR label)
 {
-    return FdSetControlText(CUSTOM_DIALOG(This), id, 0, label, TRUE);
+    return FdSetControlLabel(CUSTOM_DIALOG(This), id, label);
 }
 
 static HRESULT STDMETHODCALLTYPE c_get_control_state(IFileDialogCustomize *This, DWORD id, CDCONTROLSTATEF *state)
 {
     int value = 0;
+    if (!state)
+        return E_INVALIDARG;
     HRESULT hr = FdGetControlState(CUSTOM_DIALOG(This), id, &value);
-    if (state)
+    if (SUCCEEDED(hr))
         *state = value;
     return hr;
 }
@@ -718,17 +741,17 @@ static HRESULT STDMETHODCALLTYPE c_set_control_state(IFileDialogCustomize *This,
 
 static HRESULT STDMETHODCALLTYPE c_get_edit_box_text(IFileDialogCustomize *This, DWORD id, WCHAR **text)
 {
-    return FdGetControlText(CUSTOM_DIALOG(This), id, text);
+    return text ? FdGetControlText(CUSTOM_DIALOG(This), id, text) : E_INVALIDARG;
 }
 
 static HRESULT STDMETHODCALLTYPE c_set_edit_box_text(IFileDialogCustomize *This, DWORD id, LPCWSTR text)
 {
-    return FdSetControlText(CUSTOM_DIALOG(This), id, 0, text, FALSE) == S_OK ? S_OK : E_FAIL;
+    return FdSetEditText(CUSTOM_DIALOG(This), id, text);
 }
 
 static HRESULT STDMETHODCALLTYPE c_get_check_button_state(IFileDialogCustomize *This, DWORD id, BOOL *checked)
 {
-    return FdGetControlChecked(CUSTOM_DIALOG(This), id, checked);
+    return checked ? FdGetControlChecked(CUSTOM_DIALOG(This), id, checked) : E_INVALIDARG;
 }
 
 static HRESULT STDMETHODCALLTYPE c_set_check_button_state(IFileDialogCustomize *This, DWORD id, BOOL checked)
@@ -738,34 +761,39 @@ static HRESULT STDMETHODCALLTYPE c_set_check_button_state(IFileDialogCustomize *
 
 static HRESULT STDMETHODCALLTYPE c_add_control_item(IFileDialogCustomize *This, DWORD id, DWORD item, LPCWSTR label)
 {
-    return FdAddControlItem(CUSTOM_DIALOG(This), id, item, label);
+    return label ? FdAddControlItem(CUSTOM_DIALOG(This), id, item, label) : E_INVALIDARG;
 }
 
 static HRESULT STDMETHODCALLTYPE c_remove_control_item(IFileDialogCustomize *This, DWORD id, DWORD item)
 {
-    return FdRemoveControlItem(CUSTOM_DIALOG(This), id, item, FALSE);
+    return FdRemoveControlItem(CUSTOM_DIALOG(This), id, item);
 }
 
+/* windows has no such call, whatever the control. */
 static HRESULT STDMETHODCALLTYPE c_remove_all_control_items(IFileDialogCustomize *This, DWORD id)
 {
-    return FdRemoveControlItem(CUSTOM_DIALOG(This), id, 0, TRUE);
+    return E_NOTIMPL;
 }
 
 static HRESULT STDMETHODCALLTYPE c_get_control_item_state(IFileDialogCustomize *This, DWORD id, DWORD item, CDCONTROLSTATEF *state)
 {
-    if (state)
-        *state = CDCS_ENABLEDVISIBLE;
-    return S_OK;
+    int value = 0;
+    if (!state)
+        return E_INVALIDARG;
+    HRESULT hr = FdGetControlItemState(CUSTOM_DIALOG(This), id, item, &value);
+    if (SUCCEEDED(hr))
+        *state = value;
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE c_set_control_item_state(IFileDialogCustomize *This, DWORD id, DWORD item, CDCONTROLSTATEF state)
 {
-    return S_OK;
+    return FdSetControlItemState(CUSTOM_DIALOG(This), id, item, state);
 }
 
 static HRESULT STDMETHODCALLTYPE c_get_selected_control_item(IFileDialogCustomize *This, DWORD id, DWORD *item)
 {
-    return FdGetControlSelection(CUSTOM_DIALOG(This), id, item);
+    return item ? FdGetControlSelection(CUSTOM_DIALOG(This), id, item) : E_INVALIDARG;
 }
 
 static HRESULT STDMETHODCALLTYPE c_set_selected_control_item(IFileDialogCustomize *This, DWORD id, DWORD item)
@@ -775,22 +803,22 @@ static HRESULT STDMETHODCALLTYPE c_set_selected_control_item(IFileDialogCustomiz
 
 static HRESULT STDMETHODCALLTYPE c_start_visual_group(IFileDialogCustomize *This, DWORD id, LPCWSTR label)
 {
-    return FdAddControl(CUSTOM_DIALOG(This), FDC_GROUP, id, label);
+    return label ? FdAddControl(CUSTOM_DIALOG(This), FDC_GROUP, id, label) : E_INVALIDARG;
 }
 
 static HRESULT STDMETHODCALLTYPE c_end_visual_group(IFileDialogCustomize *This)
 {
-    return S_OK;
+    return FdEndGroup(CUSTOM_DIALOG(This));
 }
 
 static HRESULT STDMETHODCALLTYPE c_make_prominent(IFileDialogCustomize *This, DWORD id)
 {
-    return S_OK;
+    return FdMakeProminent(CUSTOM_DIALOG(This), id);
 }
 
 static HRESULT STDMETHODCALLTYPE c_set_control_item_text(IFileDialogCustomize *This, DWORD id, DWORD item, LPCWSTR text)
 {
-    return FdSetControlText(CUSTOM_DIALOG(This), id, item, text, FALSE);
+    return FdSetControlItemText(CUSTOM_DIALOG(This), id, item, text);
 }
 
 /* ------------------------------------------------------------------ IObjectWithSite and IOleWindow */
