@@ -2,6 +2,7 @@
 
 typedef struct VECTOR {
     WRT_AGILE Object;
+    const VECTOR_TYPE *Type;
     SRWLOCK Lock;
     IInspectable **Items;
     UINT32 Count, Capacity;
@@ -46,7 +47,7 @@ static HRESULT STDMETHODCALLTYPE vector_get_view(void *This, IInspectable **out)
 {
     if (!out)
         return E_POINTER;
-    return WrtAgileQuery(This, &IID_IVectorView_ProcessDiagnosticInfo, (void **)out);
+    return WrtAgileQuery(This, vector_of(This)->Type->View, (void **)out);
 }
 
 /* the objects are the same when their IUnknown is. */
@@ -286,13 +287,6 @@ static void iterator_destroy(WRT_OBJECT *object)
     HeapFree(GetProcessHeap(), 0, it);
 }
 
-static const WRT_CLASS g_iterator_class = {
-    L"Windows.Foundation.Collections.IIterator`1<Windows.System.Diagnostics.ProcessDiagnosticInfo>",
-    2,
-    {&IID_IIterator_ProcessDiagnosticInfo, &IID_IWeakReferenceSource},
-    1 << 1,
-    iterator_destroy};
-
 static HRESULT STDMETHODCALLTYPE vector_first(void *This, IInspectable **out)
 {
     if (!out)
@@ -302,7 +296,7 @@ static HRESULT STDMETHODCALLTYPE vector_first(void *This, IInspectable **out)
     if (!it)
         return E_OUTOFMEMORY;
     const void *vtables[] = {g_iterator_vtbl, &WrtWeakSourceVtbl};
-    WrtAgileInit(&it->Object, &g_iterator_class, vtables);
+    WrtAgileInit(&it->Object, &vector_of(This)->Type->Iterator, vtables);
     it->Vector = vector_of(This);
     WrtAgileAddRef(&it->Vector->Object.Base.Ifaces[0]);
     *out = WrtAgileIface(&it->Object);
@@ -325,15 +319,40 @@ static void vector_destroy(WRT_OBJECT *object)
     HeapFree(GetProcessHeap(), 0, v);
 }
 
-static const WRT_CLASS g_vector_class = {
-    L"Windows.Foundation.Collections.IVector`1<Windows.System.Diagnostics.ProcessDiagnosticInfo>",
-    4,
-    {&IID_IVector_ProcessDiagnosticInfo, &IID_IVectorView_ProcessDiagnosticInfo, &IID_IIterable_ProcessDiagnosticInfo,
-     &IID_IWeakReferenceSource},
-    1 << 3,
-    vector_destroy};
+const VECTOR_TYPE ProcessVectorType = {
+    {L"Windows.Foundation.Collections.IVector`1<Windows.System.Diagnostics.ProcessDiagnosticInfo>",
+     4,
+     {&IID_IVector_ProcessDiagnosticInfo, &IID_IVectorView_ProcessDiagnosticInfo, &IID_IIterable_ProcessDiagnosticInfo,
+      &IID_IWeakReferenceSource},
+     1 << 3,
+     vector_destroy},
+    {L"Windows.Foundation.Collections.IIterator`1<Windows.System.Diagnostics.ProcessDiagnosticInfo>",
+     2,
+     {&IID_IIterator_ProcessDiagnosticInfo, &IID_IWeakReferenceSource},
+     1 << 1,
+     iterator_destroy},
+    &IID_IVectorView_ProcessDiagnosticInfo,
+    &IID_IVectorView_ProcessDiagnosticInfo,
+    {0, 1, 2, 3}};
 
-HRESULT ProcessVectorNew(IInspectable **items, UINT32 count, IInspectable **out)
+/* the vectors of AppDiagnosticInfo, as an IList, with the weak reference source shown as windows' are. */
+const VECTOR_TYPE AppVectorType = {
+    {L"Windows.Foundation.Collections.IVector`1<Windows.System.AppDiagnosticInfo>",
+     4,
+     {&IID_IVector_AppDiagnosticInfo, &IID_IIterable_AppDiagnosticInfo, &IID_IWeakReferenceSource,
+      &IID_IVectorView_AppDiagnosticInfo},
+     1 << 3,
+     vector_destroy},
+    {L"Windows.Foundation.Collections.IIterator`1<Windows.System.AppDiagnosticInfo>",
+     2,
+     {&IID_IIterator_AppDiagnosticInfo, &IID_IWeakReferenceSource},
+     1 << 1,
+     iterator_destroy},
+    &IID_IVectorView_AppDiagnosticInfo,
+    &IID_IVector_AppDiagnosticInfo,
+    {0, 2, 3, 1}};
+
+HRESULT VectorNew(const VECTOR_TYPE *type, IInspectable **items, UINT32 count, IInspectable **out)
 {
     *out = nullptr;
     VECTOR *v = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*v));
@@ -343,8 +362,13 @@ HRESULT ProcessVectorNew(IInspectable **items, UINT32 count, IInspectable **out)
         HeapFree(GetProcessHeap(), 0, items);
         return E_OUTOFMEMORY;
     }
-    const void *vtables[] = {g_vector_vtbl, g_view_vtbl, g_iterable_vtbl, &WrtWeakSourceVtbl};
-    WrtAgileInit(&v->Object, &g_vector_class, vtables);
+    /* the vtables in the order of the interfaces of the type: the vector, the view, the iterable, the weak source. */
+    const void *kinds[] = {g_vector_vtbl, g_view_vtbl, g_iterable_vtbl, &WrtWeakSourceVtbl};
+    const void *vtables[4];
+    for (int i = 0; i < 4; i++)
+        vtables[i] = kinds[type->Order[i]];
+    WrtAgileInit(&v->Object, &type->Vector, vtables);
+    v->Type = type;
     InitializeSRWLock(&v->Lock);
     v->Items = items;
     v->Count = v->Capacity = count;
@@ -352,7 +376,7 @@ HRESULT ProcessVectorNew(IInspectable **items, UINT32 count, IInspectable **out)
         HeapFree(GetProcessHeap(), 0, items);
         v->Items = nullptr;
     }
-    HRESULT hr = WrtAgileQuery(&v->Object.Base.Ifaces[0], &IID_IVectorView_ProcessDiagnosticInfo, (void **)out);
+    HRESULT hr = WrtAgileQuery(&v->Object.Base.Ifaces[0], type->Result, (void **)out);
     WrtAgileRelease(&v->Object.Base.Ifaces[0]);
     return hr;
 }

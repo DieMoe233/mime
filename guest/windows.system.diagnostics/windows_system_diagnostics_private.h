@@ -48,9 +48,73 @@ MIME_DEFINE_GUID(IID_ISystemMemoryUsageReport, 0x38663C87, 0x2A9F, 0x403A, 0xBD,
 ROAPI BOOL WINAPI RoOriginateError(HRESULT error, HSTRING message);
 ROAPI BOOL WINAPI RoOriginateErrorW(HRESULT error, UINT length, LPCWSTR message);
 
+/* SYSTEM_PROCESS_INFORMATION, of the size of pointers of the caller. */
+typedef struct PROCESS_ENTRY {
+    ULONG NextEntryOffset;
+    ULONG NumberOfThreads;
+    LARGE_INTEGER WorkingSetPrivateSize;
+    ULONG HardFaultCount;
+    ULONG NumberOfThreadsHighWatermark;
+    ULONGLONG CycleTime;
+    LARGE_INTEGER CreateTime;
+    LARGE_INTEGER UserTime;
+    LARGE_INTEGER KernelTime;
+    USHORT NameLength, NameMaximumLength;
+    PWSTR NameBuffer;
+    LONG BasePriority;
+    HANDLE UniqueProcessId;
+    HANDLE InheritedFromUniqueProcessId;
+    ULONG HandleCount;
+    ULONG SessionId;
+    ULONG_PTR UniqueProcessKey;
+    SIZE_T PeakVirtualSize;
+    SIZE_T VirtualSize;
+    ULONG PageFaultCount;
+    SIZE_T PeakWorkingSetSize;
+    SIZE_T WorkingSetSize;
+    SIZE_T QuotaPeakPagedPoolUsage;
+    SIZE_T QuotaPagedPoolUsage;
+    SIZE_T QuotaPeakNonPagedPoolUsage;
+    SIZE_T QuotaNonPagedPoolUsage;
+    SIZE_T PagefileUsage;
+    SIZE_T PeakPagefileUsage;
+    SIZE_T PrivatePageCount;
+    LARGE_INTEGER ReadOperationCount;
+    LARGE_INTEGER WriteOperationCount;
+    LARGE_INTEGER OtherOperationCount;
+    LARGE_INTEGER ReadTransferCount;
+    LARGE_INTEGER WriteTransferCount;
+    LARGE_INTEGER OtherTransferCount;
+} PROCESS_ENTRY;
+
+/* the processes as they are now, freed with HeapFree. */
+BYTE *ProcessSnapshot(void);
+
 HRESULT ProcessFactory(IActivationFactory **out);
 HRESULT SystemFactory(IActivationFactory **out);
+/* IVector, IVectorView, IIterable and IIterator of AppDiagnosticInfo. */
+MIME_DEFINE_GUID(IID_IVector_AppDiagnosticInfo, 0x9CFFA2C3, 0x7EEB, 0x599C, 0xB9, 0x4D, 0xC7, 0x94, 0xB1, 0x1F, 0x80,
+                 0x7F);
+MIME_DEFINE_GUID(IID_IVectorView_AppDiagnosticInfo, 0xB0C2C7A4, 0x78BA, 0x50FD, 0x84, 0xFE, 0x00, 0xE0, 0x2A, 0x6C,
+                 0x1D, 0x42);
+MIME_DEFINE_GUID(IID_IIterable_AppDiagnosticInfo, 0x8118DE8F, 0x3AE3, 0x55E1, 0x80, 0xA8, 0x25, 0x45, 0x3C, 0xDB, 0xA8,
+                 0x94);
+MIME_DEFINE_GUID(IID_IIterator_AppDiagnosticInfo, 0x183F1E4A, 0x2224, 0x5FE4, 0xB0, 0x64, 0x68, 0x86, 0x9C, 0x53, 0xE3,
+                 0x61);
+
+/* a vector of a type: its class and its iterator's, the iid of its view and of what it is handed out as, and which
+   vtable of the vector, the view, the iterable and the weak source each of the four interfaces of the class takes. */
+typedef struct VECTOR_TYPE {
+    WRT_CLASS Vector, Iterator;
+    const IID *View, *Result;
+    int Order[4];
+} VECTOR_TYPE;
+
+extern const VECTOR_TYPE ProcessVectorType, AppVectorType;
+
 /* a vector of the objects, each referenced, which the vector takes over. */
-HRESULT ProcessVectorNew(IInspectable **items, UINT32 count, IInspectable **out);
+HRESULT VectorNew(const VECTOR_TYPE *type, IInspectable **items, UINT32 count, IInspectable **out);
+#define ProcessVectorNew(items, count, out) VectorNew(&ProcessVectorType, items, count, out)
+HRESULT AppFactory(IActivationFactory **out);
 
 #endif

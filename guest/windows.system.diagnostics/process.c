@@ -3,46 +3,7 @@
 #define SYSTEM_PROCESS_INFORMATION_ 5
 #define STATUS_INFO_LENGTH_MISMATCH_ ((LONG)0xC0000004L)
 
-/* SYSTEM_PROCESS_INFORMATION, of the size of pointers of the caller. */
-typedef struct PROCESS_ENTRY {
-    ULONG NextEntryOffset;
-    ULONG NumberOfThreads;
-    LARGE_INTEGER WorkingSetPrivateSize;
-    ULONG HardFaultCount;
-    ULONG NumberOfThreadsHighWatermark;
-    ULONGLONG CycleTime;
-    LARGE_INTEGER CreateTime;
-    LARGE_INTEGER UserTime;
-    LARGE_INTEGER KernelTime;
-    USHORT NameLength, NameMaximumLength;
-    PWSTR NameBuffer;
-    LONG BasePriority;
-    HANDLE UniqueProcessId;
-    HANDLE InheritedFromUniqueProcessId;
-    ULONG HandleCount;
-    ULONG SessionId;
-    ULONG_PTR UniqueProcessKey;
-    SIZE_T PeakVirtualSize;
-    SIZE_T VirtualSize;
-    ULONG PageFaultCount;
-    SIZE_T PeakWorkingSetSize;
-    SIZE_T WorkingSetSize;
-    SIZE_T QuotaPeakPagedPoolUsage;
-    SIZE_T QuotaPagedPoolUsage;
-    SIZE_T QuotaPeakNonPagedPoolUsage;
-    SIZE_T QuotaNonPagedPoolUsage;
-    SIZE_T PagefileUsage;
-    SIZE_T PeakPagefileUsage;
-    SIZE_T PrivatePageCount;
-    LARGE_INTEGER ReadOperationCount;
-    LARGE_INTEGER WriteOperationCount;
-    LARGE_INTEGER OtherOperationCount;
-    LARGE_INTEGER ReadTransferCount;
-    LARGE_INTEGER WriteTransferCount;
-    LARGE_INTEGER OtherTransferCount;
-} PROCESS_ENTRY;
-
-static BYTE *snapshot(void)
+BYTE *ProcessSnapshot(void)
 {
     ULONG size = 0x40000;
     for (int tries = 0; tries < 8; tries++) {
@@ -198,7 +159,7 @@ static HRESULT STDMETHODCALLTYPE usage_get_report(void *This, IInspectable **out
         return E_POINTER;
     *out = nullptr;
     USAGE *u = (USAGE *)((WRT_IFACE *)This)->Owner;
-    BYTE *buffer = snapshot();
+    BYTE *buffer = ProcessSnapshot();
     if (!buffer)
         return E_OUTOFMEMORY;
     const PROCESS_ENTRY *e = find_entry(buffer, u->Pid);
@@ -276,7 +237,7 @@ static HRESULT STDMETHODCALLTYPE info_get_parent(void *This, IInspectable **valu
     INFO *info = info_of(This);
     if (!info->ParentPid)
         return S_OK;
-    BYTE *buffer = snapshot();
+    BYTE *buffer = ProcessSnapshot();
     if (!buffer)
         return E_OUTOFMEMORY;
     const PROCESS_ENTRY *e = find_entry(buffer, info->ParentPid);
@@ -386,7 +347,7 @@ static HRESULT info_for(UINT32 pid, IInspectable **out)
     *out = nullptr;
     if (!pid)
         return S_OK;
-    BYTE *buffer = snapshot();
+    BYTE *buffer = ProcessSnapshot();
     if (!buffer)
         return E_OUTOFMEMORY;
     const PROCESS_ENTRY *e = find_entry(buffer, pid);
@@ -409,7 +370,7 @@ static HRESULT STDMETHODCALLTYPE statics_get_for_processes(void *This, IInspecta
     if (!out)
         return E_POINTER;
     *out = nullptr;
-    BYTE *buffer = snapshot();
+    BYTE *buffer = ProcessSnapshot();
     if (!buffer)
         return E_OUTOFMEMORY;
     UINT32 count = 0;

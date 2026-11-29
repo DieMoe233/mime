@@ -235,6 +235,12 @@
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
 
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.System.AppDiagnosticInfo]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\system32\\Windows.System.Diagnostics.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000001
+
 [HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.System.Diagnostics.ProcessDiagnosticInfo]
 "ActivationType"=dword:00000000
 "DllPath"=expand:"%SystemRoot%\\SysWOW64\\Windows.System.Diagnostics.dll"
@@ -246,6 +252,12 @@
 "DllPath"=expand:"%SystemRoot%\\SysWOW64\\Windows.System.Diagnostics.dll"
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
+
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.System.AppDiagnosticInfo]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\SysWOW64\\Windows.System.Diagnostics.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000001
 
 ; Windows.Web.Diagnostics.dll
 [HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Web.Http.Diagnostics.HttpDiagnosticProvider]
