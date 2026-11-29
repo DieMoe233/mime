@@ -281,6 +281,9 @@ void NtUserGetAsyncKeyState(void);
 void NtUserGetClassInfoEx(void);
 void NtUserGetClassName(void);
 void NtUserGetCPD(void);
+void NtUserRegisterShellHookWindow(void);
+void NtUserDeregisterShellHookWindow(void);
+void NtUserExcludeUpdateRgn(void);
 void NtUserScrollDC(void);
 void NtUserScrollWindowEx(void);
 void NtUserGetProcessDefaultLayout(void);
@@ -1816,6 +1819,21 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtUserScrollWindowEx & 0xFFF] = (SERVICE){(void *)NtUserScrollWindowEx, STACK_ARGS(8), 1, 0};
 #else
 #warning "NtUserScrollWindowEx has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserExcludeUpdateRgn
+    table[MIME_SVC_NtUserExcludeUpdateRgn & 0xFFF] = (SERVICE){(void *)NtUserExcludeUpdateRgn, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtUserExcludeUpdateRgn has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserRegisterShellHookWindow
+    table[MIME_SVC_NtUserRegisterShellHookWindow & 0xFFF] = (SERVICE){(void *)NtUserRegisterShellHookWindow, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserRegisterShellHookWindow has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserDeregisterShellHookWindow
+    table[MIME_SVC_NtUserDeregisterShellHookWindow & 0xFFF] = (SERVICE){(void *)NtUserDeregisterShellHookWindow, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserDeregisterShellHookWindow has no syscall number"
 #endif
 #ifdef MIME_SVC_NtUserGetCPD
     table[MIME_SVC_NtUserGetCPD & 0xFFF] = (SERVICE){(void *)NtUserGetCPD, STACK_ARGS(3), 1, 0};

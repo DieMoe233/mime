@@ -550,8 +550,10 @@ void WndSetText(WND *w, PCWSTR text, ULONG chars)
         if (w->Thread)
             QueueWake(w->Thread, QS_PAINT);
     }
-    if (WndIsTopLevel(w))
+    if (WndIsTopLevel(w)) {
         WndUpdateHostConfig(w, FALSE);
+        ShellWindowRenamed(w);
+    }
 }
 
 /* visible regions. */
@@ -1367,6 +1369,8 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
     else if (pos.flags & SWP_HIDEWINDOW)
         *WndEdit(w, Style) &= ~WS_VISIBLE;
     BOOLEAN visible = WndIsVisible(w);
+    if (visible != was_visible)
+        ShellWindowShown(w, visible);
     if (visible && !was_visible && w->Thread)
         CursorStartShown(w->Thread->Process->Process);
 
@@ -3335,6 +3339,7 @@ static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR ver
     notify_parent(w, WM_CREATE);
     if (!alive(w))
         goto fail;
+    ShellWindowMade(w);
 
     if (style & WS_MINIMIZE) {
         WndShow(w, SW_SHOWMINIMIZED);

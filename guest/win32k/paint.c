@@ -1013,6 +1013,37 @@ int NTAPI NtUserGetUpdateRgn(HWND hwnd, HRGN region, BOOL erase)
 }
 
 /*
+ * _ExcludeUpdateRgn: what the window waits to paint leaves the clip of the dc, and the kind of what is left to draw in
+ * comes back.
+ */
+int NTAPI NtUserExcludeUpdateRgn(HDC hdc, HWND hwnd)
+{
+    UserEnter();
+    WND *w = WndLookup(hwnd);
+    DC *dc = DcLookup(hdc);
+    int kind = ERROR;
+    if (!w) {
+        W32SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    } else if (dc) {
+        if (!RgnIsEmpty(&w->Update)) {
+            const WND *of = dc->Window ? dc->Window : w;
+            REGION waits;
+            RgnInit(&waits);
+            RgnCopy(&waits, &w->Update);
+            RgnOffset(&waits, -of->ClientRect.left, -of->ClientRect.top);
+            DcSelectClip(dc, &waits, RGN_DIFF);
+            RgnFree(&waits);
+        }
+        REGION clip;
+        RgnInit(&clip);
+        kind = DcGetClip(dc, &clip) ? RgnComplexity(&clip) : NULLREGION;
+        RgnFree(&clip);
+    }
+    UserLeave();
+    return kind;
+}
+
+/*
  * xxxDoSyncPaint: SetWindowPos of a window of the calling thread that it shows or makes larger has its frame
  * drawn and its background erased before WM_WINDOWPOSCHANGED, unless SWP_DEFERERASE asks to wait. the children
  * wait for their WM_PAINT.

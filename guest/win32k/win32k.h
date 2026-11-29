@@ -1190,6 +1190,10 @@ BOOL WndSetPlacement(WND *w, const WINDOWPLACEMENT *placement);
 void WndInvalidate(WND *w, const RECT *client_rect, BOOLEAN erase, BOOLEAN children);
 void WndInvalidateRegion(WND *w, const REGION *screen_rgn, ULONG flags);
 void WndOffsetChildren(WND *w, LONG dx, LONG dy, const RECT *screen_hit);
+void ShellWindowMade(WND *w);
+void ShellWindowShown(WND *w, BOOLEAN shown);
+void ShellWindowRenamed(WND *w);
+void ShellForeground(WND *w);
 void WndValidate(WND *w, const RECT *client_rect);
 void WndUpdateHostConfig(WND *w, BOOLEAN activate);
 void WndEnsureSurface(WND *w); /* top level windows: creates or resizes the surface and the host window. */
