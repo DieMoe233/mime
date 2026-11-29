@@ -161,6 +161,31 @@
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
 
+; vaultcli.dll
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.PasswordCredential]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\system32\\vaultcli.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.PasswordCredentialPropertyStore]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\system32\\vaultcli.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.PasswordCredential]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\SysWOW64\\vaultcli.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.PasswordCredentialPropertyStore]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\SysWOW64\\vaultcli.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
 ; Windows.Web.Http.dll
 [HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Web.Http.Filters.HttpBaseProtocolFilter]
 "ActivationType"=dword:00000000

@@ -1,0 +1,5 @@
+LIBRARY vaultcli.dll
+EXPORTS
+    DllCanUnloadNow=_DllCanUnloadNow@0 @108 PRIVATE
+    DllGetActivationFactory=_DllGetActivationFactory@8 @109 PRIVATE
+    DllGetClassObject=_DllGetClassObject@12 @110 PRIVATE

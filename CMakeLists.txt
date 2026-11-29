@@ -674,6 +674,7 @@ list(APPEND MIME_EXTRA_DLLS sensapi:0x7FEBF0000000 verifier:0x7FEBE0000000 wldp:
     qmgr:0x7FEB70000000 netprofmsvc:0x7FEB20000000 bthserv:0x7FEB10000000 devmgr:0x7FEB00000000 newdev:0x7FEAF0000000
     ngcsvc:0x7FEAE0000000 dhcpcore:0x7FEAD0000000 dnsrslvr:0x7FEAC0000000 winbrand:0x7FEAB0000000
     iertutil:0x7FEA80000000 windows.web:0x7FEAA0000000 windows.web.http:0x7FEA90000000)
+list(APPEND MIME_EXTRA_DLLS vaultcli:0x7FEA50000000)
 
 foreach(arch IN LISTS MIME_USER_ARCHS)
     set(objects_msi ${arch}-lib-compound ${arch}-lib-cabinet ${arch}-lib-crypto:guest/lib/crypto/hash.c)
@@ -819,6 +820,9 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
     # the settings, features and policy keys of the browser that wininet reads through iertutil are in the registry.
     list(APPEND libs_iertutil ${MIME_LIB_${arch}}/advapi32.lib)
     list(APPEND libs_windows.web.http ${MIME_LIB_${arch}}/wininet.lib)
+    set(objects_vaultcli ${arch}-lib-winrt)
+    set(includes_vaultcli guest/lib)
+    set(libs_vaultcli ${MIME_LIB_${arch}}/combase.lib ${MIME_LIB_${arch}}/advapi32.lib)
     set(objects_windows.graphics ${arch}-lib-winrt)
     set(includes_windows.graphics guest/lib)
     set(libs_windows.graphics ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/combase.lib ${MIME_LIB_${arch}}/shcore.lib
@@ -1410,6 +1414,10 @@ foreach(runtime iertutil windows.web windows.web.http)
     set(objects_${runtime} x86-lib-winrt)
     set(includes_${runtime} guest/lib)
 endforeach()
+set(vaultcli_imports ntdll kernel32 user32 gdi32 win32u combase advapi32)
+list(APPEND MIME_X86_DLLS vaultcli:0x1B800000:vaultcli_imports)
+set(objects_vaultcli x86-lib-winrt)
+set(includes_vaultcli guest/lib)
 set(devmgr_imports ntdll kernel32 user32 gdi32 win32u advapi32 comctl32 setupapi cfgmgr32 uxtheme)
 set(newdev_imports ntdll kernel32 setupapi shell32)
 list(APPEND MIME_X86_DLLS winsta:0x10800000:all_five)
