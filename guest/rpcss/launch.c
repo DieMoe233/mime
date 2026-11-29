@@ -120,7 +120,22 @@ long WINAPI IDcomLaunch_LaunchServer_s(handle_t hRpc, unsigned short *service, u
     HRESULT hr = service && service[0] ? start_service((const WCHAR *)service, (const WCHAR *)parameters, &served)
                  : command && command[0] ? start_program(client, (const WCHAR *)command, &served)
                                          : E_INVALIDARG;
-    *pid = served;
+    /*
+     * RpcSs, the network service, may not open a server of another user to wait for it: what comes back is a handle
+     * to the server that waits, made in RpcSs.
+     */
+    if (SUCCEEDED(hr) && served) {
+        HANDLE server = OpenProcess(SYNCHRONIZE, FALSE, served);
+        HANDLE rpcss = OpenProcess(PROCESS_DUP_HANDLE, FALSE, caller);
+        HANDLE copy = nullptr;
+        if (server && rpcss)
+            DuplicateHandle(GetCurrentProcess(), server, rpcss, &copy, SYNCHRONIZE, FALSE, 0);
+        if (server)
+            CloseHandle(server);
+        if (rpcss)
+            CloseHandle(rpcss);
+        *pid = (unsigned long)(ULONG_PTR)copy;
+    }
     return hr;
 }
 
@@ -144,8 +159,8 @@ DWORD RsStartLaunch(void)
 
 /*
  * RpcSs runs as the network service and starts nothing itself: DcomLaunch starts the server, a program as the process
- * that activates. RpcSs calls as itself, the token of an activation is only good to identify the client. the process of
- * the server comes back, to wait for it.
+ * that activates. RpcSs calls as itself, the token of an activation is only good to identify the client. a handle to the
+ * process of the server comes back, made in RpcSs by DcomLaunch, to wait for it.
  */
 HRESULT RsLaunch(DWORD client, const WCHAR *service, const WCHAR *parameters, const WCHAR *command, HANDLE *process)
 {
@@ -170,7 +185,7 @@ HRESULT RsLaunch(DWORD client, const WCHAR *service, const WCHAR *parameters, co
     if (b)
         RpcBindingFree(&b);
     if (SUCCEEDED(hr) && pid)
-        *process = OpenProcess(SYNCHRONIZE, FALSE, pid);
+        *process = (HANDLE)(ULONG_PTR)pid;
     if (FAILED(hr))
         RsLog("launch: DcomLaunch answers %08lx", hr);
     return hr;

@@ -732,32 +732,32 @@ static BOOL find_server(handle_t binding, const GUID *clsid, ULONG clsctx, DWORD
     return found;
 }
 
-/* the class registered by the server that was started, or none once it ended or the time ran out. */
-static BOOL wait_registration(const GUID *clsid, HANDLE process, RS_CLASS *out)
-{
-    for (ULONG waited = 0; waited < LAUNCH_WAIT_MS; waited += 25) {
-        if (RsScmFindClass(clsid, out))
-            return TRUE;
-        if (process && !WaitForSingleObject(process, 25))
-            return RsScmFindClass(clsid, out);
-        if (!process)
-            Sleep(25);
-    }
-    return FALSE;
-}
+/*
+ * how long rpcss goes on waiting once the server it started ended without registering: a program may hand the class to
+ * another it starts. windows answers 30 s after the server ends, within the launch timeout. measured on windows.
+ */
+#define ENDED_WAIT_MS 30000
 
-/* the surrogate started for an AppID, or none once it ended or the time ran out. */
-static BOOL wait_surrogate(const GUID *appid, HANDLE process, RS_CLASS *out)
+/* the class registered by the server that was started, or none once it ended and the time ran out. */
+static BOOL wait_registered(const GUID *id, BOOL surrogate, HANDLE process, RS_CLASS *out)
 {
-    for (ULONG waited = 0; waited < LAUNCH_WAIT_MS; waited += 25) {
-        if (find_surrogate(appid, out))
-            return TRUE;
-        if (process && !WaitForSingleObject(process, 25))
-            return find_surrogate(appid, out);
-        if (!process)
+    ULONG limit = LAUNCH_WAIT_MS;
+    BOOL found = FALSE, ended = FALSE;
+    for (ULONG waited = 0; waited < limit && !found; waited += 25) {
+        found = surrogate ? find_surrogate(id, out) : RsScmFindClass(id, out);
+        if (found)
+            break;
+        if (process && !ended && !WaitForSingleObject(process, 25)) {
+            ended = TRUE;
+            if (waited + ENDED_WAIT_MS < limit)
+                limit = waited + ENDED_WAIT_MS;
+        } else if (!process || ended) {
             Sleep(25);
+        }
     }
-    return FALSE;
+    if (process)
+        CloseHandle(process);
+    return found;
 }
 
 /* the activation goes on in the apartment that registered the class, through its activator. */
@@ -852,10 +852,8 @@ static long activate(handle_t binding, ORPCTHAT *orpcthat, LOCALTHAT *localthat,
                                   server.Parameters, server.Service[0] ? nullptr : server.Command, &process);
             if (FAILED(hr))
                 return hr;
-            BOOL registered = server.Surrogate ? wait_surrogate(&server.AppId, process, &running)
-                                               : wait_registration(&clsid, process, &running);
-            if (process)
-                CloseHandle(process);
+            BOOL registered = server.Surrogate ? wait_registered(&server.AppId, TRUE, process, &running)
+                                               : wait_registered(&clsid, FALSE, process, &running);
             if (!registered) {
                 RsLog("%s: the server of {%08lx-...} did not register it", what, clsid.Data1);
                 return CO_E_SERVER_EXEC_FAILURE;
