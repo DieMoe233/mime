@@ -2748,7 +2748,7 @@ typedef struct LARGE_STRING_X {
     ULONG64 Buffer;
 } LARGE_STRING_X;
 
-static NTSTATUS capture_large_string(const void *user, PWSTR *out, SIZE_T *chars, ATOM *atom)
+static NTSTATUS capture_large(const void *user, PWSTR *out, SIZE_T *chars, ATOM *atom, BOOLEAN resource)
 {
     *out = nullptr;
     if (chars)
@@ -2782,7 +2782,7 @@ static NTSTATUS capture_large_string(const void *user, PWSTR *out, SIZE_T *chars
         return STATUS_ACCESS_VIOLATION;
     }
     SIZE_T n;
-    if (ansi && bytes >= 3 && raw[0] == 0xFF) {
+    if (resource && ansi && bytes >= 3 && raw[0] == 0xFF) {
         text[0] = 0xFFFF;
         text[1] = (WCHAR)(raw[1] | raw[2] << 8);
         n = 2;
@@ -2800,6 +2800,11 @@ static NTSTATUS capture_large_string(const void *user, PWSTR *out, SIZE_T *chars
     if (chars)
         *chars = n;
     return STATUS_SUCCESS;
+}
+
+static NTSTATUS capture_large_string(const void *user, PWSTR *out, SIZE_T *chars, ATOM *atom)
+{
+    return capture_large(user, out, chars, atom, TRUE);
 }
 
 static NTSTATUS capture_class_name(PUNICODE_STRING user, PWSTR *name, ATOM *atom)
@@ -2901,6 +2906,7 @@ static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR ver
                           HINSTANCE instance, LPVOID param, LONG awareness)
 {
     HWND result = nullptr;
+    BOOLEAN ansi_creator = (ex_style & 0x80000000u) != 0;
     ex_style &= ~0x80000000u;
     DWORD requested_style = style;
     UserEnter();
@@ -2953,6 +2959,17 @@ static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR ver
         WndExtraChanged(w, 0, w->ExtraSize);
     }
     *WndEdit(w, Ansi) = cls->Ansi;
+    /*
+     * measured on windows 11: a control of user32 made by CreateWindowExA is an ansi window, IsWindowUnicode says no,
+     * as it gets the ansi one of the two procedures its class has in ntdll.
+     */
+    for (ULONG i = 0; ansi_creator && !cls->Ansi && w->Proc && i < 24; i++) {
+        if ((ULONG64)(ULONG_PTR)w->Proc == ClientPfn(24 + i) && ClientPfn(i)) {
+            *WndEdit(w, Proc) = (WNDPROC)(ULONG_PTR)ClientPfn(i);
+            *WndEdit(w, Ansi) = TRUE;
+            break;
+        }
+    }
     *WndEdit(w, Instance) = instance;
     *WndEdit(w, Owner) = owner;
     /*
@@ -3989,11 +4006,12 @@ DWORD NTAPI NtUserGetWindowContextHelpId(HWND hwnd)
     return id;
 }
 
+/* DefSetText of user32 hands the text as a LARGE_STRING, ansi when SetWindowTextA or an ansi WM_SETTEXT brought it. */
 BOOL NTAPI NtUserDefSetText(HWND hwnd, PUNICODE_STRING user_text)
 {
     PWSTR text = nullptr;
     SIZE_T chars = 0;
-    if (user_text && !NT_SUCCESS(W32CaptureString(user_text, &text, &chars)))
+    if ((ULONG_PTR)user_text >= 0x10000 && !NT_SUCCESS(capture_large(user_text, &text, &chars, nullptr, FALSE)))
         return FALSE;
     UserEnter();
     WND *w = WndLookup(hwnd);
