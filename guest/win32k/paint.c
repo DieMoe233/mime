@@ -1041,7 +1041,17 @@ BOOL NTAPI NtUserPrintWindow(HWND hwnd, HDC hdc, UINT flags)
     WND *w = WndLookup(hwnd);
     WND *top = w ? WndTopLevel(w) : nullptr;
     BOOL ok = FALSE;
-    if (w && w != WndDesktop() && top) {
+    /* NtUserPrintWindow: a handle that is no window, then flags past PW_CLIENTONLY and PW_RENDERFULLCONTENT, fail. */
+    if (!w) {
+        W32SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    } else if (w != WndDesktop() && (flags & 3) != flags) {
+        W32SetLastError(ERROR_INVALID_PARAMETER);
+        w = nullptr;
+    }
+    /* nowhere to print to prints nothing and succeeds. */
+    if (w && w != WndDesktop() && top && !hdc) {
+        ok = TRUE;
+    } else if (w && w != WndDesktop() && top) {
         BOOLEAN client = (flags & 1) != 0; /* PW_CLIENTONLY */
         RECT r = client ? w->ClientRect : w->WindowRect;
         LONG width = r.right - r.left, height = r.bottom - r.top;
