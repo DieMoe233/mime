@@ -1257,7 +1257,7 @@ static NTSTATUS NTAPI empty_driver(PDRIVER_OBJECT driver, PUNICODE_STRING regist
 
 /*
  * the class drivers of the keyboard and mouse: their devices open, as programs that look a raw input device up by its
- * name do, and take no requests, since the window manager reads the input.
+ * name do. the keyboard tells its attributes and they take no other request, since the window manager reads the input.
  */
 static NTSTATUS NTAPI class_open(PDEVICE_OBJECT device, PIRP irp)
 {
@@ -1275,6 +1275,39 @@ static NTSTATUS NTAPI class_refuse(PDEVICE_OBJECT device, PIRP irp)
     return STATUS_INVALID_DEVICE_REQUEST;
 }
 
+/*
+ * the keyboard tells what it is, as the port driver of a PS/2 keyboard does through the class driver: the enhanced
+ * keyboard of 101 keys in scan code set 1, with the queue and the typematic limits i8042prt gives by default.
+ */
+static NTSTATUS NTAPI keyboard_control(PDEVICE_OBJECT device, PIRP irp)
+{
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+    NTSTATUS status = STATUS_INVALID_DEVICE_REQUEST;
+    ULONG_PTR information = 0;
+    if (stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_KEYBOARD_QUERY_ATTRIBUTES) {
+        if (stack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(KEYBOARD_ATTRIBUTES)) {
+            status = STATUS_BUFFER_TOO_SMALL;
+        } else {
+            *(PKEYBOARD_ATTRIBUTES)irp->AssociatedIrp.SystemBuffer = (KEYBOARD_ATTRIBUTES){
+                .KeyboardIdentifier = {4, 0},
+                .KeyboardMode = 1,
+                .NumberOfFunctionKeys = 12,
+                .NumberOfIndicators = 3,
+                .NumberOfKeysTotal = 101,
+                .InputDataQueueLength = 1200,
+                .KeyRepeatMinimum = {0, 2, 250},
+                .KeyRepeatMaximum = {0, 30, 1000},
+            };
+            status = STATUS_SUCCESS;
+            information = sizeof(KEYBOARD_ATTRIBUTES);
+        }
+    }
+    irp->IoStatus.Status = status;
+    irp->IoStatus.Information = information;
+    IofCompleteRequest(irp, IO_NO_INCREMENT);
+    return status;
+}
+
 static NTSTATUS class_driver(PDRIVER_OBJECT driver, PCWSTR device_name, ULONG type)
 {
     for (ULONG i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; i++)
@@ -1290,7 +1323,9 @@ static NTSTATUS class_driver(PDRIVER_OBJECT driver, PCWSTR device_name, ULONG ty
 
 static NTSTATUS NTAPI kbdclass_entry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
 {
-    return class_driver(driver, L"\\Device\\KeyboardClass0", 0x0b /* FILE_DEVICE_KEYBOARD */);
+    NTSTATUS status = class_driver(driver, L"\\Device\\KeyboardClass0", 0x0b /* FILE_DEVICE_KEYBOARD */);
+    driver->MajorFunction[IRP_MJ_DEVICE_CONTROL] = keyboard_control;
+    return status;
 }
 
 static NTSTATUS NTAPI mouclass_entry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
