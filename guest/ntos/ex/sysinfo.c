@@ -3290,11 +3290,6 @@ NTSTATUS NTAPI NtRaiseHardError(NTSTATUS status, ULONG count, ULONG string_mask,
     return result;
 }
 
-NTSTATUS NTAPI NtTraceEvent(HANDLE handle, ULONG flags, ULONG length, PVOID data)
-{
-    return STATUS_SUCCESS;
-}
-
 /*
  * the product policy values a program reads. windows keeps them in a signed blob, here they are the ones of windows 11
  * pro 26300: the edition GetProductInfo answers and the languages the edition may show, which the mui cache is made of.
