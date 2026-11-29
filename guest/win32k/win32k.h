@@ -865,6 +865,7 @@ void DeskClassFreed(struct WND_CLASS *c);
 /* client.c: the calls into the genuine user32 of the program. */
 void ClientThreadSetup(void);
 ULONG64 ClientPfn(ULONG index);
+WPARAM ClientCharFromAnsi(UINT msg, WPARAM wparam);
 HMODULE ClientLoadLibrary(PCWSTR library, PCWSTR init);
 HANDLE ClientCopyImage(HANDLE image, UINT type, int cx, int cy, UINT flags);
 PVOID ClientAllocExtraBytes(ULONG size);

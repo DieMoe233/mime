@@ -684,6 +684,18 @@ static WPARAM char_for(WPARAM wparam, BOOLEAN ansi)
     return (wparam & ~(WPARAM)0xFFFF) | (UCHAR)narrow;
 }
 
+/* NtUserfnINWPARAMCHAR: the character an ansi sender gives in wparam, made wide. */
+WPARAM ClientCharFromAnsi(UINT msg, WPARAM wparam)
+{
+    ULONG fn = msg < 0x400 ? g_message_fn[msg] : SFN_DWORD;
+    if ((fn != SFN_INWPARAMCHAR && fn != SFN_INWPARAMDBCSCHAR) || (wparam & 0xFFFF) < 0x80 || (wparam & 0xFF00))
+        return wparam;
+    CHAR narrow = (CHAR)wparam;
+    WCHAR wide = 0;
+    RtlMultiByteToUnicodeN(&wide, sizeof(wide), nullptr, &narrow, 1);
+    return (wparam & ~(WPARAM)0xFFFF) | wide;
+}
+
 /*
  * a window procedure of user mode, for a message win32k holds the data of: lparam points at size bytes of the kind
  * MsgSend gives, which come back changed for the messages whose procedure writes them.
@@ -708,11 +720,13 @@ LRESULT ClientCallWindowProc(WND *w, WNDPROC proc, BOOLEAN ansi, UINT msg, WPARA
     case SFN_DWORD6:
     case SFN_EMPTY:
     case SFN_NCDESTROY:
+    case SFN_INWPARAMDBCSCHAR:
     case SFN_INWPARAMCHAR: {
         if (!value && lparam)
             return unsupported(msg, kind);
         FNDWORDMSG m = {};
-        head_of(&m.Head, pwnd, msg, fn == SFN_INWPARAMCHAR ? char_for(wparam, ansi) : wparam);
+        BOOLEAN chars = fn == SFN_INWPARAMCHAR || fn == SFN_INWPARAMDBCSCHAR;
+        head_of(&m.Head, pwnd, msg, chars ? char_for(wparam, ansi) : wparam);
         m.Lparam = value ? lparam : 0;
         m.Xparam = xparam;
         m.Xpfn = xpfn;

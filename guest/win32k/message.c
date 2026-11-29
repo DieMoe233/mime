@@ -1797,6 +1797,8 @@ LRESULT NTAPI NtUserMessageCall(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
     }
     UserEnter();
     LRESULT r = 0;
+    if (ansi)
+        wparam = ClientCharFromAnsi(msg, wparam);
     W32THREAD *caller = W32GetThread();
     BOOLEAN was_ansi = caller ? caller->SendAnsi : FALSE;
     if (caller) {
