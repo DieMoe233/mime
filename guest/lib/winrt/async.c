@@ -1,6 +1,16 @@
+/*
+ * asynchronous operations, agile like the system's. one is either over when it is handed out, or running: its work
+ * goes to the thread pool and ends it with WrtAsyncFinish, reporting progress on the way. as in the system's: the
+ * completed handler is given once and called when the operation ends, at once when it is over already; Cancel asks
+ * a running operation to stop and ends it as canceled; the results are there only for a completed operation, the
+ * error of a failed one, and E_ILLEGAL_METHOD_CALL otherwise; Close of a running operation is an illegal change of
+ * state.
+ */
 #include "winrt.h"
 
-typedef struct ASYNC {
+#define E_ILLEGAL_STATE_CHANGE_ ((HRESULT)0x8000000DL)
+
+struct WRT_ASYNC {
     WRT_AGILE Object;
     SRWLOCK Lock;
     const WRT_ASYNC_TYPE *Type;
@@ -8,13 +18,19 @@ typedef struct ASYNC {
     UINT32 Id;
     AsyncStatus Status;
     HRESULT Error;
-    BOOL Closed;
+    BOOL Closed, CancelAsked;
     IAsyncCompletedHandler *Handler;
     IUnknown *Progress;
     UINT64 Value;
     IUnknown *Result;
     HSTRING String;
-} ASYNC;
+    WRT_ASYNC_WORK Work;
+    void *Context;
+    void (*FreeContext)(void *context);
+    void (*Cancel)(void *context);
+};
+
+typedef struct WRT_ASYNC ASYNC;
 
 /* IAsyncOperationWithProgress: the progress handler comes before the completed one. */
 typedef struct IWrtAsyncProgress IWrtAsyncProgress;
@@ -34,6 +50,14 @@ static FARPROC combase_proc(LPCSTR name)
 {
     HMODULE combase = LoadLibraryW(L"combase.dll");
     return combase ? GetProcAddress(combase, name) : nullptr;
+}
+
+static void delete_string(HSTRING string)
+{
+    typedef HRESULT(WINAPI * DELETE_STRING)(HSTRING);
+    DELETE_STRING free_string = string ? (DELETE_STRING)(void *)combase_proc("WindowsDeleteString") : nullptr;
+    if (free_string)
+        free_string(string);
 }
 
 static ASYNC *async_of(void *iface)
@@ -87,13 +111,19 @@ static HRESULT STDMETHODCALLTYPE info_get_error(IAsyncInfo *This, HRESULT *error
     return hr;
 }
 
-/* an operation that is over cannot be cancelled any more. */
+/* a running operation is asked to stop once; an operation that is over stays as it ended. */
 static HRESULT STDMETHODCALLTYPE info_cancel(IAsyncInfo *This)
 {
     ASYNC *a = async_of(This);
-    AcquireSRWLockShared(&a->Lock);
+    AcquireSRWLockExclusive(&a->Lock);
     HRESULT hr = live(a);
-    ReleaseSRWLockShared(&a->Lock);
+    BOOL ask = SUCCEEDED(hr) && a->Status == AsyncStatus_Started && !a->CancelAsked;
+    if (ask)
+        a->CancelAsked = TRUE;
+    void (*cancel)(void *) = ask ? a->Cancel : nullptr;
+    ReleaseSRWLockExclusive(&a->Lock);
+    if (cancel)
+        cancel(a->Context);
     return hr;
 }
 
@@ -101,15 +131,17 @@ static HRESULT STDMETHODCALLTYPE info_close(IAsyncInfo *This)
 {
     ASYNC *a = async_of(This);
     AcquireSRWLockExclusive(&a->Lock);
-    a->Closed = TRUE;
+    HRESULT hr = a->Status == AsyncStatus_Started && !a->Closed ? E_ILLEGAL_STATE_CHANGE_ : S_OK;
+    if (SUCCEEDED(hr))
+        a->Closed = TRUE;
     ReleaseSRWLockExclusive(&a->Lock);
-    return S_OK;
+    return hr;
 }
 
 static const IAsyncInfoVtbl info_vtbl = {WRT_INSPECTABLE_ENTRIES(IAsyncInfo), info_get_id, info_get_status,
                                          info_get_error, info_cancel, info_close};
 
-/* the handler is given once, and called at once since the operation is over. */
+/* the handler is given once, and called at once when the operation is over already. */
 static HRESULT put_completed(ASYNC *a, IAsyncCompletedHandler *handler)
 {
     AcquireSRWLockExclusive(&a->Lock);
@@ -124,7 +156,7 @@ static HRESULT put_completed(ASYNC *a, IAsyncCompletedHandler *handler)
         a->Handler = handler;
     }
     ReleaseSRWLockExclusive(&a->Lock);
-    if (SUCCEEDED(hr))
+    if (SUCCEEDED(hr) && status != AsyncStatus_Started)
         handler->lpVtbl->Invoke(handler, WrtAgileIface(&a->Object), status);
     return hr;
 }
@@ -142,7 +174,6 @@ static HRESULT get_completed(ASYNC *a, IAsyncCompletedHandler **handler)
     return hr;
 }
 
-/* the error when the operation failed, then the result. */
 static HRESULT get_results(ASYNC *a, void *result)
 {
     WRT_RESULT_KIND kind = a->Type->Result;
@@ -159,7 +190,9 @@ static HRESULT get_results(ASYNC *a, void *result)
     AcquireSRWLockShared(&a->Lock);
     HRESULT hr = live(a);
     if (SUCCEEDED(hr))
-        hr = a->Status == AsyncStatus_Error ? a->Error : S_OK;
+        hr = a->Status == AsyncStatus_Error       ? a->Error
+             : a->Status == AsyncStatus_Completed ? S_OK
+                                                  : E_ILLEGAL_METHOD_CALL;
     if (SUCCEEDED(hr)) {
         if (kind == WRT_RESULT_BOOL)
             *(BOOLEAN *)result = a->Value != 0;
@@ -210,7 +243,6 @@ static HRESULT STDMETHODCALLTYPE op_get_results(IAsyncOperation *This, void *res
     return get_results(async_of(This), result);
 }
 
-/* progress is never reported: the work is done before the handler can be given. */
 static HRESULT STDMETHODCALLTYPE progress_put_progress(IWrtAsyncProgress *This, IUnknown *handler)
 {
     ASYNC *a = async_of(This);
@@ -267,6 +299,13 @@ static const IWrtAsyncProgressVtbl progress_vtbl = {WRT_INSPECTABLE_ENTRIES(IWrt
                                                     progress_get_completed,
                                                     progress_get_results};
 
+static void release_result(IUnknown *object, HSTRING string)
+{
+    if (object)
+        object->lpVtbl->Release(object);
+    delete_string(string);
+}
+
 static void async_destroy(WRT_OBJECT *object)
 {
     ASYNC *a = (ASYNC *)object;
@@ -274,33 +313,17 @@ static void async_destroy(WRT_OBJECT *object)
         a->Handler->lpVtbl->Release(a->Handler);
     if (a->Progress)
         a->Progress->lpVtbl->Release(a->Progress);
-    if (a->Result)
-        a->Result->lpVtbl->Release(a->Result);
-    if (a->String) {
-        typedef HRESULT(WINAPI * DELETE_STRING)(HSTRING);
-        DELETE_STRING delete_string = (DELETE_STRING)(void *)combase_proc("WindowsDeleteString");
-        if (delete_string)
-            delete_string(a->String);
-    }
+    release_result(a->Result, a->String);
+    if (a->FreeContext)
+        a->FreeContext(a->Context);
     HeapFree(GetProcessHeap(), 0, a);
 }
 
-static HRESULT completed(const WRT_ASYNC_TYPE *type, HRESULT error, UINT64 value, IUnknown *object, HSTRING string,
-                         void **operation)
+static ASYNC *async_new(const WRT_ASYNC_TYPE *type)
 {
-    *operation = nullptr;
     ASYNC *a = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*a));
-    if (!a) {
-        if (object)
-            object->lpVtbl->Release(object);
-        if (string) {
-            typedef HRESULT(WINAPI * DELETE_STRING)(HSTRING);
-            DELETE_STRING delete_string = (DELETE_STRING)(void *)combase_proc("WindowsDeleteString");
-            if (delete_string)
-                delete_string(string);
-        }
-        return E_OUTOFMEMORY;
-    }
+    if (!a)
+        return nullptr;
     /* each object carries its class, which names the operation it is. */
     a->Class = (WRT_CLASS){type->Name, 2, {type->Iid, &IID_IAsyncInfo}, 0, async_destroy};
     const void *vtables[2] = {type->Progress                     ? (const void *)&progress_vtbl
@@ -311,6 +334,19 @@ static HRESULT completed(const WRT_ASYNC_TYPE *type, HRESULT error, UINT64 value
     InitializeSRWLock(&a->Lock);
     a->Type = type;
     a->Id = (UINT32)InterlockedIncrement(&g_ids);
+    a->Status = AsyncStatus_Started;
+    return a;
+}
+
+static HRESULT completed(const WRT_ASYNC_TYPE *type, HRESULT error, UINT64 value, IUnknown *object, HSTRING string,
+                         void **operation)
+{
+    *operation = nullptr;
+    ASYNC *a = async_new(type);
+    if (!a) {
+        release_result(object, string);
+        return E_OUTOFMEMORY;
+    }
     a->Status = FAILED(error) ? AsyncStatus_Error : AsyncStatus_Completed;
     a->Error = error;
     a->Value = value;
@@ -334,4 +370,92 @@ HRESULT WrtAsyncCompleted64(const WRT_ASYNC_TYPE *type, HRESULT error, UINT64 va
 HRESULT WrtAsyncCompletedString(const WRT_ASYNC_TYPE *type, HRESULT error, HSTRING string, void **operation)
 {
     return completed(type, error, 0, nullptr, string, operation);
+}
+
+/* ------------------------------------------------------------------ running operations */
+
+static DWORD WINAPI run(void *parameter)
+{
+    ASYNC *a = parameter;
+    a->Work(a, a->Context);
+    WrtAgileRelease((WRT_IFACE *)WrtAgileIface(&a->Object));
+    return 0;
+}
+
+HRESULT WrtAsyncRun(const WRT_ASYNC_TYPE *type, WRT_ASYNC_WORK work, void *context, void (*free_context)(void *),
+                    void (*cancel)(void *), void **operation)
+{
+    *operation = nullptr;
+    ASYNC *a = async_new(type);
+    if (!a) {
+        if (free_context)
+            free_context(context);
+        return E_OUTOFMEMORY;
+    }
+    a->Work = work;
+    a->Context = context;
+    a->FreeContext = free_context;
+    a->Cancel = cancel;
+    /* the work holds a reference of its own until it is done. */
+    WrtAgileAddRef((WRT_IFACE *)WrtAgileIface(&a->Object));
+    if (!QueueUserWorkItem(run, a, WT_EXECUTELONGFUNCTION)) {
+        DWORD error = GetLastError();
+        WrtAgileRelease((WRT_IFACE *)WrtAgileIface(&a->Object));
+        WrtAgileRelease((WRT_IFACE *)WrtAgileIface(&a->Object));
+        return HRESULT_FROM_WIN32(error);
+    }
+    *operation = WrtAgileIface(&a->Object);
+    return S_OK;
+}
+
+BOOL WrtAsyncCanceled(WRT_ASYNC *a)
+{
+    AcquireSRWLockShared(&a->Lock);
+    BOOL canceled = a->CancelAsked;
+    ReleaseSRWLockShared(&a->Lock);
+    return canceled;
+}
+
+void WrtAsyncFinish(WRT_ASYNC *a, HRESULT error, UINT64 value, IUnknown *object, HSTRING string)
+{
+    AcquireSRWLockExclusive(&a->Lock);
+    if (a->Status != AsyncStatus_Started) {
+        ReleaseSRWLockExclusive(&a->Lock);
+        release_result(object, string);
+        return;
+    }
+    if (a->CancelAsked) {
+        /* measured on windows 11: a canceled operation tells no error. */
+        a->Status = AsyncStatus_Canceled;
+        a->Error = S_OK;
+        release_result(object, string);
+    } else {
+        a->Status = FAILED(error) ? AsyncStatus_Error : AsyncStatus_Completed;
+        a->Error = error;
+        a->Value = value;
+        a->Result = object;
+        a->String = string;
+    }
+    AsyncStatus status = a->Status;
+    IAsyncCompletedHandler *handler = a->Handler;
+    if (handler)
+        handler->lpVtbl->AddRef(handler);
+    ReleaseSRWLockExclusive(&a->Lock);
+    if (handler) {
+        handler->lpVtbl->Invoke(handler, WrtAgileIface(&a->Object), status);
+        handler->lpVtbl->Release(handler);
+    }
+}
+
+void WrtAsyncReport(WRT_ASYNC *a, WRT_ASYNC_REPORT report, const void *progress)
+{
+    AcquireSRWLockShared(&a->Lock);
+    IUnknown *handler = a->Status == AsyncStatus_Started && !a->CancelAsked ? a->Progress : nullptr;
+    if (handler)
+        handler->lpVtbl->AddRef(handler);
+    ReleaseSRWLockShared(&a->Lock);
+    if (handler) {
+        report(handler, WrtAgileIface(&a->Object), progress);
+        handler->lpVtbl->Release(handler);
+    }
 }
