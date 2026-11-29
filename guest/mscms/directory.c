@@ -356,6 +356,7 @@ typedef struct ENUMTYPEA {
 } ENUMTYPEA;
 
 #define ET_DEVICENAME 0x00000001
+#define ET_DEVICECLASS 0x00010000
 #define ET_CMMTYPE 0x00000010
 #define ET_CLASS 0x00000020
 #define ET_DATACOLORSPACE 0x00000040
@@ -389,7 +390,7 @@ static BOOL matches(const WCHAR *name, const ENUMTYPEW *e)
         DWORD flag, want;
         int at;
     } checks[] = {
-        {ET_CMMTYPE, e ? e->dwCMMType : 0, 4},          {ET_CLASS, e ? e->dwClass : 0, 12},
+        {ET_DEVICECLASS, e ? e->dwDeviceClass : 0, 12}, {ET_CMMTYPE, e ? e->dwCMMType : 0, 4},          {ET_CLASS, e ? e->dwClass : 0, 12},
         {ET_DATACOLORSPACE, e ? e->dwDataColorSpace : 0, 16}, {ET_CONNECTIONSPACE, e ? e->dwConnectionSpace : 0, 20},
         {ET_SIGNATURE, e ? e->dwSignature : 0, 36},     {ET_PLATFORM, e ? e->dwPlatform : 0, 40},
         {ET_PROFILEFLAGS, e ? e->dwProfileFlags : 0, 44}, {ET_MANUFACTURER, e ? e->dwManufacturer : 0, 48},
@@ -404,10 +405,37 @@ static BOOL matches(const WCHAR *name, const ENUMTYPEW *e)
     return TRUE;
 }
 
-static BOOL profile_extension(const WCHAR *name)
+static BOOL icc_extension(const WCHAR *name)
 {
     const WCHAR *dot = wcsrchr(name, L'.');
     return dot && (!_wcsicmp(dot, L".icm") || !_wcsicmp(dot, L".icc"));
+}
+
+/* the device, appearance and gamut map models of wcs. */
+static BOOL wcs_extension(const WCHAR *name)
+{
+    const WCHAR *dot = wcsrchr(name, L'.');
+    return dot && (!_wcsicmp(dot, L".cdmp") || !_wcsicmp(dot, L".camp") || !_wcsicmp(dot, L".gmmp"));
+}
+
+static void reverse_names(WCHAR *list, SIZE_T used)
+{
+    for (SIZE_T a = 0, b = used; a + 1 < b; a++, b--) {
+        WCHAR t = list[a];
+        list[a] = list[b - 1];
+        list[b - 1] = t;
+    }
+    for (SIZE_T start = 0; start < used;) {
+        SIZE_T end = start;
+        while (end < used && list[end])
+            end++;
+        for (SIZE_T a = start, b = end; a + 1 < b; a++, b--) {
+            WCHAR t = list[a];
+            list[a] = list[b - 1];
+            list[b - 1] = t;
+        }
+        start = end + 1;
+    }
 }
 
 /*
@@ -424,11 +452,12 @@ static WCHAR *enumerate(DWORD scope, const ENUMTYPEW *e, DWORD *bytes, DWORD *co
     WCHAR *device_list = nullptr;
     if (e && (e->dwFields & ET_DEVICENAME) && e->pDeviceName) {
         device_list = associations(per_user(e->pDeviceName) ? SCOPE_USER : scope, e->pDeviceName);
-        if (!device_list && e->dwClass == CLASS_MONITOR) {
-            /* a display with nothing associated shows the default profile. */
-            device_list = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(default_profile) + sizeof(WCHAR));
-            if (device_list)
-                memcpy(device_list, default_profile, sizeof(default_profile));
+        if (!device_list) {
+            /* measured on windows 11: a device with nothing associated has an empty list and the error of a missing file. */
+            out[0] = 0;
+            *bytes = sizeof(WCHAR);
+            SetLastError(ERROR_FILE_NOT_FOUND);
+            return out;
         }
     }
     WIN32_FIND_DATAW fd;
@@ -449,7 +478,8 @@ static WCHAR *enumerate(DWORD scope, const ENUMTYPEW *e, DWORD *bytes, DWORD *co
                 break;
             name = fd.cFileName;
         }
-        if ((device_list || (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && profile_extension(name))) && matches(name, e)) {
+        BOOL file = !device_list && !(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+        if ((file && wcs_extension(name)) || ((device_list || (file && icc_extension(name))) && matches(name, e))) {
             size_t n = wcslen(name) + 1;
             if (used + n + 1 > cap) {
                 cap = (used + n + 1) * 2;
@@ -469,6 +499,9 @@ static WCHAR *enumerate(DWORD scope, const ENUMTYPEW *e, DWORD *bytes, DWORD *co
     }
     if (find != INVALID_HANDLE_VALUE)
         FindClose(find);
+    /* measured on windows 11: the directory comes last name first, and a wcs model passes any filter. */
+    if (!device_list && used > 1)
+        reverse_names(out, used - 1);
     HeapFree(GetProcessHeap(), 0, device_list);
     out[used++] = 0;
     *bytes = (DWORD)used * sizeof(WCHAR);
@@ -477,10 +510,11 @@ static WCHAR *enumerate(DWORD scope, const ENUMTYPEW *e, DWORD *bytes, DWORD *co
 
 static BOOL enum_out(WCHAR *list, DWORD bytes, BYTE *buffer, DWORD *size)
 {
-    BOOL ok = buffer && *size >= bytes;
-    if (ok)
+    /* an empty list needs no buffer. */
+    BOOL ok = bytes <= sizeof(WCHAR) || (buffer && *size >= bytes);
+    if (buffer && *size >= bytes)
         memcpy(buffer, list, bytes);
-    else
+    if (!ok)
         SetLastError(ERROR_INSUFFICIENT_BUFFER);
     *size = bytes;
     HeapFree(GetProcessHeap(), 0, list);
