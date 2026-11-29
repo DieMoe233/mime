@@ -41,6 +41,7 @@ EXPORTS
     SHDefExtractIconW @6
     SHGetSetSettings @68
     SHGetSettings @534
+    SHGetDataFromIDListA @491
     SHGetDataFromIDListW @492
     ShellAboutW @570
     ShellAboutA @569

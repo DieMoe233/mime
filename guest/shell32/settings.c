@@ -185,14 +185,15 @@ typedef struct SH_DESCRIPTION_ID {
 #define SHDID_ROOT_REGITEM 1
 
 /* of an item of a file system folder: its find data, or the kind of the item. */
-SHSTDAPI HRESULT WINAPI SHGetDataFromIDListW(IShellFolder *folder, PCUITEMID_CHILD pidl, int format, void *data, int size)
+static HRESULT item_data(IShellFolder *folder, PCUITEMID_CHILD pidl, int format, void *data, int size, BOOL wide)
 {
     if (!data || !folder || !pidl)
         return E_INVALIDARG;
     memset(data, 0, (SIZE_T)size);
     if (format < SHGDFIL_FINDDATA || format > SHGDFIL_DESCRIPTIONID)
         return E_INVALIDARG;
-    if ((format == SHGDFIL_FINDDATA && size < (int)sizeof(WIN32_FIND_DATAW)) ||
+    int find_size = wide ? (int)sizeof(WIN32_FIND_DATAW) : (int)sizeof(WIN32_FIND_DATAA);
+    if ((format == SHGDFIL_FINDDATA && size < find_size) ||
         (format == SHGDFIL_DESCRIPTIONID && size < (int)sizeof(SH_DESCRIPTION_ID)))
         return E_INVALIDARG;
     if (format == SHGDFIL_NETRESOURCE)
@@ -216,12 +217,30 @@ SHSTDAPI HRESULT WINAPI SHGetDataFromIDListW(IShellFolder *folder, PCUITEMID_CHI
     } else {
         FindClose(find);
     }
-    if (format == SHGDFIL_FINDDATA) {
+    if (format == SHGDFIL_FINDDATA && wide) {
         memcpy(data, &found, sizeof(found));
+        return S_OK;
+    }
+    if (format == SHGDFIL_FINDDATA) {
+        WIN32_FIND_DATAA *narrow = data;
+        memcpy(narrow, &found, FIELD_OFFSET(WIN32_FIND_DATAA, cFileName));
+        WideCharToMultiByte(CP_ACP, 0, found.cFileName, -1, narrow->cFileName, sizeof(narrow->cFileName), nullptr, nullptr);
+        WideCharToMultiByte(CP_ACP, 0, found.cAlternateFileName, -1, narrow->cAlternateFileName,
+                            sizeof(narrow->cAlternateFileName), nullptr, nullptr);
         return S_OK;
     }
     ((SH_DESCRIPTION_ID *)data)->Id = (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? SHDID_FS_DIRECTORY : SHDID_FS_FILE;
     return S_OK;
+}
+
+SHSTDAPI HRESULT WINAPI SHGetDataFromIDListW(IShellFolder *folder, PCUITEMID_CHILD pidl, int format, void *data, int size)
+{
+    return item_data(folder, pidl, format, data, size, TRUE);
+}
+
+SHSTDAPI HRESULT WINAPI SHGetDataFromIDListA(IShellFolder *folder, PCUITEMID_CHILD pidl, int format, void *data, int size)
+{
+    return item_data(folder, pidl, format, data, size, FALSE);
 }
 
 /* ------------------------------------------------------------------ unique names */
