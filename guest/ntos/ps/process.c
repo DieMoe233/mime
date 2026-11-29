@@ -1202,6 +1202,7 @@ NTSTATUS NTAPI NtSetInformationProcess(HANDLE handle, PROCESSINFOCLASS klass, PV
     case ProcessBasePriority:
     case ProcessPriorityBoost:
     case ProcessDefaultHardErrorMode:
+    case ProcessDebugFlags:
     case MX_PROCESS_PRIORITY_CLASS_EX:
         expected = sizeof(ULONG);
         break;
@@ -1266,6 +1267,13 @@ NTSTATUS NTAPI NtSetInformationProcess(HANDLE handle, PROCESSINFOCLASS klass, PV
     }
     case ProcessPriorityBoost:
         process->DisableBoost = (ULONG)value != 0;
+        break;
+    case ProcessDebugFlags:
+        /* PROCESS_DEBUG_INHERIT is the one flag, measured on windows 11 26300. */
+        if ((ULONG)value & ~1u)
+            status = STATUS_INVALID_PARAMETER;
+        else
+            process->NoDebugInherit = !((ULONG)value & 1);
         break;
     case ProcessDefaultHardErrorMode:
         /* the bits a job forces on its processes cannot be cleared. */
