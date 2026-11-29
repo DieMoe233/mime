@@ -673,7 +673,7 @@ list(APPEND MIME_EXTRA_DLLS sensapi:0x7FEBF0000000 verifier:0x7FEBE0000000 wldp:
     twinapi.appcore:0x7FEBC0000000 fwpuclnt:0x7FEBB0000000 cryptsvc:0x7FEBA0000000 nlansp_c:0x7FEB90000000 dosvc:0x7FEB80000000
     qmgr:0x7FEB70000000 netprofmsvc:0x7FEB20000000 bthserv:0x7FEB10000000 devmgr:0x7FEB00000000 newdev:0x7FEAF0000000
     ngcsvc:0x7FEAE0000000 dhcpcore:0x7FEAD0000000 dnsrslvr:0x7FEAC0000000 winbrand:0x7FEAB0000000
-    iertutil:0x7FEA80000000)
+    iertutil:0x7FEA80000000 windows.web:0x7FEAA0000000)
 
 foreach(arch IN LISTS MIME_USER_ARCHS)
     set(objects_msi ${arch}-lib-compound ${arch}-lib-cabinet ${arch}-lib-crypto:guest/lib/crypto/hash.c)
@@ -809,11 +809,13 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
         set(libs_${runtime} ${MIME_LIB_${arch}}/combase.lib)
     endforeach()
     # the runtime classes mime writes itself, served from the libraries windows keeps them in.
-    foreach(runtime iertutil)
+    foreach(runtime iertutil windows.web)
         set(objects_${runtime} ${arch}-lib-winrt)
         set(includes_${runtime} guest/lib)
         set(libs_${runtime} ${MIME_LIB_${arch}}/combase.lib)
     endforeach()
+    # json numbers are read and written by the universal c runtime, as windows' library does.
+    list(APPEND libs_windows.web ${MIME_LIB_${arch}}/ucrtbase.lib)
     set(objects_windows.graphics ${arch}-lib-winrt)
     set(includes_windows.graphics guest/lib)
     set(libs_windows.graphics ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/combase.lib ${MIME_LIB_${arch}}/shcore.lib
@@ -904,6 +906,8 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
             set(file Windows.Networking.Connectivity.dll)
         elseif(name STREQUAL "cryptowinrt")
             set(file CryptoWinRT.dll)
+        elseif(name STREQUAL "windows.web")
+            set(file Windows.Web.dll)
         endif()
         mime_glob(sources guest/${name}/*.c guest/${name}/*.cpp guest/${name}/${arch}/*.S)
         # the classes are those mime's combase had, each compiled into the library windows keeps it in.

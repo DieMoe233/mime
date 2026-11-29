@@ -87,6 +87,31 @@
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
 
+; Windows.Web.dll, for 64 bit programs.
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Data.Json.JsonArray]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\system32\\Windows.Web.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Data.Json.JsonError]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\system32\\Windows.Web.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Data.Json.JsonObject]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\system32\\Windows.Web.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Data.Json.JsonValue]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\system32\\Windows.Web.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
 ; iertutil.dll, for 64 bit programs.
 [HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Foundation.Uri]
 "ActivationType"=dword:00000000
