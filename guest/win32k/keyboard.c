@@ -120,32 +120,118 @@ const KEYBOARD_ATTRIBUTES *KeyboardAttributes(void)
 }
 
 /*
- * the type fields of the tables of a layout, dwType and dwSubType of KBDTABLES. the layouts here follow the host and
- * hold what the layout files of windows hold outside japanese and korean: zero in both, and no table of a maker.
+ * the type fields of the tables of a layout, dwType and dwSubType of KBDTABLES, and the table of the maker its file
+ * may have, KBDNLSTABLES. the layout files of windows hold zero in both and no such table, but the japanese and
+ * korean ones: these two languages name the file of the keyboard in the parameters of the port driver, and each such
+ * file has its own fields, listed here as the files of windows 26300 carry them.
  */
-#define LAYOUT_TYPE 0u
-#define LAYOUT_SUBTYPE 0u
+typedef struct LAYOUT_FIELDS {
+    PCWSTR File;
+    ULONG Type;
+    ULONG Subtype;
+    BOOLEAN Maker;
+    USHORT MakerId;          /* OEMIdentifier. */
+    USHORT MakerInformation; /* LayoutInformation. */
+} LAYOUT_FIELDS;
+
+static const LAYOUT_FIELDS g_layout_files[] = {
+    {L"kbdjpn.dll", 4, 0, TRUE, 0, 0},       {L"kbd101.dll", 4, 0, TRUE, 0, 0},
+    {L"kbd106.dll", 7, 2, TRUE, 0, 0},       {L"kbd106n.dll", 7, 2, TRUE, 0, 0},
+    {L"kbdax2.dll", 7, 1, TRUE, 0, 0},       {L"kbdibm02.dll", 7, 4, TRUE, 0, 0},
+    {L"kbdnec.dll", 7, 0xD02, TRUE, 0, 0x02}, {L"kbdnec95.dll", 7, 0xD02, TRUE, 13, 0x02},
+    {L"kbdnecat.dll", 7, 0xD02, TRUE, 0, 0x02}, {L"kbdnecnt.dll", 7, 0xD02, TRUE, 13, 0x02},
+    {L"kbdlk41a.dll", 7, 0x1801, TRUE, 24, 0x10}, {L"f3ahvoas.dll", 7, 0x502, TRUE, 5, 0x21},
+    {L"kbdkor.dll", 8, 0, TRUE, 0, 0},       {L"kbd101a.dll", 8, 0, TRUE, 0, 0},
+    {L"kbd101b.dll", 8, 4, TRUE, 0, 0},      {L"kbd101c.dll", 8, 5, TRUE, 0, 0},
+    {L"kbd103.dll", 8, 6, TRUE, 0, 0},
+};
+
+#ifndef KEY_QUERY_VALUE
+#define KEY_QUERY_VALUE 0x0001
+#endif
+#ifndef REG_SZ
+#define REG_SZ 1
+#endif
+#ifndef LANG_JAPANESE
+#define LANG_JAPANESE 0x11
+#define LANG_KOREAN 0x12
+#endif
+
+NTKERNELAPI NTSTATUS NTAPI ZwOpenKey(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes);
+NTKERNELAPI NTSTATUS NTAPI ZwQueryValueKey(HANDLE key, PUNICODE_STRING name, ULONG klass, PVOID info, ULONG length,
+                                           PULONG result_length);
+
+static const LAYOUT_FIELDS *layout_file(PCWSTR file)
+{
+    for (ULONG i = 0; i < RTL_NUMBER_OF(g_layout_files); i++)
+        if (!_wcsicmp(g_layout_files[i].File, file))
+            return &g_layout_files[i];
+    return nullptr;
+}
+
+/*
+ * the fields of the layout of a handle. kbdjpn and kbdkor read the name of the real file from "LayerDriver JPN" and
+ * "LayerDriver KOR" of the i8042prt parameters, and stand for it themselves when it is not there.
+ */
+static LAYOUT_FIELDS layout_fields(HKL layout)
+{
+    static const LAYOUT_FIELDS plain = {};
+    ULONG language = LOWORD((ULONG_PTR)layout) & 0x3FF;
+    if (language != LANG_JAPANESE && language != LANG_KOREAN)
+        return plain;
+    const LAYOUT_FIELDS *found = nullptr;
+    UNICODE_STRING name;
+    RtlInitUnicodeString(&name, L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\i8042prt\\Parameters");
+    OBJECT_ATTRIBUTES oa;
+    InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, nullptr, nullptr);
+    HANDLE key;
+    if (NT_SUCCESS(ZwOpenKey(&key, KEY_QUERY_VALUE, &oa))) {
+        /* KEY_VALUE_PARTIAL_INFORMATION: the title index, the type and the size, then the data. */
+        struct {
+            ULONG title, type, size;
+            WCHAR data[64];
+        } info;
+        ULONG got = 0;
+        RtlInitUnicodeString(&name, language == LANG_JAPANESE ? L"LayerDriver JPN" : L"LayerDriver KOR");
+        if (NT_SUCCESS(ZwQueryValueKey(key, &name, 2, &info, sizeof(info) - sizeof(WCHAR), &got)) &&
+            info.type == REG_SZ) {
+            info.data[info.size / sizeof(WCHAR)] = 0;
+            found = layout_file(info.data);
+        }
+        ZwClose(key);
+    }
+    if (!found)
+        found = layout_file(language == LANG_JAPANESE ? L"kbdjpn.dll" : L"kbdkor.dll");
+    return *found;
+}
 
 /*
  * GetKeyboardType, as win32kbase 26300 does it. 0 is the type of the keyboard: the one of the active layout, or the
- * device's when the layout has none or has 81. 1 is the subtype of the layout in its low four bits. 2 is the count
- * of function keys of the device. 0x7FFFFFFE and 0x7FFFFFFF are the type and subtype of the layout alone. anything
- * else is 0.
+ * device's when the layout has none or has 81. 1 is the subtype of the layout in its low four bits under the
+ * identifier of the maker, unless the table of the maker says 0 or 2 outright. 2 is the count of function keys of
+ * the device. 0x7FFFFFFE and 0x7FFFFFFF are the type and subtype of the layout alone. anything else is 0.
  */
 int NTAPI NtUserGetKeyboardType(int kind)
 {
     const KEYBOARD_ATTRIBUTES *device = KeyboardAttributes();
+    LAYOUT_FIELDS layout = layout_fields(KeyboardCurrentLayout());
     switch ((ULONG)kind) {
     case 0:
-        return LAYOUT_TYPE && LAYOUT_TYPE != 81 ? (int)LAYOUT_TYPE : device->KeyboardIdentifier.Type;
+        return layout.Type && layout.Type != 81 ? (int)layout.Type : device->KeyboardIdentifier.Type;
     case 1:
-        return LAYOUT_SUBTYPE & 0xF;
+        if (!layout.Maker)
+            return layout.Subtype & 0xF;
+        if (layout.MakerInformation & 0x10)
+            return 0;
+        if (layout.MakerInformation & 0x20)
+            return 2;
+        return (layout.MakerId << 8) | (layout.Subtype & 0xF);
     case 2:
         return device->NumberOfFunctionKeys;
     case 0x7FFFFFFE:
-        return LAYOUT_TYPE != 81 ? (int)LAYOUT_TYPE : 0;
+        return layout.Type != 81 ? (int)layout.Type : 0;
     case 0x7FFFFFFF:
-        return (int)LAYOUT_SUBTYPE;
+        return (int)layout.Subtype;
     default:
         return 0;
     }

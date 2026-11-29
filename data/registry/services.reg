@@ -108,6 +108,14 @@
 "Tag"=dword:00000003
 "Type"=dword:00000001
 
+; the file of the keyboard the japanese and korean layouts load, as windows 11 has them.
+[HKLM\SYSTEM\CurrentControlSet\Services\i8042prt\Parameters]
+"PollingIterations"=dword:00002ee0
+"PollingIterationsMaximum"=dword:00002ee0
+"ResendIterations"=dword:00000003
+"LayerDriver JPN"="kbd101.dll"
+"LayerDriver KOR"="kbd101a.dll"
+
 [HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters]
 "Domain"=""
 
