@@ -287,6 +287,7 @@ void NtUserGetAsyncKeyState(void);
 void NtUserGetClassInfoEx(void);
 void NtUserGetClassName(void);
 void NtUserGetCPD(void);
+void NtGdiPlgBlt(void);
 void NtUserRegisterShellHookWindow(void);
 void NtUserDeregisterShellHookWindow(void);
 void NtUserExcludeUpdateRgn(void);
@@ -1855,6 +1856,11 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtUserDeregisterShellHookWindow & 0xFFF] = (SERVICE){(void *)NtUserDeregisterShellHookWindow, STACK_ARGS(1), 1, 0};
 #else
 #warning "NtUserDeregisterShellHookWindow has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiPlgBlt
+    table[MIME_SVC_NtGdiPlgBlt & 0xFFF] = (SERVICE){(void *)NtGdiPlgBlt, STACK_ARGS(11), 1, 0};
+#else
+#warning "NtGdiPlgBlt has no syscall number"
 #endif
 #ifdef MIME_SVC_NtUserGetCPD
     table[MIME_SVC_NtUserGetCPD & 0xFFF] = (SERVICE){(void *)NtUserGetCPD, STACK_ARGS(3), 1, 0};

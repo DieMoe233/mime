@@ -781,6 +781,71 @@ BOOL NTAPI NtGdiTransparentBlt(HDC hdst, int x, int y, int width, int height, HD
 }
 
 /*
+ * PlgBlt: the source rectangle lands on the parallelogram of three corners, upper left, upper right and lower left.
+ * each pixel of it takes the source pixel its centre falls in, and a monochrome mask keeps only the pixels it has a 1
+ * for.
+ */
+BOOL NTAPI NtGdiPlgBlt(HDC hdst, const POINT *user_points, HDC hsrc, int src_x, int src_y, int width, int height,
+                       HBITMAP mask, int mask_x, int mask_y, DWORD bk_color)
+{
+    POINT pt[3];
+    if (!user_points || !NT_SUCCESS(MimeCopyFromUser(pt, (PVOID)user_points, sizeof(pt))))
+        return FALSE;
+    UserEnter();
+    DRAW_CONTEXT ctx;
+    BOOL ok = FALSE;
+    RECT dirty = {0, 0, 0, 0};
+    DC *src = hsrc ? DcLookup(hsrc) : nullptr;
+    SURFACE *m = mask ? SurfaceLookup(mask) : nullptr;
+    BOOLEAN usable = src && src->Surface && width && height && (!mask || (m && m->Bpp == 1));
+    if (usable && begin_draw(hdst, &ctx)) {
+        DC *dc = ctx.Dc;
+        SURFACE *ds = dc->Surface, *ss = src->Surface;
+        LONG sx = src_x, sy = src_y;
+        DcLogicalToSurface(src, &sx, &sy);
+        for (int i = 0; i < 3; i++)
+            DcLogicalToSurface(dc, &pt[i].x, &pt[i].y);
+        double ax = pt[0].x, ay = pt[0].y, ux = pt[1].x - ax, uy = pt[1].y - ay, vx = pt[2].x - ax, vy = pt[2].y - ay;
+        double det = ux * vy - uy * vx;
+        POINT far = {pt[1].x + pt[2].x - pt[0].x, pt[1].y + pt[2].y - pt[0].y};
+        RECT box = {W32Min(W32Min(pt[0].x, pt[1].x), W32Min(pt[2].x, far.x)), W32Min(W32Min(pt[0].y, pt[1].y), W32Min(pt[2].y, far.y)),
+                    W32Max(W32Max(pt[0].x, pt[1].x), W32Max(pt[2].x, far.x)), W32Max(W32Max(pt[0].y, pt[1].y), W32Max(pt[2].y, far.y))};
+        for (ULONG i = 0; det != 0 && i < ctx.Clip.Count; i++) {
+            RECT r;
+            if (!RectIntersect(&r, &ctx.Clip.Rects[i], &box))
+                continue;
+            for (LONG py = r.top; py < r.bottom; py++) {
+                for (LONG px = r.left; px < r.right; px++) {
+                    double dx = px + 0.5 - ax, dy = py + 0.5 - ay;
+                    double u = (dx * vy - dy * vx) / det, v = (ux * dy - uy * dx) / det;
+                    if (u < 0 || u >= 1 || v < 0 || v >= 1)
+                        continue;
+                    LONG ox = (LONG)(u * width), oy = (LONG)(v * height);
+                    if (m) {
+                        LONG mx = mask_x + ox, my = mask_y + oy;
+                        if (mx < 0 || my < 0 || mx >= m->Width || my >= m->Height || !SurfaceGetRaw(m, mx, my))
+                            continue;
+                    }
+                    LONG qx = sx + ox, qy = sy + oy;
+                    if (qx < 0 || qy < 0 || qx >= ss->Width || qy >= ss->Height)
+                        continue;
+                    SurfacePutRaw(ds, px, py, SurfaceRawOf(ds, source_pixel(dc, ss, qx, qy)));
+                }
+            }
+        }
+        dirty = box;
+        ok = det != 0;
+    } else if (usable && ctx.Dc) {
+        ok = TRUE;
+    }
+    if (usable)
+        end_draw(&ctx, &dirty);
+    UserLeave();
+    (void)bk_color;
+    return ok;
+}
+
+/*
  * where the monochrome mask has a 1 the foreground rop of the low three bytes of rop4 runs, elsewhere the background
  * rop of its high byte. without a mask it is a BitBlt of the foreground rop.
  */
