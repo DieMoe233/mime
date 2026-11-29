@@ -200,7 +200,7 @@
 [HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection]
 [HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\OEM]
 [HKLM\SOFTWARE\Microsoft\Cryptography]
-[HKLM\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings]
+[HKLM\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings\Cache]
 [HKLM\SOFTWARE\Clients\StartMenuInternet]
 
 ; the cryptographic service providers cryptsp.dll loads by name or by type, as the windows 11 machine has them. the

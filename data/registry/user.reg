@@ -37,8 +37,27 @@
 ; keys that programs open and that are empty on a new profile.
 [HKCU\Control Panel\Accessibility]
 [HKCU\Software\Microsoft\Accessibility]
-[HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Connections]
 [HKCU\Software\Microsoft\Windows\DWM]
+
+; the internet settings and their policy keys of the default user of windows 11, with what its first logon adds.
+[HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings]
+"CertificateRevocation"=dword:00000001
+"DisableCachingOfSSLPages"=dword:00000000
+"EnableNegotiate"=dword:00000001
+"IE5_UA_Backup_Flag"="5.0"
+"MigrateProxy"=dword:00000001
+"PrivacyAdvanced"=dword:00000001
+"ProxyEnable"=dword:00000000
+"SecureProtocols"=dword:00002800
+"User Agent"="Mozilla/4.0 (compatible; MSIE 8.0; Win32)"
+"WarnonZoneCrossing"=dword:00000000
+
+[HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\{5.0\Cache,Connections,Http Filters\RPA,P3P\History,Passport}]
+
+[HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings\Cache]
+"Persistent"=dword:00000001
+
+[HKCU\Software\Policies\Microsoft\Windows\CurrentVersion\Internet Settings\{5.0\Cache,Cache}]
 
 ; chrome and the shell read whether windows are translucent.
 [HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize]
