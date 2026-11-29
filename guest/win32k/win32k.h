@@ -1482,6 +1482,8 @@ RECT MonitorWorkOfRect(const RECT *rect);
 UINT MonitorDpiOfRect(const RECT *rect);
 ULONG MonitorGeneration(void);
 
+/* what the keyboard device told of itself. */
+const KEYBOARD_ATTRIBUTES *KeyboardAttributes(void);
 /* the handle of the host's layout, the one layout every thread has. */
 HKL KeyboardCurrentLayout(void);
 /* the character a virtual key types with a key state, as ToUnicode of the layout gives it. */

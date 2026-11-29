@@ -92,6 +92,65 @@ static HKL current_layout(void)
     return l && l->language ? (HKL)(ULONG_PTR)MAKELONG(l->language, l->language) : US_LAYOUT;
 }
 
+/* what the keyboard told of itself, asked of its class device once, as the input thread of windows does. */
+const KEYBOARD_ATTRIBUTES *KeyboardAttributes(void)
+{
+    static KEYBOARD_ATTRIBUTES attributes;
+    static LONG known;
+    if (__atomic_load_n(&known, __ATOMIC_ACQUIRE))
+        return &attributes;
+    UNICODE_STRING name;
+    RtlInitUnicodeString(&name, L"\\Device\\KeyboardClass0");
+    OBJECT_ATTRIBUTES oa;
+    InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, nullptr, nullptr);
+    IO_STATUS_BLOCK iosb;
+    HANDLE device;
+    if (!NT_SUCCESS(ZwOpenFile(&device, SYNCHRONIZE, &oa, &iosb, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               FILE_SYNCHRONOUS_IO_NONALERT)))
+        return &attributes;
+    KEYBOARD_ATTRIBUTES read;
+    NTSTATUS status = ZwDeviceIoControlFile(device, nullptr, nullptr, nullptr, &iosb, IOCTL_KEYBOARD_QUERY_ATTRIBUTES,
+                                            nullptr, 0, &read, sizeof(read));
+    ZwClose(device);
+    if (NT_SUCCESS(status)) {
+        attributes = read;
+        __atomic_store_n(&known, 1, __ATOMIC_RELEASE);
+    }
+    return &attributes;
+}
+
+/*
+ * the type fields of the tables of a layout, dwType and dwSubType of KBDTABLES. the layouts here follow the host and
+ * hold what the layout files of windows hold outside japanese and korean: zero in both, and no table of a maker.
+ */
+#define LAYOUT_TYPE 0u
+#define LAYOUT_SUBTYPE 0u
+
+/*
+ * GetKeyboardType, as win32kbase 26300 does it. 0 is the type of the keyboard: the one of the active layout, or the
+ * device's when the layout has none or has 81. 1 is the subtype of the layout in its low four bits. 2 is the count
+ * of function keys of the device. 0x7FFFFFFE and 0x7FFFFFFF are the type and subtype of the layout alone. anything
+ * else is 0.
+ */
+int NTAPI NtUserGetKeyboardType(int kind)
+{
+    const KEYBOARD_ATTRIBUTES *device = KeyboardAttributes();
+    switch ((ULONG)kind) {
+    case 0:
+        return LAYOUT_TYPE && LAYOUT_TYPE != 81 ? (int)LAYOUT_TYPE : device->KeyboardIdentifier.Type;
+    case 1:
+        return LAYOUT_SUBTYPE & 0xF;
+    case 2:
+        return device->NumberOfFunctionKeys;
+    case 0x7FFFFFFE:
+        return LAYOUT_TYPE != 81 ? (int)LAYOUT_TYPE : 0;
+    case 0x7FFFFFFF:
+        return (int)LAYOUT_SUBTYPE;
+    default:
+        return 0;
+    }
+}
+
 static WCHAR upper_char(WCHAR c)
 {
     return RtlUpcaseUnicodeChar(c);

@@ -503,23 +503,6 @@ UINT NTAPI NtUserGetKeyboardLayoutList(int count, HKL *user_list)
 }
 
 /*
- * GetKeyboardType, as win32kbase 26300 does it: 0 is the type of the keyboard, 1 its subtype under the identifier of
- * the maker, 2 the count of its function keys, and anything else is 0. the keyboard here is the enhanced one of 101
- * or 102 keys, which has no subtype.
- */
-int NTAPI NtUserGetKeyboardType(int kind)
-{
-    switch (kind) {
-    case 0:
-        return 4;
-    case 2:
-        return 12;
-    default:
-        return 0;
-    }
-}
-
-/*
  * GetKeyboardLayoutNameW, as win32kfull 26300 does it: the identifier of the active layout, eight hexadecimal digits
  * and a null, written in the buffer of the string the caller gives. the length the caller has stays as it was. a
  * string that cannot be read or written is ERROR_NOACCESS, one shorter than nine characters a wrong parameter. the
