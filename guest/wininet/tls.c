@@ -433,6 +433,24 @@ PCCERT_CONTEXT InetCertificateDuplicate(PCCERT_CONTEXT certificate)
     return certificate && Crypt32.DuplicateCertificate ? Crypt32.DuplicateCertificate(certificate) : nullptr;
 }
 
+/* the chain of the server, built as the handshake validated it, for INTERNET_OPTION_SERVER_CERT_CHAIN_CONTEXT. */
+PCCERT_CHAIN_CONTEXT InetCertificateChain(PCCERT_CONTEXT certificate)
+{
+    LoadLibraries();
+    if (!certificate || !Crypt32.GetChain)
+        return nullptr;
+    static char server_auth[] = szOID_PKIX_KP_SERVER_AUTH;
+    LPSTR usages[] = {server_auth};
+    CERT_CHAIN_PARA para = {sizeof(para)};
+    para.RequestedUsage.dwType = USAGE_MATCH_TYPE_OR;
+    para.RequestedUsage.Usage.cUsageIdentifier = 1;
+    para.RequestedUsage.Usage.rgpszUsageIdentifier = usages;
+    PCCERT_CHAIN_CONTEXT chain = nullptr;
+    if (!Crypt32.GetChain(nullptr, certificate, nullptr, certificate->hCertStore, &para, 0, nullptr, &chain))
+        return nullptr;
+    return chain;
+}
+
 void InetCertificateFree(PCCERT_CONTEXT certificate)
 {
     if (certificate && Crypt32.FreeCertificate)

@@ -271,6 +271,7 @@ void InetCookieStore(LPCWSTR host, LPCWSTR path, const char *set_cookie);
 BOOL InetParseTime(const char *text, SYSTEMTIME *time);
 PCCERT_CONTEXT InetCertificateDuplicate(PCCERT_CONTEXT certificate);
 void InetCertificateFree(PCCERT_CONTEXT certificate);
+PCCERT_CHAIN_CONTEXT InetCertificateChain(PCCERT_CONTEXT certificate);
 
 #ifndef ERROR_ARITHMETIC_OVERFLOW
 #define ERROR_ARITHMETIC_OVERFLOW 534L
