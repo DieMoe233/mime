@@ -48,6 +48,9 @@ static void shader_destroy(D3dShader *shader)
     for (UINT i = 0; i < RTL_NUMBER_OF(shader->so_variants); i++)
         if (shader->so_variants[i] && shader->so_variants[i] != shader->shader)
             D3dDefer(device, device->next_serial, D3D_GARBAGE_SHADER, (UINT64)shader->so_variants[i]);
+    if (shader->dual)
+        D3dDefer(device, device->next_serial, D3D_GARBAGE_SHADER, (UINT64)shader->dual);
+    HeapFree(GetProcessHeap(), 0, shader->dual_source);
     HeapFree(GetProcessHeap(), 0, shader->so_source);
     HeapFree(GetProcessHeap(), 0, shader->so_entries);
     dxbc_free(&shader->info, &g_d3d_allocator);
@@ -258,6 +261,34 @@ VkShaderEXT D3dShaderVariant(D3dShader *shader, UINT primitive)
     return variant;
 }
 
+/* the pixel shader whose second output is the second source of the blend. the plain one when it has no such output. */
+VkShaderEXT D3dShaderDual(D3dShader *shader)
+{
+    if (!shader->dual_source)
+        return shader->shader;
+    if (shader->dual)
+        return shader->dual;
+    DxbcCompileOptions options = {};
+    options.inf_nan_widths = shader->child.device->inf_nan_widths;
+    options.dual_source = 1;
+    DxbcShaderInfo info;
+    VkShaderEXT variant = VK_NULL_HANDLE;
+    if (!dxbc_compile(shader->dual_source, shader->dual_source_length, &options, &info, &g_d3d_allocator))
+        variant = make_shader(shader->child.device, D3D_PS, &info);
+    dxbc_free(&info, &g_d3d_allocator);
+    if (!variant)
+        return shader->shader;
+    /* if two threads raced, keep the first variant. */
+    LONG64 value, old;
+    memcpy(&value, &variant, sizeof(value));
+    old = InterlockedCompareExchange64((LONG64 *)&shader->dual, value, 0);
+    if (old) {
+        D3dDefer(shader->child.device, 0, D3D_GARBAGE_SHADER, (UINT64)value);
+        memcpy(&variant, &old, sizeof(variant));
+    }
+    return variant;
+}
+
 /* copies the declaration so its names outlive the program's. */
 static BOOL keep_declaration(D3dShader *shader, const D3D11_SO_DECLARATION_ENTRY *so, UINT count)
 {
@@ -286,6 +317,7 @@ static BOOL keep_declaration(D3dShader *shader, const D3D11_SO_DECLARATION_ENTRY
 static void free_shader(D3dShader *shader)
 {
     dxbc_free(&shader->info, &g_d3d_allocator);
+    HeapFree(GetProcessHeap(), 0, shader->dual_source);
     HeapFree(GetProcessHeap(), 0, shader->so_source);
     HeapFree(GetProcessHeap(), 0, shader->so_entries);
     HeapFree(GetProcessHeap(), 0, shader);
@@ -357,6 +389,11 @@ HRESULT D3dCreateShader(D3dDevice *device, D3dStage stage, const void *bytecode,
     }
     if (shader->so_source)
         shader->so_variants[3] = shader->shader;
+    for (UINT i = 0; stage == D3D_PS && !shader->dual_source && i < shader->info.outputs.count; i++)
+        if (shader->info.outputs.elements[i].reg == 1 && (shader->dual_source = HeapAlloc(GetProcessHeap(), 0, length))) {
+            memcpy(shader->dual_source, bytecode, length);
+            shader->dual_source_length = length;
+        }
     /* the driver has the spir-v now, the rest of the info is still needed. */
     g_d3d_allocator.free(nullptr, shader->info.spirv);
     shader->info.spirv = nullptr;
