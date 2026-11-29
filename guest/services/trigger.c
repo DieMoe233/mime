@@ -43,13 +43,15 @@ typedef struct TRIGGER {
 static TRIGGER *g_triggers;
 
 /*
- * the custom triggers of an etw provider that ntdll also publishes through a wnf name, which windows' UBPM subscribes:
- * on windows 11 26300 WNF_WER_SERVICE_START has subscribers while WerSvc is stopped, and SignalStartWerSvc updates it
- * before it writes the event of Microsoft-Windows-Feedback-Service-TriggerProvider.
+ * the custom triggers, each an etw provider whose events start the service. as UBPM of windows 11 26300, which keeps the
+ * real-time session "UBPM" with every such provider enabled at all levels and keywords, the manager reads them in a
+ * session of that name. a provider ntdll also publishes through a wnf name is followed there too: WNF_WER_SERVICE_START
+ * has subscribers on windows while WerSvc is stopped, and SignalStartWerSvc updates it before it writes its event.
  */
 typedef struct CUSTOM {
     struct CUSTOM *Next;
     WCHAR Service[SVC_NAME_MAX + 1];
+    GUID Provider;
     PVOID Subscription;
 } CUSTOM;
 
@@ -59,6 +61,54 @@ static const struct {
 } g_mirrored[] = {
     {{0xe46eead8, 0x0c54, 0x4489, {0x98, 0x98, 0x8f, 0xa7, 0x9d, 0x05, 0x9e, 0x0e}}, {{0xA3BC0875, 0x41940B3A}}},
 };
+
+typedef UINT64 TRACEHANDLE_;
+#define INVALID_TRACE_ ((TRACEHANDLE_)-1)
+#define EVENT_TRACE_REAL_TIME_MODE_ 0x100
+#define PROCESS_TRACE_MODE_EVENT_RECORD_ 0x10000000
+#define EVENT_ENABLE_PROPERTY_ENABLE_KEYWORD_0_ 0x40
+#define UBPM_NAME L"UBPM"
+
+typedef struct TRACE_PROPERTIES {
+    ULONG WnodeSize, ProviderId;
+    UINT64 HistoricalContext;
+    INT64 TimeStamp;
+    GUID Guid;
+    ULONG ClientContext, Flags;
+    ULONG BufferSize, MinimumBuffers, MaximumBuffers, MaximumFileSize, LogFileMode, FlushTimer, EnableFlags;
+    LONG AgeLimit;
+    ULONG NumberOfBuffers, FreeBuffers, EventsLost, BuffersWritten, LogBuffersLost, RealTimeBuffersLost;
+    HANDLE LoggerThreadId;
+    ULONG LogFileNameOffset, LoggerNameOffset;
+} TRACE_PROPERTIES;
+
+typedef struct TRACE_ENABLE {
+    ULONG Version, EnableProperty, ControlFlags;
+    GUID SourceId;
+    void *Filters;
+    ULONG FilterCount;
+} TRACE_ENABLE;
+
+typedef struct TRACE_LOGFILE {
+    PWSTR LogFileName, LoggerName;
+    INT64 CurrentTime;
+    ULONG BuffersRead, ProcessTraceMode;
+#ifdef _WIN64
+    BYTE Middle[392];
+#else
+    BYTE Middle[376];
+#endif
+    void(WINAPI *EventRecordCallback)(void *record);
+    ULONG IsKernelTrace;
+    PVOID Context;
+} TRACE_LOGFILE;
+
+DECLSPEC_IMPORT ULONG WINAPI StartTraceW(TRACEHANDLE_ *handle, LPCWSTR name, TRACE_PROPERTIES *properties);
+DECLSPEC_IMPORT ULONG WINAPI ControlTraceW(TRACEHANDLE_ handle, LPCWSTR name, TRACE_PROPERTIES *properties, ULONG code);
+DECLSPEC_IMPORT ULONG WINAPI EnableTraceEx2(TRACEHANDLE_ handle, const GUID *provider, ULONG control, UCHAR level,
+                                            ULONGLONG any, ULONGLONG all, ULONG timeout, TRACE_ENABLE *parameters);
+DECLSPEC_IMPORT TRACEHANDLE_ WINAPI OpenTraceW(TRACE_LOGFILE *logfile);
+DECLSPEC_IMPORT ULONG WINAPI ProcessTrace(TRACEHANDLE_ *handles, ULONG count, FILETIME *start, FILETIME *end);
 
 static CUSTOM *g_custom;
 static SRWLOCK g_triggers_lock = SRWLOCK_INIT;
@@ -80,36 +130,88 @@ static void publish(const TRIGGER *t)
         RegCloseKey(key);
 }
 
-static NTSTATUS NTAPI custom_fired(WNF_STATE_NAME name, WNF_CHANGE_STAMP stamp, PWNF_TYPE_ID type, PVOID context,
-                                    const VOID *buffer, ULONG size)
+static void start_service(const WCHAR *name)
 {
-    CUSTOM *c = context;
     EnterCriticalSection(&g_lock);
-    SERVICE *s = DbFind(c->Service);
+    SERVICE *s = DbFind(name);
     if (s && DbLoadRecord(s))
         RunStart(s, 0, nullptr, START_CLIENT);
     LeaveCriticalSection(&g_lock);
+}
+
+static NTSTATUS NTAPI custom_fired(WNF_STATE_NAME name, WNF_CHANGE_STAMP stamp, PWNF_TYPE_ID type, PVOID context,
+                                    const VOID *buffer, ULONG size)
+{
+    start_service(((CUSTOM *)context)->Service);
     return STATUS_SUCCESS;
 }
 
 static void add_custom(const WCHAR *service, const GUID *provider)
 {
-    for (ULONG i = 0; i < RTL_NUMBER_OF(g_mirrored); i++) {
-        if (memcmp(&g_mirrored[i].Provider, provider, sizeof(GUID)))
-            continue;
-        CUSTOM *c = SvcAllocZero(sizeof(*c));
-        if (!c)
-            return;
-        wcscpy(c->Service, service);
-        if (RtlSubscribeWnfStateChangeNotification(&c->Subscription, g_mirrored[i].Name, 0xFFFFFFFF, custom_fired, c,
-                                                   nullptr, 0, 0) < 0) {
-            SvcLog("triggers: %ls cannot wait for its provider", service);
-            SvcFree(c);
-            return;
-        }
-        c->Next = g_custom;
-        g_custom = c;
+    CUSTOM *c = SvcAllocZero(sizeof(*c));
+    if (!c)
+        return;
+    wcscpy(c->Service, service);
+    c->Provider = *provider;
+    for (ULONG i = 0; i < RTL_NUMBER_OF(g_mirrored); i++)
+        if (!memcmp(&g_mirrored[i].Provider, provider, sizeof(GUID)) &&
+            RtlSubscribeWnfStateChangeNotification(&c->Subscription, g_mirrored[i].Name, 0xFFFFFFFF, custom_fired, c,
+                                                   nullptr, 0, 0) < 0)
+            SvcLog("triggers: %ls cannot follow the wnf name of its provider", service);
+    c->Next = g_custom;
+    g_custom = c;
+}
+
+/* an event of a provider starts the services whose custom trigger names it. */
+static void WINAPI custom_event(void *record)
+{
+    const GUID *provider = (const GUID *)((BYTE *)record + 24);
+    for (CUSTOM *c = g_custom; c; c = c->Next)
+        if (!memcmp(&c->Provider, provider, sizeof(GUID)))
+            start_service(c->Service);
+}
+
+static DWORD WINAPI read_custom(void *unused)
+{
+    TRACE_LOGFILE log;
+    memset(&log, 0, sizeof(log));
+    log.LoggerName = (PWSTR)UBPM_NAME;
+    log.ProcessTraceMode = PROCESS_TRACE_MODE_EVENT_RECORD_ | EVENT_TRACE_REAL_TIME_MODE_;
+    log.EventRecordCallback = custom_event;
+    TRACEHANDLE_ handle = OpenTraceW(&log);
+    if (handle == INVALID_TRACE_)
+        return GetLastError();
+    return ProcessTrace(&handle, 1, nullptr, nullptr);
+}
+
+/* the session of UBPM, as logman shows it on windows: real-time, buffers of 2 kb, the providers at level 255. */
+static void start_custom(void)
+{
+    if (!g_custom)
+        return;
+    struct {
+        TRACE_PROPERTIES Properties;
+        WCHAR Name[16];
+    } p;
+    memset(&p, 0, sizeof(p));
+    p.Properties.WnodeSize = sizeof(p);
+    p.Properties.Flags = 0x00020000; /* WNODE_FLAG_TRACED_GUID */
+    p.Properties.ClientContext = 1;
+    p.Properties.BufferSize = 2;
+    p.Properties.LogFileMode = EVENT_TRACE_REAL_TIME_MODE_;
+    p.Properties.LoggerNameOffset = sizeof(TRACE_PROPERTIES);
+    TRACEHANDLE_ session;
+    ULONG error = StartTraceW(&session, UBPM_NAME, &p.Properties);
+    if (error) {
+        SvcLog("triggers: the session of the custom triggers did not start: %lu", error);
+        return;
     }
+    TRACE_ENABLE parameters = {1, EVENT_ENABLE_PROPERTY_ENABLE_KEYWORD_0_};
+    for (CUSTOM *c = g_custom; c; c = c->Next)
+        EnableTraceEx2(session, &c->Provider, 1, 255, ~0ull, 0, 0, &parameters);
+    HANDLE thread = CreateThread(nullptr, 0, read_custom, nullptr, 0, nullptr);
+    if (thread)
+        CloseHandle(thread);
 }
 
 /* the network endpoint triggers of one service that start it, each with every string of its data, and its custom ones. */
@@ -351,6 +453,7 @@ static RPC_STATUS RPC_ENTRY allow_local(RPC_IF_HANDLE interface, void *context)
 void TriggerStart(void)
 {
     read_all();
+    start_custom();
     PSECURITY_DESCRIPTOR sd = nullptr;
     ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;SY)(A;;GA;;;NS)", 1, &sd, nullptr);
     RPC_STATUS status = RpcServerUseProtseqEpW((RPC_WSTR)L"ncalrpc", RPC_C_PROTSEQ_MAX_REQS_DEFAULT,
