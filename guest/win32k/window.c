@@ -3300,6 +3300,7 @@ static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR ver
         *WndEdit(w, ClientRect) = rect;
     }
 
+    MenuWindowCreated(w);
     ULONG cs_size;
     PCWSTR real_class = class_name ? class_name : (PCWSTR)(ULONG_PTR)atom;
     PVOID cs = build_createstruct(w, param, parent_h, x, y, cx, cy, name, real_class, &cs_size);

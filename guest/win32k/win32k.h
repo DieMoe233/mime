@@ -1166,6 +1166,7 @@ typedef struct WND {
     UCHAR CaptionTracking; /* button pressed at mouse-down. */
     DWORD ContextHelpId;
     HMENU SystemMenu;
+    HMENU SystemMenuHolder; /* spmenuSys: a menu whose one item is the system menu, as user32 reads it. */
     struct MENU *HeldMenu; /* a menu another window destroyed while this one had it, kept until this one goes. */
     struct MENUBAR *MenuBar; /* layout of the menu bar, menubar.c. */
     LONG MenuBarHeight;      /* pixels the last WM_NCCALCSIZE reserved for the bar and its line, 0 without a bar. */
@@ -1548,6 +1549,7 @@ ATOM PropAtom(PCWSTR name); /* the atom of a property set by name from user mode
 void PropSetRedraw(WND *w, BOOLEAN off);
 HANDLE PropGetData(WND *w, ATOM atom);
 void MenuWindowDestroyed(WND *w);
+void MenuWindowCreated(WND *w);
 BOOLEAN MenuCommandEnabled(WND *w, UINT command);
 /* menubar.c. */
 LONG MenuBarCompute(WND *w, LONG x, LONG y, LONG width);

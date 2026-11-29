@@ -16,6 +16,7 @@ typedef struct MENU_ITEM {
     ULONG_PTR Data;
     PWSTR Text;
     ULONG TextLength;
+    BOOLEAN SystemBitmap; /* hbmpItem was set to one of the HBMMENU_ bitmaps, 0x20000000 of the state in win32kfull. */
 } MENU_ITEM;
 
 typedef struct MENU {

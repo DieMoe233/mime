@@ -127,6 +127,7 @@
 #define STATE2_CHILD 0x00000010u
 #define WND_DPI_CONTEXT 0x120
 #define WND_MENU 0x98
+#define WND_SYSMENU 0xa0 /* spmenuSys, the holder of the system menu. */
 
 /*
  * a menu, read by GetMenuItemCount, GetMenuItemID, GetMenuState, GetSubMenu, GetMenuInfo, GetMenuDefaultItem,
@@ -586,6 +587,7 @@ static void write_window(WND *w)
     *(PULONG64)(image + WND_ID) = (ULONG64)w->Id;
     if (!(w->Style & WS_CHILD) && w->Id)
         *(PULONG64)(image + WND_MENU) = menu_offset((HMENU)w->Id);
+    *(PULONG64)(image + WND_SYSMENU) = menu_offset(w->SystemMenuHolder);
     ULONG pid = w->Thread && w->Thread->Process ? (ULONG)(ULONG_PTR)w->Thread->Process->Pid : 0;
     ULONG tid = w->Thread ? (ULONG)(ULONG_PTR)w->Thread->Tid : 0;
     if (desktop) {

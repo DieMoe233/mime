@@ -133,8 +133,8 @@ static BOOLEAN item_owner_drawn(const MENU_ITEM *it)
 }
 
 /* the width and height of an item, before the layout puts it in a row. */
-static void item_size(WND *w, const MENU_ITEM *it, UINT dpi, FONT_INSTANCE *fi, LONG char_width, LONG row, LONG *cx,
-                      LONG *cy)
+static void item_size(WND *w, const MENU_ITEM *it, UINT dpi, FONT_INSTANCE *fi, LONG char_width, LONG row, BOOLEAN mdi,
+                      LONG *cx, LONG *cy)
 {
     *cx = 0;
     *cy = row;
@@ -152,12 +152,14 @@ static void item_size(WND *w, const MENU_ITEM *it, UINT dpi, FONT_INSTANCE *fi, 
         if (n && fi)
             tw = FontTextWidth(fi, label, n, 0);
         /*
-         * measured on windows 11: the buttons user32 gives the bar of a maximized mdi child, marked 0x1000, are as
-         * wide as their bitmap. a button of the bar the program made takes no room of its own.
+         * IsMDIItem of win32kfull: an HBMMENU_ bitmap up to the close button set as the bitmap of the item, in a bar
+         * that MDIAddSysMenu of user32 gave the system menu of a maximized mdi child first. measured on windows 11,
+         * the buttons are then as wide as their bitmap and the icon of the system menu 4 more. a button in any other
+         * bar takes no room of its own.
          */
         ULONG_PTR system = (ULONG_PTR)it->Bitmap;
-        if (system >= 2 && system <= 7 && (it->Type & 0x1000)) {
-            *cx = bw;
+        if (mdi && system >= 1 && system <= 7 && it->SystemBitmap) {
+            *cx = system == 1 ? MetricsGet(SM_CXMENUSIZE, dpi) + 4 : bw;
             if (bh > *cy)
                 *cy = bh;
             return;
@@ -196,10 +198,11 @@ static void layout(WND *w, MENU *m, LONG x, LONG y, LONG width)
     LONG char_width = fi ? fi->Metrics.tmAveCharWidth : 6;
     LONG row = MetricsGet(SM_CYMENU, dpi) - 1;
     LONG cx = 0, cy = 0, row_height = 0, first_justified = -1;
+    BOOLEAN mdi = m->Count && m->Items[0].SystemBitmap && (ULONG_PTR)m->Items[0].Bitmap == 1 && m->Items[0].SubMenu;
     for (ULONG i = 0; i < m->Count && i < bar->Count; i++) {
         const MENU_ITEM *it = &m->Items[i];
         LONG iw, ih;
-        item_size(w, it, dpi, fi, char_width, row, &iw, &ih);
+        item_size(w, it, dpi, fi, char_width, row, mdi, &iw, &ih);
         BOOLEAN breaks = i && ((it->Type & (MFT_MENUBREAK | MFT_MENUBARBREAK)) || cx + iw + char_width > width);
         if (breaks) {
             cy += row_height;

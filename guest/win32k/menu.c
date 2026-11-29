@@ -213,8 +213,10 @@ static BOOLEAN apply_info(MENU *m, MENU_ITEM *it, const MENUITEMINFOW *mii, PWST
         set_text(it, text, chars);
         text = nullptr;
     }
-    if (mii->fMask & MIIM_BITMAP)
+    if (mii->fMask & MIIM_BITMAP) {
         it->Bitmap = mii->hbmpItem;
+        it->SystemBitmap = (ULONG_PTR)mii->hbmpItem - 1 <= 10;
+    }
     if (mii->fMask & MIIM_STATE) {
         it->State = mii->fState & ITEM_STATE_MASK;
         it->StateExplicit = TRUE;
@@ -262,8 +264,30 @@ void MenuFreeProcess(W32PROCESS *p)
     }
 }
 
+static MENU *system_menu(WND *w, BOOLEAN create);
+
+/* the holder lets go of the system menu before it goes, which its owner destroys. */
+static void drop_holder(WND *w)
+{
+    MENU *holder = w->SystemMenuHolder ? menu_lookup(w->SystemMenuHolder) : nullptr;
+    w->SystemMenuHolder = nullptr;
+    if (holder) {
+        if (holder->Count)
+            holder->Items[0].SubMenu = nullptr;
+        menu_destroy(holder);
+    }
+}
+
+/* an mdi child has its system menu from the start, for the frame to show when it is maximized. */
+void MenuWindowCreated(WND *w)
+{
+    if ((w->ExStyle & WS_EX_MDICHILD) && (w->Style & WS_SYSMENU))
+        system_menu(w, TRUE);
+}
+
 void MenuWindowDestroyed(WND *w)
 {
+    drop_holder(w);
     if (w->SystemMenu) {
         MENU *m = menu_lookup(w->SystemMenu);
         w->SystemMenu = nullptr;
@@ -326,6 +350,13 @@ static const SYSMENU_ENTRY g_sysmenu[] = {
     {SC_MAXIMIZE, L"Ma&ximize"}, {0, nullptr},                  {SC_CLOSE, L"&Close\tAlt+F4"},
 };
 
+/* the system menu of an mdi child, CHILDSYSMENU of user32, whose close and next keys are those of the frame. */
+static const SYSMENU_ENTRY g_child_sysmenu[] = {
+    {SC_RESTORE, L"&Restore"}, {SC_MOVE, L"&Move"},   {SC_SIZE, L"&Size"},
+    {SC_MINIMIZE, L"Mi&nimize"}, {SC_MAXIMIZE, L"Ma&ximize"}, {0, nullptr},
+    {SC_CLOSE, L"&Close\tCtrl+F4"}, {0, nullptr}, {SC_NEXTWINDOW, L"Nex&t\tCtrl+F6"},
+};
+
 static void append_item(MENU *m, UINT id, PCWSTR text, UINT type, UINT state)
 {
     if (!insert_slot(m, m->Count))
@@ -386,12 +417,27 @@ static MENU *system_menu(WND *w, BOOLEAN create)
     m = menu_create(TRUE);
     if (!m)
         return nullptr;
-    for (ULONG i = 0; i < RTL_NUMBER_OF(g_sysmenu); i++)
-        append_item(m, g_sysmenu[i].Id, g_sysmenu[i].Text, g_sysmenu[i].Text ? MFT_STRING : MFT_SEPARATOR,
-                    g_sysmenu[i].Id == SC_CLOSE ? MFS_DEFAULT : 0);
+    BOOLEAN mdi = (w->ExStyle & WS_EX_MDICHILD) != 0;
+    const SYSMENU_ENTRY *entries = mdi ? g_child_sysmenu : g_sysmenu;
+    ULONG count = mdi ? RTL_NUMBER_OF(g_child_sysmenu) : RTL_NUMBER_OF(g_sysmenu);
+    for (ULONG i = 0; i < count; i++)
+        append_item(m, entries[i].Id, entries[i].Text, entries[i].Text ? MFT_STRING : MFT_SEPARATOR,
+                    entries[i].Id == SC_CLOSE ? MFS_DEFAULT : 0);
     m->SystemOf = w;
     m->OwnerPid = w->Thread ? w->Thread->Process->Pid : m->OwnerPid;
     w->SystemMenu = (HMENU)m->Header.Handle;
+    /* MDIAddSysMenu of user32 takes the first item of the holder as the system menu to put in the frame's bar. */
+    MENU *holder = w->SystemMenuHolder ? menu_lookup(w->SystemMenuHolder) : nullptr;
+    if (!holder && (holder = menu_create(FALSE))) {
+        append_item(holder, 0, nullptr, MFT_STRING, 0);
+        holder->OwnerPid = m->OwnerPid;
+        w->SystemMenuHolder = (HMENU)holder->Header.Handle;
+    }
+    if (holder && holder->Count) {
+        holder->Items[0].SubMenu = w->SystemMenu;
+        touch(holder);
+    }
+    DeskTouchObject(&w->Header);
     MenuRefreshWindowState(w);
     return m;
 }
@@ -816,6 +862,7 @@ HMENU NTAPI NtUserGetSystemMenu(HWND hwnd, BOOL revert)
     if (w) {
         if (revert) {
             MENU *m = system_menu(w, FALSE);
+            drop_holder(w);
             if (m) {
                 w->SystemMenu = nullptr;
                 m->SystemOf = nullptr;
