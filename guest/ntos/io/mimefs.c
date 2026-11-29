@@ -3130,16 +3130,15 @@ static NTSTATUS NTAPI mimefs_device_control(PDEVICE_OBJECT device, PIRP irp)
         return complete(irp, STATUS_SUCCESS, need);
     }
     case IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: {
-        /* numberOfDiskExtents, then the extents: disk number, offset, length. */
-        ULONG need = sizeof(ULONG) + 3 * sizeof(LONGLONG);
+        /* VOLUME_DISK_EXTENTS with one extent: the count, then the disk number, the offset and the length, each on 8. */
+        ULONG need = 4 * sizeof(LONGLONG);
         if (length < need)
             return complete(irp, STATUS_BUFFER_TOO_SMALL, need);
-        ULONG *count = (ULONG *)irp->UserBuffer;
-        LONGLONG *extent = (LONGLONG *)(count + 1);
-        *count = 1;
-        extent[0] = (LONGLONG)vol->HostVolume;
-        extent[1] = 0;
-        NTSTATUS status = volume_bytes(vol, (ULONGLONG *)&extent[2]);
+        LONGLONG *extent = (LONGLONG *)irp->UserBuffer;
+        extent[0] = 1;
+        extent[1] = vol->HostVolume >= MIME_FS_VOLUME_DRIVE ? vol->HostVolume - MIME_FS_VOLUME_DRIVE : vol->HostVolume;
+        extent[2] = 0;
+        NTSTATUS status = volume_bytes(vol, (ULONGLONG *)&extent[3]);
         if (!NT_SUCCESS(status))
             return complete(irp, status, 0);
         return complete(irp, STATUS_SUCCESS, need);
