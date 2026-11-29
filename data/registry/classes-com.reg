@@ -189,6 +189,19 @@
 "DllSurrogate"=""
 "RunAs"="Interactive User"
 
+; the cache of wininet, which holds its cookies: wininet's own class in a surrogate of the user, as windows 11 registers it.
+[HKCR\CLSID\{0358b920-0ac7-461f-98f4-58e32cd89148}]
+@="Wininet Cache task object"
+"AppID"="{3eb3c877-1f16-487c-9050-104dbcd66683}"
+[HKCR\CLSID\{0358b920-0ac7-461f-98f4-58e32cd89148}\InProcServer32]
+@=expand:"%systemroot%\\system32\\wininet.dll"
+"ThreadingModel"="Both"
+[HKCR\AppID\{3eb3c877-1f16-487c-9050-104dbcd66683}]
+@="WinInetCacheServer"
+"AccessPermission"=hex:01,00,04,80,a4,00,00,00,b4,00,00,00,00,00,00,00,14,00,00,00,02,00,90,00,06,00,00,00,00,00,14,00,03,00,00,00,01,01,00,00,00,00,00,05,04,00,00,00,00,00,14,00,03,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00,00,00,18,00,03,00,00,00,01,02,00,00,00,00,00,0f,02,00,00,00,01,00,00,00,00,00,18,00,03,00,00,00,01,02,00,00,00,00,00,0f,03,00,00,00,01,00,00,00,00,00,18,00,03,00,00,00,01,02,00,00,00,00,00,0f,03,00,00,00,02,00,00,00,00,00,18,00,03,00,00,00,01,02,00,00,00,00,00,0f,03,00,00,00,03,00,00,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00
+"DllSurrogate"=""
+"ProcessMitigationPolicy"=hex:05,13,11,01,11,11,11,11,10,01,00,00,00,00,00,00
+
 ; the program ids of the document object models and sax readers of msxml3 and msxml6, and of the installer's automation object.
 [HKCR\MSXML.DOMDocument\CLSID]
 @="{2933BF90-7B36-11D2-B20E-00C04F983E60}"
