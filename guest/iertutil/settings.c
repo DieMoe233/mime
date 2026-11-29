@@ -3,6 +3,7 @@
 
 #define NOT_FOUND ((HRESULT)0x80070002L)
 #define SMALL_BUFFER ((HRESULT)0x8007007AL)
+#define MORE_DATA ((HRESULT)0x800700EAL)
 #define TYPE_MISMATCH ((HRESULT)0x8007065DL)
 #define VALUE_CCH 260
 
@@ -158,7 +159,7 @@ static HRESULT in_hive_default(const IE_VALUE *v, BOOL expand, int hive, void *b
         if (!buffer)
             return S_OK;
         if (size != 4)
-            return SMALL_BUFFER;
+            return MORE_DATA;
         const IE_DEFAULT *def = hive_default(v, hive, TRUE);
         if (!def)
             return NOT_FOUND;
@@ -173,7 +174,7 @@ static HRESULT in_hive_default(const IE_VALUE *v, BOOL expand, int hive, void *b
             return E_FAIL;
         if (buffer) {
             if (!MultiByteToWideChar(CP_UTF8, 0, def->Data, -1, buffer, size / 2))
-                return SMALL_BUFFER;
+                return MORE_DATA;
             return expand ? expand_in_place(buffer, size, nullptr) : S_OK;
         }
         DWORD length = 0;
@@ -215,7 +216,7 @@ static HRESULT in_hive_default(const IE_VALUE *v, BOOL expand, int hive, void *b
             return NOT_FOUND;
         if (buffer) {
             if (size < def->Size)
-                return SMALL_BUFFER;
+                return MORE_DATA;
             memcpy(buffer, def->Data, def->Size);
         } else if (alloc) {
             BYTE *copy = HeapAlloc(GetProcessHeap(), 0, def->Size ? def->Size : 1);
@@ -364,7 +365,7 @@ static HRESULT query_value(HKEY key, const WCHAR *name, int type, BOOL expand, v
                 data[0] = 0;
             else if (data[chars - 1]) {
                 if (chars + 1 > 260)
-                    return SMALL_BUFFER;
+                    return MORE_DATA;
                 data[chars] = 0;
             }
             static const WCHAR *const yes[] = {L"yes", L"true", L"1"}, *const no[] = {L"no", L"false", L"0"};
@@ -392,11 +393,11 @@ static HRESULT query_value(HKEY key, const WCHAR *name, int type, BOOL expand, v
     if (stored == REG_SZ || stored == REG_EXPAND_SZ) {
         if (!chars) {
             if (!room)
-                return SMALL_BUFFER;
+                return MORE_DATA;
             text[0] = 0;
         } else if (text[chars - 1]) {
             if (chars + 1 > room)
-                return SMALL_BUFFER;
+                return MORE_DATA;
             text[chars] = 0;
         }
         return expand ? expand_in_place(text, size, nullptr) : S_OK;
@@ -404,15 +405,15 @@ static HRESULT query_value(HKEY key, const WCHAR *name, int type, BOOL expand, v
     if (stored == REG_MULTI_SZ) {
         if (!chars) {
             if (!room)
-                return SMALL_BUFFER;
+                return MORE_DATA;
             text[0] = 0;
         } else if (text[chars - 1]) {
             if (chars + 2 > room)
-                return SMALL_BUFFER;
+                return MORE_DATA;
             text[chars] = text[chars + 1] = 0;
         } else if (chars >= 2 && text[chars - 2]) {
             if (chars + 1 > room)
-                return SMALL_BUFFER;
+                return MORE_DATA;
             text[chars] = 0;
         }
     }
