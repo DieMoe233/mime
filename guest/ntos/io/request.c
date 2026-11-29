@@ -38,6 +38,7 @@ IO_USER_REQUEST *IopNewUserRequest(PFILE_OBJECT file, HANDLE event, PVOID apc_ro
     r->Buffer = buffer;
     r->Length = length;
     r->Waiter = (file->Flags & FO_SYNCHRONOUS_IO) != 0;
+    r->CountKind = IopTakeCountKind();
     KeInitializeEvent(&r->Done, NotificationEvent, FALSE);
     InitializeListHead(&r->Links);
     *status = STATUS_SUCCESS;
@@ -81,6 +82,9 @@ static void finish(IO_USER_REQUEST *r, NTSTATUS status, ULONG_PTR information)
 {
     r->Status = status;
     r->Information = information;
+    IopCountBytes(r->Process, r->CountKind, status, information);
+    if (status != STATUS_PENDING)
+        r->CountKind = 0;
     if (r->Iosb) {
         ULONG64 image[2];
         PVOID address;

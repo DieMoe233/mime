@@ -443,6 +443,11 @@ NTSTATUS NTAPI NtQuerySecurityObject(HANDLE handle, ULONG info, PVOID descriptor
     }
     if (sd)
         SeSdDereference(sd);
+    /* the descriptor of a file comes from its file system: one operation, the descriptor its bytes. */
+    if (OBJECT_TO_HEADER(object)->Type == IoFileObjectTypeObject && status != STATUS_ACCESS_DENIED) {
+        IopCountOperation(IO_COUNT_OTHER, FALSE);
+        IopCountBytes(PsCurrentProcess(), IO_COUNT_OTHER + 1, status, NT_SUCCESS(status) ? needed : 0);
+    }
     ObDereferenceObject(object);
     if (returned && (NT_SUCCESS(status) || status == STATUS_BUFFER_TOO_SMALL)) {
         if (mode == UserMode)

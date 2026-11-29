@@ -114,6 +114,7 @@ typedef struct AFD_REQUEST {
     PFILE_OBJECT Accept;  /* accept: the socket taking the connection */
     PVOID AcceptAddresses;
     ULONG Count;
+    UCHAR CountKind; /* the kind its bytes count as, plus one, or 0. */
     MIME_AFD_BUFFER Buffers[];
 } AFD_REQUEST;
 
@@ -275,6 +276,7 @@ static AFD_REQUEST *new_request(PFILE_OBJECT file, ULONG kind, ULONG count, HAND
     }
     r->Kind = kind;
     r->Count = count;
+    r->CountKind = IopTakeCountKind();
     r->Process = PsCurrentProcess();
     ObReferenceObject(r->Process);
     r->Thread = PsCurrentThread();
@@ -304,6 +306,9 @@ static void free_request(AFD_REQUEST *r)
    before it went pending skips the last step. */
 static void finish_request(AFD_REQUEST *r)
 {
+    IopCountBytes(r->Process, r->CountKind, r->Status, r->Information);
+    if (r->Status != STATUS_PENDING)
+        r->CountKind = 0;
     if (r->Iosb) {
         ULONG64 image[2];
         PVOID address;

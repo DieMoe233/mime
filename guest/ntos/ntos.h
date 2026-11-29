@@ -1466,6 +1466,7 @@ typedef struct _ETHREAD {
     PVOID WorkerFactory;        /* the worker factory that started the thread, compared and never followed. */
     BOOLEAN WorkerReady;        /* it said it was ready. */
     BOOLEAN WorkerWaited;       /* it waited for work once. */
+    UCHAR IoCountKind;          /* the kind of the file service running whose answer counts its bytes, plus one. */
 } ETHREAD;
 
 #define MIME_IMAGE_NAME_CHARS 260
@@ -1496,6 +1497,8 @@ typedef struct _EPROCESS {
     LIST_ENTRY ThreadListHead;
     volatile LONG ThreadCount;
     ULONG64 GoneKernelTime, GoneUserTime; /* of the threads whose objects went, in whole ticks. */
+    /* the read, write and other file operations, then the bytes of each, as GetProcessIoCounters tells them. */
+    volatile LONG64 IoCounts[6];
     HANDLE_TABLE HandleTable;
     MMADDRESS_SPACE AddressSpace;
     /* the page ranges NtLockVirtualMemory locked, start and end pairs: MmLockedRanges of them. */
@@ -1908,11 +1911,21 @@ typedef struct IO_USER_REQUEST {
     ULONG Length;
     BOOLEAN Waiter;    /* a synchronous caller sleeps on Done and frees the request. */
     BOOLEAN Immediate; /* completed before its call returned. */
+    UCHAR CountKind;   /* the kind its bytes count as, plus one, or 0. */
     KEVENT Done;
     NTSTATUS Status;
     ULONG_PTR Information;
 } IO_USER_REQUEST;
 
+/* io/iocount.c: the io counters of the processes, counted as windows' i/o manager counts them. */
+#define IO_COUNT_READ 0
+#define IO_COUNT_WRITE 1
+#define IO_COUNT_OTHER 2
+void IopCountOperation(ULONG kind, BOOLEAN bytes);
+void IopCountProcessOperation(PEPROCESS process, ULONG kind);
+void IopCountBytes(PEPROCESS process, UCHAR kind, NTSTATUS status, ULONG_PTR information);
+UCHAR IopTakeCountKind(void);
+void IopCountDone(void);
 IO_USER_REQUEST *IopNewUserRequest(PFILE_OBJECT file, HANDLE event, PVOID apc_routine, PVOID apc_context,
                                    PIO_STATUS_BLOCK iosb, PVOID buffer, ULONG length, NTSTATUS *status);
 NTSTATUS IopCopyToRequester(IO_USER_REQUEST *r, PVOID dst, const void *src, SIZE_T length);

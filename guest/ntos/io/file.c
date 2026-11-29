@@ -15,6 +15,11 @@
 
 static NTSTATUS store_iosb(PIO_STATUS_BLOCK user, const IO_STATUS_BLOCK *iosb)
 {
+    PETHREAD thread = PsCurrentThread();
+    if (thread->IoCountKind && iosb->Status != STATUS_PENDING) {
+        IopCountBytes(PsCurrentProcess(), thread->IoCountKind, iosb->Status, iosb->Information);
+        thread->IoCountKind = 0;
+    }
     if (!user)
         return STATUS_SUCCESS;
     ULONG64 image[2];
@@ -39,6 +44,11 @@ NTSTATUS NTAPI IoCreateFile(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUT
         return status;
     if (!oa.ObjectName) {
         KiFreeCapturedString(&name);
+        /* measured on windows 11: an open with neither a name nor a root counts and is a bad path. */
+        if (!oa.RootDirectory) {
+            IopCountOperation(IO_COUNT_OTHER, FALSE);
+            return STATUS_OBJECT_PATH_SYNTAX_BAD;
+        }
         return STATUS_OBJECT_NAME_INVALID;
     }
     IO_STATUS_BLOCK local = {};
@@ -188,6 +198,12 @@ static NTSTATUS reference_file_for(HANDLE handle, ACCESS_MASK all, ACCESS_MASK a
 }
 
 #define reference_file(handle, all, any, file) reference_file_for(handle, all, any, file, __func__)
+
+/* a class or a length windows refuses before it makes a request counts nothing. */
+static BOOLEAN reached_driver(NTSTATUS status)
+{
+    return status != STATUS_INVALID_INFO_CLASS && status != STATUS_INFO_LENGTH_MISMATCH;
+}
 #define FILE_WRITE_OR_APPEND (FILE_WRITE_DATA | FILE_APPEND_DATA)
 
 /* the rights a device or file system control asks for are in bits 14 and 15 of its code. */
@@ -227,6 +243,7 @@ static NTSTATUS rw_file(BOOLEAN write, HANDLE handle, HANDLE event, PVOID apc_ro
                                          write ? "NtWriteFile" : "NtReadFile");
     if (!NT_SUCCESS(status))
         return status;
+    IopCountOperation(write ? IO_COUNT_WRITE : IO_COUNT_READ, TRUE);
     IopTakeWow64Iosb(file, &apc_routine, &iosb);
     /* scatter and gather i/o is for files with no buffering that do not serve one request at a time. */
     if (pages && ((file->Flags & FO_SYNCHRONOUS_IO) || !(file->Flags & FO_NO_INTERMEDIATE_BUFFERING))) {
@@ -382,7 +399,9 @@ NTSTATUS NTAPI NtReadFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, PVOI
     PVOID routine = (PVOID)apc;
     if (KeGetPreviousMode() == UserMode)
         IopTakeIosb32(&routine, &iosb);
-    return rw_file(FALSE, handle, event, routine, apc_context, iosb, buffer, length, offset, key, nullptr);
+    NTSTATUS status = rw_file(FALSE, handle, event, routine, apc_context, iosb, buffer, length, offset, key, nullptr);
+    IopCountDone();
+    return status;
 }
 
 NTSTATUS NTAPI NtWriteFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, PVOID apc_context, PIO_STATUS_BLOCK iosb,
@@ -391,7 +410,9 @@ NTSTATUS NTAPI NtWriteFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, PVO
     PVOID routine = (PVOID)apc;
     if (KeGetPreviousMode() == UserMode)
         IopTakeIosb32(&routine, &iosb);
-    return rw_file(TRUE, handle, event, routine, apc_context, iosb, buffer, length, offset, key, nullptr);
+    NTSTATUS status = rw_file(TRUE, handle, event, routine, apc_context, iosb, buffer, length, offset, key, nullptr);
+    IopCountDone();
+    return status;
 }
 
 /*
@@ -430,6 +451,7 @@ static NTSTATUS sg_file(BOOLEAN write, HANDLE handle, HANDLE event, PIO_APC_ROUT
         }
     }
     status = rw_file(write, handle, event, routine, apc_context, iosb, nullptr, length, offset, key, pages);
+    IopCountDone();
     if (pages)
         ExFreePool(pages);
     return status;
@@ -484,6 +506,14 @@ static NTSTATUS query_file(PFILE_OBJECT file, PVOID info, ULONG length, FILE_INF
         *written = sizeof(ULONG);
         return STATUS_SUCCESS;
     }
+    /* the i/o manager answers the alignment of the device itself. */
+    if (klass == 17) {
+        if (length < sizeof(ULONG))
+            return STATUS_INFO_LENGTH_MISMATCH;
+        *(PULONG)info = file->DeviceObject ? file->DeviceObject->AlignmentRequirement : 0;
+        *written = sizeof(ULONG);
+        return STATUS_SUCCESS;
+    }
     IO_STACK_LOCATION params;
     memset(&params, 0, sizeof(params));
     params.Parameters.QueryFile.Length = length;
@@ -503,6 +533,7 @@ static NTSTATUS query_access(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOID info, U
     if (!NT_SUCCESS(status))
         return status;
     ObDereferenceObject(file);
+    IopCountOperation(IO_COUNT_OTHER, FALSE);
     if (granted & (GENERIC_ALL | MAXIMUM_ALLOWED))
         granted |= FILE_ALL_ACCESS;
     if (granted & GENERIC_READ)
@@ -582,6 +613,10 @@ NTSTATUS NTAPI NtQueryInformationFile(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOI
             memcpy(info, buf, written);
         }
     }
+    /* the basic, standard and position classes answer from the fast path windows counts nothing for. */
+    if (klass != FileBasicInformation && klass != FileStandardInformation && klass != FilePositionInformation &&
+        reached_driver(status))
+        IopCountOperation(IO_COUNT_OTHER, TRUE);
     IO_STATUS_BLOCK io = {.Status = status, .Information = written};
     store_iosb(iosb, &io);
     ExFreePool(buf);
@@ -750,6 +785,21 @@ NTSTATUS NTAPI NtSetInformationFile(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOID 
     if (NT_SUCCESS(status)) {
         if (klass == FilePositionInformation && length >= sizeof(FILE_POSITION_INFORMATION)) {
             file->CurrentByteOffset = ((PFILE_POSITION_INFORMATION)buf)->CurrentByteOffset;
+            /* the i/o manager sets the position itself: windows adds the length to the other bytes and no operation. */
+            IopCountBytes(PsCurrentProcess(), IO_COUNT_OTHER + 1, STATUS_SUCCESS, length);
+        } else if (klass == FileModeInformation) {
+            /* the i/o manager keeps the mode: a synchronous handle stays synchronous and the others stay not. */
+            ULONG mode = length >= sizeof(ULONG) ? *(PULONG)buf : 0;
+            BOOLEAN sync = (file->Flags & FO_SYNCHRONOUS_IO) != 0;
+            if (length < sizeof(ULONG))
+                status = STATUS_INFO_LENGTH_MISMATCH;
+            else if ((mode & ~(FILE_WRITE_THROUGH | FILE_SEQUENTIAL_ONLY | FILE_SYNCHRONOUS_IO_ALERT |
+                               FILE_SYNCHRONOUS_IO_NONALERT)) ||
+                     sync != ((mode & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT)) != 0) ||
+                     (mode & FILE_SYNCHRONOUS_IO_ALERT && mode & FILE_SYNCHRONOUS_IO_NONALERT))
+                status = STATUS_INVALID_PARAMETER;
+            else if (sync)
+                file->Flags = (file->Flags & ~FO_ALERTABLE_IO) | (mode & FILE_SYNCHRONOUS_IO_ALERT ? FO_ALERTABLE_IO : 0);
         } else if (klass == FileIoCompletionNotificationInformation) {
             /* like windows, modes can only be added. */
             ULONG flags = length >= sizeof(ULONG) ? *(PULONG)buf : 0;
@@ -775,6 +825,8 @@ NTSTATUS NTAPI NtSetInformationFile(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOID 
             status = IopSynchronousRequest(file, IRP_MJ_SET_INFORMATION, 0, buf, length, &params, &io);
         }
     }
+    if (klass != FilePositionInformation && reached_driver(status))
+        IopCountOperation(IO_COUNT_OTHER, TRUE);
     io.Status = status;
     store_iosb(iosb, &io);
     ExFreePool(buf);
@@ -888,6 +940,7 @@ NTSTATUS NTAPI NtQueryDirectoryFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE
         if (!NT_SUCCESS(st))
             status = st;
     }
+    IopCountOperation(IO_COUNT_OTHER, TRUE);
     io.Status = status;
     store_iosb(iosb, &io);
     ExFreePool(buf);
@@ -933,6 +986,9 @@ NTSTATUS NTAPI NtQueryVolumeInformationFile(HANDLE handle, PIO_STATUS_BLOCK iosb
     }
     if (NT_SUCCESS(status) || status == STATUS_BUFFER_OVERFLOW)
         KiCopyToUser(info, buf, (ULONG)io.Information);
+    /* the device class is the i/o manager's own answer, which windows does not count. */
+    if (klass != FileFsDeviceInformation && reached_driver(status))
+        IopCountOperation(IO_COUNT_OTHER, TRUE);
     io.Status = status;
     store_iosb(iosb, &io);
     ExFreePool(buf);
@@ -964,6 +1020,8 @@ NTSTATUS NTAPI NtSetVolumeInformationFile(HANDLE handle, PIO_STATUS_BLOCK iosb, 
         params.Parameters.QueryVolume.FsInformationClass = klass;
         status = IopSynchronousRequest(file, IRP_MJ_SET_VOLUME_INFORMATION, 0, buf, length, &params, &io);
     }
+    if (reached_driver(status))
+        IopCountOperation(IO_COUNT_OTHER, TRUE);
     io.Status = status;
     store_iosb(iosb, &io);
     ExFreePool(buf);
@@ -978,6 +1036,7 @@ NTSTATUS NTAPI NtFlushBuffersFile(HANDLE handle, PIO_STATUS_BLOCK iosb)
     if (!NT_SUCCESS(status))
         return status;
     IO_STATUS_BLOCK io = {};
+    IopCountOperation(IO_COUNT_OTHER, FALSE);
     status = IopSynchronousRequest(file, IRP_MJ_FLUSH_BUFFERS, 0, nullptr, 0, nullptr, &io);
     ObDereferenceObject(file);
     io.Status = status;
@@ -1046,6 +1105,7 @@ NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTIN
     NTSTATUS status = reference_file(handle, control_rights(code), 0, &file);
     if (!NT_SUCCESS(status))
         return status;
+    IopCountOperation(IO_COUNT_OTHER, TRUE);
     PVOID routine = (PVOID)apc;
     if (KeGetPreviousMode() == UserMode)
         IopTakeIosb32(&routine, &iosb);
@@ -1064,6 +1124,7 @@ NTSTATUS NTAPI NtDeviceIoControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTIN
     else
         status = buffered_control(file, IRP_MJ_DEVICE_CONTROL, event, apc_context, iosb, code, input, in_len, output,
                                   out_len);
+    IopCountDone();
     ObDereferenceObject(file);
     return status;
 }
@@ -1076,6 +1137,7 @@ NTSTATUS NTAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc,
     NTSTATUS status = reference_file(handle, control_rights(code), 0, &file);
     if (!NT_SUCCESS(status))
         return status;
+    IopCountOperation(IO_COUNT_OTHER, TRUE);
     PVOID routine = (PVOID)apc;
     if (KeGetPreviousMode() == UserMode)
         IopTakeIosb32(&routine, &iosb);
@@ -1085,6 +1147,7 @@ NTSTATUS NTAPI NtFsControlFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc,
     else
         status = buffered_control(file, IRP_MJ_FILE_SYSTEM_CONTROL, event, apc_context, iosb, code, input, in_len,
                                   output, out_len);
+    IopCountDone();
     ObDereferenceObject(file);
     return status;
 }
@@ -1096,6 +1159,7 @@ NTSTATUS NTAPI NtCancelIoFile(HANDLE handle, PIO_STATUS_BLOCK iosb)
     NTSTATUS status = reference_file(handle, 0, 0, &file);
     if (!NT_SUCCESS(status))
         return status;
+    IopCountOperation(IO_COUNT_OTHER, FALSE);
     if (IopIsNamedPipe(file))
         NpfsCancel(file, PsCurrentProcess(), FALSE, nullptr);
     else if (IopIsAfd(file))
@@ -1122,6 +1186,7 @@ NTSTATUS NTAPI NtCancelIoFileEx(HANDLE handle, PIO_STATUS_BLOCK request, PIO_STA
     NTSTATUS status = reference_file(handle, 0, 0, &file);
     if (!NT_SUCCESS(status))
         return status;
+    IopCountOperation(IO_COUNT_OTHER, FALSE);
     /* the request is identified by its i/o status block, the start of its OVERLAPPED. */
     if (IopIsNamedPipe(file))
         status = NpfsCancel(file, PsCurrentProcess(), request != nullptr, request);

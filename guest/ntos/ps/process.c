@@ -736,6 +736,10 @@ static NTSTATUS query_process(HANDLE handle, PROCESSINFOCLASS klass, PVOID info,
         size = sizeof(out.basic);
         break;
     case ProcessIoCounters:
+        for (int i = 0; i < 6; i++) {
+            ULONG64 v = (ULONG64)__atomic_load_n(&process->IoCounts[i], __ATOMIC_RELAXED);
+            memcpy(out.bytes + i * sizeof(v), &v, sizeof(v));
+        }
         size = 48;
         break;
     case ProcessDeviceMap: {

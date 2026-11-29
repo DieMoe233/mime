@@ -120,6 +120,7 @@ typedef struct NP_REQUEST {
     BOOLEAN Waiter; /* a synchronous caller sleeps on Done and frees the request. */
     BOOLEAN Immediate; /* completed before its call returned. */
     BOOLEAN Completed; /* set under the lock once it left the lists. */
+    UCHAR CountKind;   /* the kind its bytes count as, plus one, or 0. */
     KEVENT Done;
     NTSTATUS Status;
     ULONG_PTR Information;
@@ -213,6 +214,7 @@ static NP_REQUEST *new_request(PFILE_OBJECT file, HANDLE event, PVOID apc_routin
     }
     r->Process = PsCurrentProcess();
     ObReferenceObject(r->Process);
+    r->CountKind = IopTakeCountKind();
     r->Thread = PsCurrentThread();
     ObReferenceObject(r->Thread);
     r->ApcRoutine = apc_routine;
@@ -254,6 +256,7 @@ static BOOLEAN init_call(NP_REQUEST *r, PFILE_OBJECT file, HANDLE event, PVOID a
         KeClearEvent(r->Event);
     }
     r->Process = PsCurrentProcess();
+    r->CountKind = IopTakeCountKind();
     r->Thread = PsCurrentThread();
     r->ApcRoutine = apc_routine;
     r->File = file;
@@ -298,6 +301,9 @@ static void finish_request(NP_REQUEST *r, NTSTATUS status, ULONG_PTR information
 {
     r->Status = status;
     r->Information = information;
+    IopCountBytes(r->Process, r->CountKind, status, information);
+    if (status != STATUS_PENDING)
+        r->CountKind = 0;
     if (r->Iosb) {
         ULONG64 image[2];
         PVOID address;

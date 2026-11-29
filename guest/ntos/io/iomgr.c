@@ -576,6 +576,9 @@ static void file_close(PEPROCESS process, PVOID object, ULONG handle_count)
 {
     PFILE_OBJECT file = object;
     FsLocksCleanup(file, process);
+    /* the last handle's cleanup is an operation of the thread that closes it. */
+    if (handle_count == 1)
+        IopCountProcessOperation(PsCurrentProcess(), IO_COUNT_OTHER);
     if (handle_count == 1 && file->DeviceObject)
         IopSynchronousRequest(file, IRP_MJ_CLEANUP, 0, nullptr, 0, nullptr, nullptr);
 }
@@ -731,6 +734,7 @@ static NTSTATUS create_file_captured(PHANDLE handle, ACCESS_MASK access, POBJECT
                                      PIO_STATUS_BLOCK iosb, ULONG file_attributes, ULONG share, ULONG disposition,
                                      ULONG options, KPROCESSOR_MODE mode, BOOLEAN stat_only, BOOLEAN force_check)
 {
+    IopCountOperation(IO_COUNT_OTHER, FALSE);
     SD_BLOB *creator = nullptr;
     if (attributes->SecurityDescriptor) {
         NTSTATUS status = SeSdCapture(attributes->SecurityDescriptor, mode, &creator);
