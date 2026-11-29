@@ -1489,12 +1489,22 @@ mime_genuine(cryptsp_x86_genuine x86 cryptsp.dll)
 # the calls of windows' advapi32 end there: sechost asks the security authority, so both widths have one store. the
 # manager of guest/advapi32/sechost_credman.c is then for the guests whose sechost is mime's.
 mime_genuine(sechost_x86_genuine x86 sechost.dll)
+if(sechost_x86_genuine)
+    list(APPEND advapi32_imports sechost)
+endif()
 set(sechost_credentials BackupCredentials DeleteA DeleteW EncryptAndMarshalBinaryBlob EnumerateA EnumerateW
     FindBestCredentialA FindBestCredentialW Free GetSessionTypes GetTargetInfoA GetTargetInfoW IsMarshaledCredentialW
     IsProtectedA IsProtectedW MarshalCredentialA MarshalCredentialW ParseUserNameWithType ProfileLoaded ProfileLoadedEx
     ProfileUnloaded ProtectA ProtectEx ProtectW ReadA ReadByTokenHandle ReadDomainCredentialsA ReadDomainCredentialsW
     ReadW RestoreCredentials UnmarshalCredentialA UnmarshalCredentialW UnprotectA UnprotectEx UnprotectW WriteA
     WriteDomainCredentialsA WriteDomainCredentialsW WriteW)
+# the trace functions are sechost's too, the kernel's sessions behind them; guest/advapi32/x86/trace.c has the ones
+# windows' advapi32 keeps.
+set(sechost_traces StartTraceW StartTraceA ControlTraceW ControlTraceA StopTraceW QueryAllTracesW QueryAllTracesA
+    EnableTraceEx2 EnumerateTraceGuidsEx TraceSetInformation TraceQueryInformation TraceConfigureLastBranchRecord
+    EventAccessControl EventAccessQuery EventAccessRemove OpenTraceW ProcessTrace CloseTrace QueryTraceProcessingHandle
+    SetTraceCallback RemoveTraceCallback ProcessTraceAddBufferToBufferStream ProcessTraceBufferIncrementReference
+    ProcessTraceBufferDecrementReference)
 set(def_advapi32)
 if(cryptsp_x86_genuine OR sechost_x86_genuine)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${MIME_GEN}/x86/advapi32.def)
@@ -1506,6 +1516,8 @@ if(cryptsp_x86_genuine OR sechost_x86_genuine)
             set(keep FALSE)
         elseif(sechost_x86_genuine AND line MATCHES "^ +Cred([A-Za-z]+)=_Cred" AND CMAKE_MATCH_1 IN_LIST sechost_credentials)
             set(keep FALSE)
+        elseif(sechost_x86_genuine AND line MATCHES "^ +([A-Za-z0-9]+)=_" AND CMAKE_MATCH_1 IN_LIST sechost_traces)
+            set(keep FALSE)
         endif()
         if(keep)
             string(APPEND advapi32_def "${line}\n")
@@ -1514,6 +1526,9 @@ if(cryptsp_x86_genuine OR sechost_x86_genuine)
     if(sechost_x86_genuine)
         foreach(export IN LISTS sechost_credentials)
             string(APPEND advapi32_def "    Cred${export}=sechost.Cred${export}\n")
+        endforeach()
+        foreach(export IN LISTS sechost_traces)
+            string(APPEND advapi32_def "    ${export}=sechost.${export}\n")
         endforeach()
     endif()
 endif()
@@ -1572,6 +1587,13 @@ foreach(entry IN LISTS MIME_X86_DLLS)
     endif()
     if(name STREQUAL "advapi32" AND cryptsp_x86_genuine)
         list(FILTER sources EXCLUDE REGEX "/advapi32/crypt\\.c$")
+    endif()
+    if(name STREQUAL "advapi32")
+        if(sechost_x86_genuine)
+            list(FILTER sources EXCLUDE REGEX "/advapi32/sechost_trace\\.c$")
+        else()
+            list(FILTER sources EXCLUDE REGEX "/advapi32/x86/trace\\.c$")
+        endif()
     endif()
     mime_dll(${name} x86 BASE ${address} FILE ${file} SOURCES ${sources} OBJECTS x86-chkstk ${objects_${name}}
         INCLUDES ${includes_${name}} IMPORTS ${${imports}} DEPENDS ${depends_${name}} ${def_${name}})
