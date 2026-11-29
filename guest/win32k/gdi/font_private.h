@@ -51,6 +51,7 @@ typedef struct FNT_INFO {
 typedef struct FONT_FACE {
     FONT_FILE *File;
     ULONG FaceIndex;
+    USHORT Instance; /* the named instance of a variable font, from 1, 0 for a font that has none. */
     ULONG DirOffset; /* table directory offset in the file. */
     WCHAR Family[LF_FACESIZE];
     WCHAR TypoFamily[LF_FACESIZE]; /* name id 16 when present, for weight variants. */
