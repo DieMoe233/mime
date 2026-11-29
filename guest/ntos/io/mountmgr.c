@@ -33,10 +33,8 @@ static WCHAR volume_letter(ULONG number)
     return 0;
 }
 
-static BOOLEAN volume_present(ULONG number)
+static BOOLEAN name_exists(PCWSTR path)
 {
-    WCHAR path[40];
-    _snwprintf(path, RTL_NUMBER_OF(path), L"\\Device\\HarddiskVolume%u", number);
     UNICODE_STRING name;
     RtlInitUnicodeString(&name, path);
     PVOID object = nullptr;
@@ -45,6 +43,19 @@ static BOOLEAN volume_present(ULONG number)
         return FALSE;
     ObDereferenceObject(object);
     return TRUE;
+}
+
+/* the device of a host drive outlives the drive, so an unplugged one is told by its letter being gone. */
+static BOOLEAN volume_present(ULONG number)
+{
+    WCHAR path[40];
+    _snwprintf(path, RTL_NUMBER_OF(path), L"\\Device\\HarddiskVolume%u", number);
+    if (!name_exists(path))
+        return FALSE;
+    if (number <= 2)
+        return TRUE;
+    _snwprintf(path, RTL_NUMBER_OF(path), L"\\GLOBAL??\\%c:", volume_letter(number));
+    return name_exists(path);
 }
 
 /* the guid of the volume of a letter, as the \GLOBAL??\Volume{...} links of devlinks.c name it. */
@@ -136,7 +147,8 @@ typedef struct POINT_NAMES {
 /*
  * MOUNTMGR_MOUNT_POINT in, the points that match it out. asked by its link it is one point, laid out as the link, the
  * unique id, the device name; asked by the device it is every link of the volume, the letter then the volume name,
- * after the one unique id and device name they share.
+ * after the one unique id and device name they share. an input that names nothing asks for the points of every
+ * volume, which is how kernelbase lists the volumes for FindFirstVolume.
  */
 static NTSTATUS query_points(PIRP irp, PIO_STACK_LOCATION stack)
 {
@@ -151,51 +163,67 @@ static NTSTATUS query_points(PIRP irp, PIO_STACK_LOCATION stack)
         (device_length && (device_offset > in_len || device_length > in_len - device_offset)))
         return complete(irp, STATUS_INVALID_PARAMETER, 0);
     BOOLEAN by_link = link_length != 0;
-    ULONG volume = by_link ? volume_of((const WCHAR *)(buf + link_offset), link_length / sizeof(WCHAR))
-                           : volume_of((const WCHAR *)(buf + device_offset), device_length / sizeof(WCHAR));
-    if (!volume)
-        return complete(irp, STATUS_OBJECT_NAME_NOT_FOUND, 0);
-    WCHAR letter = volume_letter(volume), device[40];
-    ULONG device_chars = put_text(device, L"\\Device\\HarddiskVolume%u", volume);
-    UCHAR id[24];
-    ULONG id_bytes = MountVolumeUniqueId(letter, id);
-    POINT_NAMES links[2];
-    links[0].LinkChars = (ULONG)_snwprintf(links[0].Link, 64, L"\\DosDevices\\%c:", letter);
-    links[1].LinkChars = volume_name_link(letter, links[1].Link);
-    ULONG count = by_link ? 1 : 2;
-    ULONG size = 8 + count * POINT_SIZE + id_bytes + device_chars * sizeof(WCHAR);
-    for (ULONG i = 0; i < count; i++)
-        size += links[i].LinkChars * sizeof(WCHAR);
-    *(PULONG)buf = size;
-    *(PULONG)(buf + 4) = count;
-    if (out_len < size)
-        return complete(irp, STATUS_BUFFER_OVERFLOW, 8);
-    memset(buf + 8, 0, count * POINT_SIZE);
-    ULONG at = 8 + count * POINT_SIZE, id_at, device_at;
-    PUCHAR point = buf + 8;
-    if (by_link) {
-        *(PULONG)point = at;
-        *(PUSHORT)(point + 4) = (USHORT)(links[0].LinkChars * sizeof(WCHAR));
-        memcpy(buf + at, links[0].Link, links[0].LinkChars * sizeof(WCHAR));
-        at += links[0].LinkChars * sizeof(WCHAR);
+    ULONG volumes[32], volume_count = 0;
+    if (!link_length && !device_length) {
+        for (ULONG n = 1; n < 32; n++)
+            if (volume_letter(n) && volume_present(n))
+                volumes[volume_count++] = n;
+    } else {
+        ULONG volume = by_link ? volume_of((const WCHAR *)(buf + link_offset), link_length / sizeof(WCHAR))
+                               : volume_of((const WCHAR *)(buf + device_offset), device_length / sizeof(WCHAR));
+        if (volume)
+            volumes[volume_count++] = volume;
     }
-    id_at = at;
-    memcpy(buf + at, id, id_bytes);
-    at += id_bytes;
-    device_at = at;
-    memcpy(buf + at, device, device_chars * sizeof(WCHAR));
-    at += device_chars * sizeof(WCHAR);
-    for (ULONG i = 0; i < count; i++, point += POINT_SIZE) {
-        if (!by_link) {
-            *(PULONG)point = at;
-            *(PUSHORT)(point + 4) = (USHORT)(links[i].LinkChars * sizeof(WCHAR));
-            memcpy(buf + at, links[i].Link, links[i].LinkChars * sizeof(WCHAR));
-            at += links[i].LinkChars * sizeof(WCHAR);
+    if (!volume_count)
+        return complete(irp, STATUS_OBJECT_NAME_NOT_FOUND, 0);
+    ULONG links_each = by_link ? 1 : 2, count = volume_count * links_each;
+    ULONG size = 8 + count * POINT_SIZE;
+    for (ULONG pass = 0; pass < 2; pass++) {
+        ULONG at = 8 + count * POINT_SIZE;
+        PUCHAR point = buf + 8;
+        for (ULONG v = 0; v < volume_count; v++) {
+            WCHAR letter = volume_letter(volumes[v]), device[40];
+            ULONG device_chars = put_text(device, L"\\Device\\HarddiskVolume%u", volumes[v]);
+            UCHAR id[24];
+            ULONG id_bytes = MountVolumeUniqueId(letter, id);
+            POINT_NAMES links[2];
+            links[0].LinkChars = (ULONG)_snwprintf(links[0].Link, 64, L"\\DosDevices\\%c:", letter);
+            links[1].LinkChars = volume_name_link(letter, links[1].Link);
+            ULONG link_at[2] = {}, id_at, device_at;
+            if (by_link) {
+                link_at[0] = at;
+                at += links[0].LinkChars * sizeof(WCHAR);
+            }
+            id_at = at;
+            at += id_bytes;
+            device_at = at;
+            at += device_chars * sizeof(WCHAR);
+            for (ULONG i = 0; i < links_each && !by_link; i++) {
+                link_at[i] = at;
+                at += links[i].LinkChars * sizeof(WCHAR);
+            }
+            if (!pass)
+                continue;
+            memcpy(buf + id_at, id, id_bytes);
+            memcpy(buf + device_at, device, device_chars * sizeof(WCHAR));
+            for (ULONG i = 0; i < links_each; i++, point += POINT_SIZE) {
+                memcpy(buf + link_at[i], links[i].Link, links[i].LinkChars * sizeof(WCHAR));
+                *(PULONG)point = link_at[i];
+                *(PUSHORT)(point + 4) = (USHORT)(links[i].LinkChars * sizeof(WCHAR));
+                *(PULONG)(point + 8) = id_at;
+                *(PUSHORT)(point + 12) = (USHORT)id_bytes;
+                *(PULONG)(point + 16) = device_at;
+                *(PUSHORT)(point + 20) = (USHORT)(device_chars * sizeof(WCHAR));
+            }
         }
-        *(PULONG)(point + 8) = id_at;
-        *(PUSHORT)(point + 12) = (USHORT)id_bytes;
-        *(PULONG)(point + 16) = device_at;
-        *(PUSHORT)(point + 20) = (USHORT)(device_chars * sizeof(WCHAR));
+        if (pass)
+            break;
+        size = at;
+        *(PULONG)buf = size;
+        *(PULONG)(buf + 4) = count;
+        if (out_len < size)
+            return complete(irp, STATUS_BUFFER_OVERFLOW, 8);
+        memset(buf + 8, 0, count * POINT_SIZE);
     }
     return complete(irp, STATUS_SUCCESS, size);
 }
