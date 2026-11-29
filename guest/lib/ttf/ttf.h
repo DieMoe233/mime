@@ -108,7 +108,7 @@ bool mime_ttf_vdmx(const MimeTtfFont *font, int x_ratio, int y_ratio, int ppem, 
 /* the first ppem of the VDMX table whose ascent and descent make a cell of the height, as the windows driver looks. */
 bool mime_ttf_vdmx_cell(const MimeTtfFont *font, int x_ratio, int y_ratio, int height, int *ppem, int *y_max, int *y_min);
 
-/* whether the head flags say the instructions leave the advance widths alone, so they scale linearly. */
+/* whether the head flags say the instructions neither depend on the size nor change the advances, which then scale. */
 bool mime_ttf_linear_advances(const MimeTtfFont *font);
 /* gasp behavior flags for a ppem, 0xffff when the table is absent. */
 unsigned mime_ttf_gasp(const MimeTtfFont *font, int ppem);
@@ -214,6 +214,7 @@ enum {
     MIME_TTF_HINT_SUBPIXEL = 8,
     MIME_TTF_HINT_SYMMETRIC = 16,
     MIME_TTF_HINT_GRAY_CLEARTYPE = 32,
+    MIME_TTF_HINT_KEEP_CVT = 64, /* a control value a glyph program writes stays for the glyphs after it. */
 };
 
 /* GETINFO version override in the upper bits of the flags, 0 for the default. */

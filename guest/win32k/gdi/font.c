@@ -1679,7 +1679,7 @@ MimeTtfHinter *FontHinter(FONT_INSTANCE *fi)
         fi->HinterTried = TRUE;
         if (fi->ScaleX == fi->ScaleY && fi->EmPixels >= 1 && fi->EmPixels <= 1024 && mime_ttf_has_outlines(&fi->Face->Ttf))
             fi->Hinter = mime_ttf_hinter_new(&fi->Face->Ttf, &FontAllocator, fi->EmPixels, fi->EmPixels,
-                                             MIME_TTF_HINT_GRAY);
+                                             MIME_TTF_HINT_GRAY | MIME_TTF_HINT_KEEP_CVT);
     }
     return fi->Hinter;
 }
@@ -1691,7 +1691,8 @@ MimeTtfHinter *FontHinterAliased(FONT_INSTANCE *fi)
     if (!fi->HinterAliasedTried) {
         fi->HinterAliasedTried = TRUE;
         if (FontHinter(fi))
-            fi->HinterAliased = mime_ttf_hinter_new(&fi->Face->Ttf, &FontAllocator, fi->EmPixels, fi->EmPixels, 0);
+            fi->HinterAliased = mime_ttf_hinter_new(&fi->Face->Ttf, &FontAllocator, fi->EmPixels, fi->EmPixels,
+                                                    MIME_TTF_HINT_KEEP_CVT);
     }
     return fi->HinterAliased;
 }
@@ -1718,7 +1719,7 @@ MimeTtfHinter *FontHinterClearType(FONT_INSTANCE *fi)
         fi->HinterCtTried = TRUE;
         fi->CtVertical = smooths_down(fi);
         if (fi->ScaleX == fi->ScaleY && fi->EmPixels >= 1 && fi->EmPixels <= 1024 && mime_ttf_has_outlines(&fi->Face->Ttf)) {
-            uint32_t flags = MIME_TTF_HINT_CLEARTYPE;
+            uint32_t flags = MIME_TTF_HINT_CLEARTYPE | MIME_TTF_HINT_KEEP_CVT;
             if (fi->Smooth != FONT_SMOOTH_NATURAL)
                 flags |= MIME_TTF_HINT_COMPAT_WIDTHS;
             fi->HinterCt = mime_ttf_hinter_new(&fi->Face->Ttf, &FontAllocator, fi->EmPixels, fi->EmPixels, flags);
@@ -1756,16 +1757,26 @@ LONG FontGlyphAdvance(FONT_INSTANCE *fi, USHORT index)
     int advance, lsb;
     mime_ttf_glyph_hmetrics(ttf, index, &advance, &lsb);
     LONG linear = fi->ScaleX == fi->ScaleY ? FontFixMul(fi->Scale16, advance) : round_f((float)advance * fi->ScaleX);
-    MimeTtfHinter *h = FontHinter(fi);
+    /*
+     * measured on windows 11: the widths are those of the glyph fitted in black and white, with ClearType too, and
+     * those of the gray fitting only for text smoothed in gray.
+     */
+    MimeTtfHinter *h = fi->Smooth == FONT_SMOOTH_GRAY ? FontHinter(fi) : FontHinterAliased(fi);
     if (!h)
         return linear;
+    /* natural ClearType has the width its own fitting leaves, with no table in between, as bGetFastAdvanceWidth. */
+    if (fi->Smooth == FONT_SMOOTH_NATURAL) {
+        int32_t natural;
+        MimeTtfHinter *ct = FontHinterClearType(fi);
+        return ct && mime_ttf_hint_advance(ct, index, &natural) ? (natural + 32) >> 6 : linear;
+    }
     int device;
     if (mime_ttf_hdmx_advance(ttf, fi->EmPixels, index, &device))
         return device;
     unsigned linear_from = mime_ttf_ltsh_threshold(ttf, index);
     if (linear_from && (unsigned)fi->EmPixels >= linear_from)
         return (LONG)(((int64_t)advance * fi->EmPixels * 2 + ttf->units_per_em) / (2 * (int64_t)ttf->units_per_em));
-    /* a font whose instructions leave the advances alone has them scaled, at the scale of a cell height too. */
+    /* a font whose instructions leave the advances alone at any size has them scaled, at the scale of a cell height too. */
     if (mime_ttf_linear_advances(ttf))
         return linear;
     int32_t hinted;

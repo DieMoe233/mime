@@ -493,7 +493,7 @@ bool mime_ttf_vdmx_cell(const MimeTtfFont *font, int x_ratio, int y_ratio, int h
 
 bool mime_ttf_linear_advances(const MimeTtfFont *font)
 {
-    return font->head.size >= 18 && !(u16(font->head, 16) & 0x10);
+    return font->head.size >= 18 && !(u16(font->head, 16) & 0x14);
 }
 
 unsigned mime_ttf_gasp(const MimeTtfFont *font, int ppem)
