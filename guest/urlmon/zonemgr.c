@@ -1,5 +1,6 @@
 #include <mime/win32/objbase.h>
 #include <mime/win32/winbase.h>
+#include <mime/win32/winuser.h>
 
 #define INTERNET_SETTINGS L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"
 #define POLICY_SETTINGS L"Software\\Policies\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"
@@ -213,6 +214,33 @@ static DWORD read_number(DWORD zone, LPCWSTR value)
     return number;
 }
 
+extern IMAGE_DOS_HEADER __ImageBase;
+
+/* FEATURE_READ_ZONE_STRINGS_FROM_REGISTRY for this program or for all, off unless a feature key turns it on. */
+static BOOL zone_strings_from_registry(void)
+{
+    static const WCHAR feature[] = L"FEATURE_READ_ZONE_STRINGS_FROM_REGISTRY";
+    static const WCHAR *const keys[] = {L"Software\\Policies\\Microsoft\\Internet Explorer\\Main\\FeatureControl",
+                                        L"Software\\Microsoft\\Internet Explorer\\Main\\FeatureControl"};
+    WCHAR path[MAX_PATH], key[160];
+    DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    const WCHAR *exe = path;
+    for (DWORD i = 0; i < length; i++)
+        if (path[i] == L'\\')
+            exe = path + i + 1;
+    const WCHAR *names[2] = {exe, L"*"};
+    for (int n = 0; n < 2; n++)
+        for (int k = 0; k < 2; k++)
+            for (int root = 0; root < 2; root++) {
+                DWORD value = 0, size = sizeof(value);
+                _snwprintf(key, RTL_NUMBER_OF(key), L"%s\\%s", keys[k], feature);
+                if (!RegGetValueW(root ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER, key, names[n], RRF_RT_REG_DWORD,
+                                  nullptr, &value, &size))
+                    return value != 0;
+            }
+    return FALSE;
+}
+
 /* measured on windows 11: a zone that is not one gives E_POINTER. */
 static HRESULT STDMETHODCALLTYPE zm_GetZoneAttributesEx(IZoneManager *iface, DWORD zone, ZONEATTRIBUTES *za,
                                                         DWORD flags)
@@ -221,8 +249,14 @@ static HRESULT STDMETHODCALLTYPE zm_GetZoneAttributesEx(IZoneManager *iface, DWO
         return E_INVALIDARG;
     if (!zone_known(zone))
         return E_POINTER;
-    read_text(zone, L"DisplayName", za->szDisplayName, MAX_ZONE_PATH);
-    read_text(zone, L"Description", za->szDescription, MAX_ZONE_DESCRIPTION);
+    /* ReadZoneAttributes of genuine takes the names of the five zones from its resources, the registry otherwise. */
+    HINSTANCE self = (HINSTANCE)&__ImageBase;
+    if (zone_strings_from_registry() || zone > 4 ||
+        !LoadStringW(self, 4126 + zone, za->szDisplayName, MAX_ZONE_PATH) ||
+        !LoadStringW(self, 4131 + zone, za->szDescription, MAX_ZONE_DESCRIPTION)) {
+        read_text(zone, L"DisplayName", za->szDisplayName, MAX_ZONE_PATH);
+        read_text(zone, L"Description", za->szDescription, MAX_ZONE_DESCRIPTION);
+    }
     read_text(zone, L"Icon", za->szIconPath, MAX_ZONE_PATH);
     za->dwTemplateMinLevel = read_number(zone, L"MinLevel");
     za->dwTemplateRecommended = read_number(zone, L"RecommendedLevel");
