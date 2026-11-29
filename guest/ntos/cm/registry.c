@@ -628,7 +628,8 @@ static NTSTATUS key_parse(PVOID object, PVOID type, ULONG attributes, PUNICODE_S
     ULONG view = root->RegistryView;
     BOOLEAN physical = root->PhysicalView;
     NTSTATUS status = STATUS_SUCCESS;
-    if (ctx && ctx->SelectView) {
+    /* an empty name is the key the handle is to, whatever view it asks. measured on windows. */
+    if (ctx && ctx->SelectView && len) {
         if (ctx->RegistryView)
             view = ctx->RegistryView;
         /*
@@ -674,14 +675,14 @@ static NTSTATUS key_parse(PVOID object, PVOID type, ULONG attributes, PUNICODE_S
     if (NT_SUCCESS(status)) {
         status = new_body(node, found);
         if (NT_SUCCESS(status)) {
-            ((CM_KEY_BODY *)*found)->RegistryView = (UCHAR)view;
+            /*
+             * a key takes the tags and the view of the handle it was opened from. the view flags of the access only
+             * pick the key of this open: kernelbase gives the handle its view with the tags afterwards, and a handle
+             * RtlOpenCurrentUser opens with them has none. measured on windows.
+             */
+            ((CM_KEY_BODY *)*found)->RegistryView = root->RegistryView;
             ((CM_KEY_BODY *)*found)->PhysicalView = physical;
-            /* a key takes the tags of the handle it was opened from, and the view asked for it in their place. */
-            USHORT tags = root->HandleTags;
-            if (ctx && ctx->RegistryView)
-                tags = (tags & ~(USHORT)(KEY_WOW64_32KEY_ | KEY_WOW64_64KEY_)) |
-                       (ctx->RegistryView == 32 ? KEY_WOW64_32KEY_ : KEY_WOW64_64KEY_);
-            ((CM_KEY_BODY *)*found)->HandleTags = tags;
+            ((CM_KEY_BODY *)*found)->HandleTags = root->HandleTags;
         }
     }
     return status;
@@ -1000,9 +1001,10 @@ static NTSTATUS open_key(POBJECT_ATTRIBUTES oa, ACCESS_MASK access, CM_PARSE_CON
     KPROCESSOR_MODE mode = KeGetPreviousMode();
     if (!oa->ObjectName)
         return STATUS_OBJECT_NAME_INVALID;
+    /* both view flags ask no view here; advapi and wow64 refuse them before they come. measured on windows. */
     ULONG selectors = access & (KEY_WOW64_32KEY_ | KEY_WOW64_64KEY_);
     if (selectors == (KEY_WOW64_32KEY_ | KEY_WOW64_64KEY_))
-        return STATUS_INVALID_PARAMETER;
+        selectors = 0;
     ctx->SelectView = mode == UserMode || selectors;
     ctx->RegistryView = selectors & KEY_WOW64_32KEY_ ? 32 : selectors & KEY_WOW64_64KEY_ ? 64 : 0;
     access &= ~(ACCESS_MASK)(KEY_WOW64_32KEY_ | KEY_WOW64_64KEY_);
@@ -1140,6 +1142,7 @@ NTSTATUS NTAPI NtSetInformationKey(HANDLE key, ULONG klass, PVOID info, ULONG le
         ULONG tags;
         memcpy(&tags, data, 4);
         body->HandleTags = (USHORT)tags;
+        body->RegistryView = tags & KEY_WOW64_32KEY_ ? 32 : tags & KEY_WOW64_64KEY_ ? 64 : 0;
     } else if (klass == 0) {
         memcpy(&node->LastWrite, data, 8);
     } else if (klass == 1) {
