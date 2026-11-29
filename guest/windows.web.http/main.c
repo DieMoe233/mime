@@ -5,6 +5,9 @@
 #include "windows_web_http_private.h"
 #include <rtl.h>
 
+/* the compiler references this symbol from code that uses floating point. */
+int _fltused = 0x9875;
+
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
 {
     if (reason == DLL_PROCESS_ATTACH)

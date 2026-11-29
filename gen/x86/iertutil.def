@@ -1,0 +1,5 @@
+LIBRARY iertutil.dll
+EXPORTS
+    DllCanUnloadNow=_DllCanUnloadNow@0 @120 PRIVATE
+    DllGetActivationFactory=_DllGetActivationFactory@8 @121 PRIVATE
+    DllGetClassObject=_DllGetClassObject@12 @131 PRIVATE
