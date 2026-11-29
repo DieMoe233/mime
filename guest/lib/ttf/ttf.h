@@ -105,6 +105,8 @@ unsigned mime_ttf_ltsh_threshold(const MimeTtfFont *font, uint16_t glyph);
 
 /* VDMX ascent and descent extremes in pixels for an aspect ratio and ppem, false when the table has none. */
 bool mime_ttf_vdmx(const MimeTtfFont *font, int x_ratio, int y_ratio, int ppem, int *y_max, int *y_min);
+/* the first ppem of the VDMX table whose ascent and descent make a cell of the height, as the windows driver looks. */
+bool mime_ttf_vdmx_cell(const MimeTtfFont *font, int x_ratio, int y_ratio, int height, int *ppem, int *y_max, int *y_min);
 
 /* gasp behavior flags for a ppem, 0xffff when the table is absent. */
 unsigned mime_ttf_gasp(const MimeTtfFont *font, int ppem);

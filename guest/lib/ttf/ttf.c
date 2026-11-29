@@ -417,7 +417,8 @@ unsigned mime_ttf_ltsh_threshold(const MimeTtfFont *font, uint16_t glyph)
     return u8(t, 4ull + glyph);
 }
 
-bool mime_ttf_vdmx(const MimeTtfFont *font, int x_ratio, int y_ratio, int ppem, int *y_max, int *y_min)
+/* the group of height records of the VDMX table for an aspect ratio, false when the table has none for it. */
+static bool vdmx_group(const MimeTtfFont *font, int x_ratio, int y_ratio, uint32_t *group, uint32_t *recs)
 {
     MimeTtfTable t = font->vdmx;
     if (t.size < 6)
@@ -439,21 +440,53 @@ bool mime_ttf_vdmx(const MimeTtfFont *font, int x_ratio, int y_ratio, int ppem, 
             if ((int64_t)ys * x_ratio > (int64_t)y_ratio * rx || (int64_t)ye * x_ratio < (int64_t)y_ratio * rx)
                 continue;
         }
-        uint32_t group = u16(t, 6 + 4ull * ratios + 2ull * i);
-        if (!has(t, group, 4))
+        *group = u16(t, 6 + 4ull * ratios + 2ull * i);
+        if (!has(t, *group, 4))
             return false;
-        uint32_t recs = u16(t, group);
-        for (uint32_t k = 0; k < recs; k++) {
-            uint64_t e = group + 4 + 6ull * k;
-            if (!has(t, e, 6))
-                return false;
-            if (u16(t, e) == (uint32_t)ppem) {
-                *y_max = s16(t, e + 2);
-                *y_min = s16(t, e + 4);
-                return true;
-            }
-        }
+        *recs = u16(t, *group);
+        return true;
+    }
+    return false;
+}
+
+bool mime_ttf_vdmx(const MimeTtfFont *font, int x_ratio, int y_ratio, int ppem, int *y_max, int *y_min)
+{
+    MimeTtfTable t = font->vdmx;
+    uint32_t group, recs;
+    if (!vdmx_group(font, x_ratio, y_ratio, &group, &recs))
         return false;
+    for (uint32_t k = 0; k < recs; k++) {
+        uint64_t e = group + 4 + 6ull * k;
+        if (!has(t, e, 6))
+            return false;
+        if (u16(t, e) == (uint32_t)ppem) {
+            *y_max = s16(t, e + 2);
+            *y_min = s16(t, e + 4);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool mime_ttf_vdmx_cell(const MimeTtfFont *font, int x_ratio, int y_ratio, int height, int *ppem, int *y_max, int *y_min)
+{
+    MimeTtfTable t = font->vdmx;
+    uint32_t group, recs;
+    if (height < 1 || height > 254 || !vdmx_group(font, x_ratio, y_ratio, &group, &recs))
+        return false;
+    for (uint32_t k = 0; k < recs; k++) {
+        uint64_t e = group + 4 + 6ull * k;
+        if (!has(t, e, 6))
+            return false;
+        int cell = s16(t, e + 2) - s16(t, e + 4);
+        if (cell > height)
+            return false;
+        if (cell == height) {
+            *ppem = (int)u16(t, e);
+            *y_max = s16(t, e + 2);
+            *y_min = s16(t, e + 4);
+            return *ppem <= 255;
+        }
     }
     return false;
 }

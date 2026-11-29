@@ -1203,6 +1203,11 @@ BOOLEAN FontHasSystemLink(FONT_FACE *f)
     return FALSE;
 }
 
+static LONG fix_mul(LONG a, LONG b)
+{
+    return (LONG)(((int64_t)a * b + 0x8000) >> 16);
+}
+
 static void compute_metrics(FONT_INSTANCE *fi, const LOGFONTW *lf)
 {
     FONT_FACE *face = fi->Face;
@@ -1213,15 +1218,18 @@ static void compute_metrics(FONT_INSTANCE *fi, const LOGFONTW *lf)
     LONG descent = round_f((float)m->win_descent * fi->ScaleY);
     /* fonts with a VDMX table say the ascent and descent they need at the size. */
     int y_max, y_min;
-    if (fi->ScaleX == fi->ScaleY && mime_ttf_vdmx(&face->Ttf, 1, 1, fi->EmPixels, &y_max, &y_min) && y_max >= 0 &&
-        y_min <= 0) {
+    if (fi->CellAscent >= 0) {
+        ascent = fi->CellAscent;
+        descent = fi->CellDescent;
+    } else if (fi->ScaleX == fi->ScaleY && mime_ttf_vdmx(&face->Ttf, 1, 1, fi->EmPixels, &y_max, &y_min) &&
+               y_max >= 0 && y_min <= 0) {
         ascent = y_max;
         descent = -y_min;
     }
     tm->tmAscent = ascent;
     tm->tmDescent = descent;
     tm->tmHeight = ascent + descent;
-    tm->tmInternalLeading = tm->tmHeight - fi->EmPixels;
+    tm->tmInternalLeading = tm->tmHeight - (fi->CellScale ? fix_mul(fi->CellScale, m->units_per_em) : fi->EmPixels);
     if (tm->tmInternalLeading < 0)
         tm->tmInternalLeading = 0;
     LONG gap = m->line_gap + m->ascender - m->descender - (m->win_ascent + m->win_descent);
@@ -1229,6 +1237,10 @@ static void compute_metrics(FONT_INSTANCE *fi, const LOGFONTW *lf)
     tm->tmAveCharWidth = round_f((float)m->avg_char_width * fi->ScaleX);
     /* the width of the bounding box of the face, not the widest advance. */
     tm->tmMaxCharWidth = round_f((float)(m->x_max - m->x_min) * fi->ScaleX);
+    if (fi->CellScale && fi->ScaleX == fi->ScaleY) {
+        tm->tmAveCharWidth = fix_mul(fi->CellScale, m->avg_char_width);
+        tm->tmMaxCharWidth = fix_mul(fi->CellScale, m->x_max - m->x_min);
+    }
     tm->tmWeight = fi->Weight;
     tm->tmOverhang = 0;
     tm->tmDigitizedAspectX = 96;
@@ -1344,6 +1356,83 @@ static UCHAR smooth_of(const LOGFONTW *lf)
     return type == 2 ? FONT_SMOOTH_CLEARTYPE : FONT_SMOOTH_GRAY;
 }
 
+typedef struct CELL_FIT {
+    LONG Em;
+    LONG Scale;
+    LONG Ascent, Descent;
+} CELL_FIT;
+
+/*
+ * the size for a cell height, as vQuantizeXform of the truetype driver of windows finds it. the scale is the height
+ * over the ascent and descent, in 16.16. a font with a VDMX table gets a whole size: the first of the table whose cell
+ * is that tall, else the size of the scale moved until its cell, of the table or scaled, is the tallest that fits. a
+ * cell the table does not have keeps the ascent and descent of the scale. a font with no table keeps the scale for its
+ * metrics and has its glyphs at the nearest size.
+ */
+static void fit_cell(const FONT_FACE *face, LONG height, CELL_FIT *fit)
+{
+    const MimeTtfMetrics *m = &face->Metrics;
+    LONG units = m->win_ascent + m->win_descent;
+    fit->Em = height;
+    if (units <= 0 || !m->units_per_em)
+        return;
+    LONG scale = round_f((float)height / (float)units * 65536.0f);
+    fit->Ascent = fix_mul(scale, m->win_ascent);
+    fit->Descent = fix_mul(scale, m->win_descent);
+    if (!face->Ttf.vdmx.size) {
+        fit->Scale = scale;
+        fit->Em = round_f((float)height * (float)m->units_per_em / (float)units);
+        return;
+    }
+    LONG cell = fix_mul(scale, units);
+    int ppem, y_max, y_min;
+    if (mime_ttf_vdmx_cell(&face->Ttf, 1, 1, (int)cell, &ppem, &y_max, &y_min)) {
+        fit->Em = ppem;
+        fit->Ascent = fit->Descent = -1;
+        return;
+    }
+    LONG em = fix_mul(scale, m->units_per_em);
+    BOOLEAN up = FALSE, down = FALSE, listed = FALSE, before = FALSE;
+    for (ULONG i = 0; i < 256; i++) {
+        listed = em >= 1 && em <= 254 && mime_ttf_vdmx(&face->Ttf, 1, 1, (int)em, &y_max, &y_min);
+        LONG tall = listed ? y_max - y_min : W32MulDiv(em, units, m->units_per_em);
+        if (tall == cell || (tall < cell && down))
+            break;
+        if (tall > cell && up) {
+            em--;
+            listed = before;
+            break;
+        }
+        if (tall < cell) {
+            em++;
+            up = TRUE;
+        } else {
+            em--;
+            down = TRUE;
+        }
+        before = listed;
+    }
+    fit->Em = em;
+    if (listed)
+        fit->Ascent = fit->Descent = -1;
+}
+
+/* bGetNtoW_Win31 of win32kfull keeps MS Shell Dlg at the heights of the raster MS Sans Serif it once was. */
+static LONG shell_dlg_height(const LOGFONTW *lf, LONG height)
+{
+    if (_wcsicmp(lf->lfFaceName, L"MS Shell Dlg"))
+        return height;
+    if (height >= 12 && height <= 15)
+        return 14;
+    if (height >= 16 && height <= 19)
+        return 16;
+    if (height >= -12 && height <= -9)
+        return -11;
+    if (height >= -15 && height <= -13)
+        return -13;
+    return height;
+}
+
 static FONT_INSTANCE *realize_face(FONT_FACE *face, const LOGFONTW *lf, UINT dpi)
 {
     if (!face || !FontLoadFace(face))
@@ -1351,13 +1440,15 @@ static FONT_INSTANCE *realize_face(FONT_FACE *face, const LOGFONTW *lf, UINT dpi
     if (face->Raster)
         return realize_raster(face, lf);
     const MimeTtfMetrics *m = &face->Metrics;
+    CELL_FIT fit = {.Ascent = -1, .Descent = -1};
+    LONG height = shell_dlg_height(lf, lf->lfHeight ? lf->lfHeight : 16 * (LONG)dpi / 96);
     LONG em;
-    if (lf->lfHeight < 0)
-        em = -lf->lfHeight;
-    else if (lf->lfHeight > 0)
-        em = W32MulDiv(lf->lfHeight, m->units_per_em, m->win_ascent + m->win_descent);
-    else
-        em = W32MulDiv(16 * (LONG)dpi / 96, m->units_per_em, m->win_ascent + m->win_descent);
+    if (height < 0) {
+        em = -height;
+    } else {
+        fit_cell(face, height, &fit);
+        em = fit.Em;
+    }
     if (em < 1)
         em = 1;
     if (em > 2048)
@@ -1382,7 +1473,8 @@ static FONT_INSTANCE *realize_face(FONT_FACE *face, const LOGFONTW *lf, UINT dpi
     for (PLIST_ENTRY e = g_instances.Flink; e != &g_instances; e = e->Flink) {
         FONT_INSTANCE *fi = CONTAINING_RECORD(e, FONT_INSTANCE, Links);
         if (fi->Face == face && fi->EmPixels == em && fi->Smooth == smooth && fi->Width == lf->lfWidth &&
-            fi->Weight == weight &&
+            fi->Weight == weight && fi->CellScale == fit.Scale && fi->CellAscent == fit.Ascent &&
+            fi->CellDescent == fit.Descent &&
             fi->Italic == !!lf->lfItalic && fi->Underline == !!lf->lfUnderline && fi->StrikeOut == !!lf->lfStrikeOut && fi->CharSet == charset)
             return fi;
     }
@@ -1404,6 +1496,9 @@ static FONT_INSTANCE *realize_face(FONT_FACE *face, const LOGFONTW *lf, UINT dpi
     fi->Id = ++next_id;
     fi->ScaleY = (float)em / (float)m->units_per_em;
     fi->ScaleX = fi->ScaleY;
+    fi->CellScale = fit.Scale;
+    fi->CellAscent = fit.Ascent;
+    fi->CellDescent = fit.Descent;
     if (lf->lfWidth > 0 && m->avg_char_width > 0)
         fi->ScaleX = (float)lf->lfWidth / (float)m->avg_char_width;
     compute_metrics(fi, lf);
