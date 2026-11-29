@@ -1865,14 +1865,18 @@ endforeach()
 
 # ===================================== werfault =====================================
 
-# WerFault.exe, the reporter of a crash that mime's WerSvc starts, see guest/wersvc/main.c.
-foreach(arch IN LISTS MIME_USER_ARCHS)
-    if(arch STREQUAL MIME_GUEST_ARCH)
+# WerFault.exe, the reporter of a crash that mime's WerSvc starts, see guest/wersvc/main.c. a 32-bit program's crash
+# goes to the one of SysWOW64, as on windows.
+foreach(arch IN LISTS MIME_USER_ARCHS ITEMS x86)
+    if(arch STREQUAL "x86" OR arch STREQUAL MIME_GUEST_ARCH)
         mime_objects(${arch}-werfault ${arch} SOURCES guest/werfault/main.c)
+        set(werfault_flags /subsystem:windows,10.0 /entry:entry /base:0x7FF6C3000000 /highentropyva /dynamicbase
+            /stack:0x100000,0x4000)
+        if(arch STREQUAL "x86")
+            set(werfault_flags /subsystem:windows,6.0 /entry:entry /base:0x00400000 /dynamicbase /stack:0x100000,0x4000)
+        endif()
         mime_link(${MIME_OUT_${arch}}/WerFault.exe ${arch} OBJECTS ${arch}-werfault ${arch}-chkstk
-            LIBS ${MIME_LIB_${arch}}/ntdll.lib ${MIME_LIB_${arch}}/kernel32.lib
-            FLAGS /subsystem:windows,10.0 /entry:entry /base:0x7FF6C3000000 /highentropyva /dynamicbase
-                /stack:0x100000,0x4000
+            LIBS ${MIME_LIB_${arch}}/ntdll.lib ${MIME_LIB_${arch}}/kernel32.lib FLAGS ${werfault_flags}
             ROM ${MIME_ROM_${arch}}/WerFault.exe GROUPS guest)
     endif()
 endforeach()

@@ -59,6 +59,9 @@ NTSYSAPI NTSTATUS NTAPI RtlAdjustPrivilege(ULONG privilege, BOOLEAN enable, BOOL
 #define LPC_REQUEST 1
 #define LPC_PORT_CLOSED 5
 #define LPC_CLIENT_DIED 6
+#define LPC_EXCEPTION 7
+#define LPC_KERNELMODE_MESSAGE 0x8000
+#define DBGKM_ERROR_REPORT_API 7
 #define LPC_CONNECTION_REQUEST 10
 #define ALPC_MESSAGE_CONTEXT_ATTRIBUTE 0x20000000
 #define SYSTEM_ERROR_PORT_INFORMATION 114
@@ -117,18 +120,19 @@ static DWORD WINAPI control_handler(DWORD control, DWORD event_type, LPVOID even
  * WerFault.exe -u -p <pid> -s <section> as the user of the process, in its session, with the shared memory of faultrep
  * inherited at the value the command line names. returns WerFault's handle duplicated into the process.
  */
-static NTSTATUS report_crash(HANDLE client, HANDLE section, HANDLE *werfault)
+static NTSTATUS start_werfault(HANDLE client, HANDLE inherited, HANDLE *werfault, HANDLE *ours)
 {
-    HANDLE inherited = nullptr, token = nullptr, primary = nullptr;
-    if (!DuplicateHandle(client, section, GetCurrentProcess(), &inherited, 0, TRUE, DUPLICATE_SAME_ACCESS))
-        return STATUS_INVALID_HANDLE;
+    HANDLE token = nullptr, primary = nullptr;
     NTSTATUS status = STATUS_ACCESS_DENIED;
     if (OpenProcessToken(client, TOKEN_ACCESS, &token) &&
         DuplicateTokenEx(token, MAXIMUM_ALLOWED, nullptr, IMPERSONATION_LEVEL, TOKEN_PRIMARY, &primary)) {
         WCHAR system[MAX_PATH], image[MAX_PATH + 16], line[MAX_PATH + 96];
-        UINT n = GetSystemDirectoryW(system, MAX_PATH);
+        /* a 32-bit program's crash goes to the WerFault of SysWOW64. */
+        BOOL wow64 = FALSE;
+        IsWow64Process(client, &wow64);
+        UINT n = wow64 ? GetSystemWow64DirectoryW(system, MAX_PATH) : GetSystemDirectoryW(system, MAX_PATH);
         if (!n || n >= MAX_PATH)
-            wcscpy(system, L"C:\\Windows\\system32");
+            wcscpy(system, wow64 ? L"C:\\Windows\\SysWOW64" : L"C:\\Windows\\system32");
         _snwprintf(image, RTL_NUMBER_OF(image), L"%ls\\WerFault.exe", system);
         _snwprintf(line, RTL_NUMBER_OF(line), L"%ls -u -p %lu -s %lu", image, GetProcessId(client),
                    (ULONG)(ULONG_PTR)inherited);
@@ -147,10 +151,14 @@ static NTSTATUS report_crash(HANDLE client, HANDLE section, HANDLE *werfault)
                                  si.lpAttributeList ? EXTENDED_STARTUPINFO_PRESENT : 0, nullptr, system,
                                  &si.StartupInfo, &pi)) {
             CloseHandle(pi.hThread);
-            status = DuplicateHandle(GetCurrentProcess(), pi.hProcess, client, werfault, SYNCHRONIZE, FALSE, 0)
+            status = !werfault || DuplicateHandle(GetCurrentProcess(), pi.hProcess, client, werfault, SYNCHRONIZE,
+                                                  FALSE, 0)
                          ? STATUS_SUCCESS
                          : STATUS_INVALID_HANDLE;
-            CloseHandle(pi.hProcess);
+            if (ours)
+                *ours = pi.hProcess;
+            else
+                CloseHandle(pi.hProcess);
         } else {
             status = STATUS_UNSUCCESSFUL;
         }
@@ -162,8 +170,51 @@ static NTSTATUS report_crash(HANDLE client, HANDLE section, HANDLE *werfault)
         CloseHandle(primary);
     if (token)
         CloseHandle(token);
+    return status;
+}
+
+/* a crash faultrep reports: its shared memory is the one WerFault gets. */
+static NTSTATUS report_crash(HANDLE client, HANDLE section, HANDLE *werfault)
+{
+    HANDLE inherited;
+    if (!DuplicateHandle(client, section, GetCurrentProcess(), &inherited, 0, TRUE, DUPLICATE_SAME_ACCESS))
+        return STATUS_INVALID_HANDLE;
+    NTSTATUS status = start_werfault(client, inherited, werfault, nullptr);
     CloseHandle(inherited);
     return status;
+}
+
+/*
+ * CWerService::ReportCrashKernelMsg: an exception the kernel reports, a fast fail or one no handler took. the service
+ * makes the shared memory faultrep would have made, the size, the process and the thread, and waits for WerFault.
+ */
+#define SHARED_SIZE 0xF8
+#define SHARED_RESULT 0xB0
+
+static void report_kernel_crash(PORT_MESSAGE *request)
+{
+    DWORD pid = (DWORD)(ULONG_PTR)request->ClientId.UniqueProcess;
+    HANDLE client = OpenProcess(PROCESS_ALL_ACCESS, FALSE, pid);
+    if (!client)
+        return;
+    SECURITY_ATTRIBUTES sa = {sizeof(sa), nullptr, TRUE};
+    HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, SHARED_SIZE, nullptr);
+    PULONG view = section ? MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, SHARED_SIZE) : nullptr;
+    if (view) {
+        view[0] = SHARED_SIZE;
+        view[1] = pid;
+        view[2] = (ULONG)(ULONG_PTR)request->ClientId.UniqueThread;
+        view[SHARED_RESULT / 4] = 0x80004005;
+        UnmapViewOfFile(view);
+        HANDLE werfault = nullptr;
+        if (NT_SUCCESS(start_werfault(client, section, nullptr, &werfault)) && werfault) {
+            WaitForSingleObject(werfault, 60000);
+            CloseHandle(werfault);
+        }
+    }
+    if (section)
+        CloseHandle(section);
+    CloseHandle(client);
 }
 
 static void answer(PORT_MESSAGE *request, SIZE_T length)
@@ -213,6 +264,13 @@ static DWORD WINAPI listen_port(void *unused)
         }
         case LPC_REQUEST:
             answer(m, m->TotalLength);
+            break;
+        case LPC_EXCEPTION:
+            if ((m->Type & LPC_KERNELMODE_MESSAGE) && *(PULONG)((PUCHAR)m + WER_KIND) == DBGKM_ERROR_REPORT_API) {
+                report_kernel_crash(m);
+                *(PULONG)((PUCHAR)m + WER_STATUS) = 0x00010002; /* DBG_CONTINUE */
+                NtAlpcSendWaitReceivePort(g_port, 0, m, nullptr, nullptr, nullptr, nullptr, nullptr);
+            }
             break;
         case LPC_PORT_CLOSED:
         case LPC_CLIENT_DIED:
