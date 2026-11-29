@@ -526,8 +526,12 @@ static BOOLEAN rop_uses_source(DWORD rop)
 /* PatBlt on a dc the caller holds, with a brush of its own or the one of the dc for null. */
 BOOL GdiPatBltDc(DC *dc, int x, int y, int width, int height, DWORD rop, BRUSH *brush)
 {
-    if (!dc->Surface)
+    if (!dc->Surface) {
+        /* a dc that draws on nothing, as the one of a metafile, keeps the bounds of what it was told to draw. */
+        RECT r = logical_rect_to_surface(dc, x, y, x + width, y + height);
+        DcAccumulateBounds(dc, &r, nullptr);
         return TRUE;
+    }
     REGION clip;
     RgnInit(&clip);
     if (DcGetClip(dc, &clip)) {
@@ -1218,6 +1222,16 @@ static ULONG poly_draw(HDC hdc, POINT *pts, const ULONG *counts, ULONG count, in
         else if (function == MIME_POLY_BEZIERTO && total >= 3)
             ctx.Dc->State.CurrentPos = pts[total / 3 * 3 - 1];
         ok = TRUE;
+    }
+    if (!have_dc && ctx.Dc && !ctx.Dc->Surface && total) {
+        /* a dc that draws on nothing keeps the bounds of the figures. */
+        to_surface(ctx.Dc, pts, total);
+        RECT box = {pts[0].x, pts[0].y, pts[0].x + 1, pts[0].y + 1};
+        for (ULONG i = 1; i < total; i++) {
+            RECT one = {pts[i].x, pts[i].y, pts[i].x + 1, pts[i].y + 1};
+            RectUnion(&box, &box, &one);
+        }
+        DcAccumulateBounds(ctx.Dc, &box, nullptr);
     }
     if (have_dc) {
         DC *dc = ctx.Dc;

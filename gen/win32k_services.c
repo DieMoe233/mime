@@ -185,6 +185,9 @@ void NtGdiSetPixelFormat(void);
 void NtGdiSetRectRgn(void);
 void NtGdiSetViewportOrgEx(void);
 void NtGdiSetVirtualResolution(void);
+void NtGdiSetSizeDevice(void);
+void NtGdiGetDeviceCapsAll(void);
+void NtGdiConvertMetafileRect(void);
 void NtGdiSetWindowOrgEx(void);
 void NtGdiStretchBlt(void);
 void NtGdiStretchDIBitsInternal(void);
@@ -1321,6 +1324,21 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtGdiSetVirtualResolution & 0xFFF] = (SERVICE){(void *)NtGdiSetVirtualResolution, STACK_ARGS(5), 1, 0};
 #else
 #warning "NtGdiSetVirtualResolution has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiSetSizeDevice
+    table[MIME_SVC_NtGdiSetSizeDevice & 0xFFF] = (SERVICE){(void *)NtGdiSetSizeDevice, STACK_ARGS(3), 1, 0};
+#else
+#warning "NtGdiSetSizeDevice has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiGetDeviceCapsAll
+    table[MIME_SVC_NtGdiGetDeviceCapsAll & 0xFFF] = (SERVICE){(void *)NtGdiGetDeviceCapsAll, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtGdiGetDeviceCapsAll has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiConvertMetafileRect
+    table[MIME_SVC_NtGdiConvertMetafileRect & 0xFFF] = (SERVICE){(void *)NtGdiConvertMetafileRect, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtGdiConvertMetafileRect has no syscall number"
 #endif
 #ifdef MIME_SVC_NtGdiSetWindowOrgEx
     table[MIME_SVC_NtGdiSetWindowOrgEx & 0xFFF] = (SERVICE){(void *)NtGdiSetWindowOrgEx, STACK_ARGS(4), 1, 0};

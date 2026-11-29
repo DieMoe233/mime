@@ -147,6 +147,12 @@ static ULONG64 cookie(void)
 }
 
 /* where the attributes of an object are in the program that owns it, as gdi32 takes them out of the cookie. */
+void GdiSharedSetUpper(HANDLE handle)
+{
+    if (ready() && handle)
+        ((GDI_SHARED_ENTRY *)g_base + ((ULONG_PTR)handle & 0xffff))->Upper = (USHORT)((ULONG_PTR)handle >> 16);
+}
+
 void GdiSharedSetUser(HANDLE handle, PVOID user)
 {
     if (!ready() || !handle)

@@ -642,11 +642,13 @@ HDC NTAPI NtGdiCreateMetafileDC(HDC hdc)
     DC *dc = ref ? DcCreate(DC_METAFILE) : nullptr;
     HDC result = nullptr;
     if (dc) {
+        GdiMakeAltHandle(&dc->Header);
         dc->Dpi = ref->Dpi;
         dc->Awareness = ref->Awareness;
         /* a printer measures the mapping modes in its own pixels. */
         dc->VirtualPixels = ref->VirtualPixels;
         dc->VirtualMm = ref->VirtualMm;
+        dc->VirtualUm = ref->VirtualUm;
         RECT all = {0, 0, W32Display.Width, W32Display.Height};
         RgnSetRect(&dc->VisRgn, &all);
         result = (HDC)dc->Header.Handle;
@@ -788,6 +790,35 @@ int NTAPI NtGdiGetDeviceCaps(HDC hdc, int index)
     return v;
 }
 
+/*
+ * the DEVCAPS of win32k, which gdi32 asks once for a dc it keeps a record of, as a metafile dc, and answers
+ * GetDeviceCaps from: the sizes in millimeters and in micrometers, then the caps in the order of the structure.
+ */
+BOOL NTAPI NtGdiGetDeviceCapsAll(HDC hdc, ULONG *user_caps)
+{
+    UserEnter();
+    BOOLEAN known = DcLookup(hdc) != nullptr;
+    UserLeave();
+    if (!known || !user_caps)
+        return FALSE;
+    static const int index[36] = {DRIVERVERSION, TECHNOLOGY, HORZSIZE, VERTSIZE, -1, -1, HORZRES, VERTRES,
+                                  BITSPIXEL, PLANES, NUMPENS, NUMFONTS, NUMCOLORS, RASTERCAPS, ASPECTX, ASPECTY,
+                                  ASPECTXY, LOGPIXELSX, LOGPIXELSY, SIZEPALETTE, COLORRES, PHYSICALWIDTH,
+                                  PHYSICALHEIGHT, PHYSICALOFFSETX, PHYSICALOFFSETY, TEXTCAPS, VREFRESH,
+                                  DESKTOPHORZRES, DESKTOPVERTRES, BLTALIGNMENT, -1, -1, -1, -1, SHADEBLENDCAPS,
+                                  COLORMGMTCAPS};
+    ULONG caps[36] = {};
+    for (int i = 0; i < 36; i++)
+        if (index[i] >= 0)
+            caps[i] = (ULONG)NtGdiGetDeviceCaps(hdc, index[i]);
+    /* the micrometers measured as windows does: 1280 pixels at 96 dpi are 338666. */
+    if (caps[17] && caps[18]) {
+        caps[4] = (ULONG)W32MulDiv((LONG)caps[6], 25400, (LONG)caps[17]);
+        caps[5] = (ULONG)W32MulDiv((LONG)caps[7], 25400, (LONG)caps[18]);
+    }
+    return NT_SUCCESS(MimeCopyToUser(user_caps, caps, sizeof(caps)));
+}
+
 /* ------------------------------------------------------------------ mapping modes */
 
 static void update_page(DC_STATE *s)
@@ -837,6 +868,12 @@ static BOOL set_map_mode(DC *dc, int mode, DWORD *old)
             py = dc->VirtualPixels.cy;
             mx = dc->VirtualMm.cx;
             my = dc->VirtualMm.cy;
+            /* the size in micrometers is the finer one, measured as the physical size is. */
+            if (dc->VirtualUm.cx) {
+                mx = dc->VirtualUm.cx;
+                my = dc->VirtualUm.cy;
+                virt = FALSE;
+            }
         } else {
             px = DpiScale(W32Display.Width, W32SystemDpi(), DpiScaleOf(dc->Awareness));
             py = DpiScale(W32Display.Height, W32SystemDpi(), DpiScaleOf(dc->Awareness));
@@ -915,6 +952,53 @@ BOOL NTAPI NtGdiSetVirtualResolution(HDC hdc, int px, int py, int mx, int my)
         dc->VirtualPixels = (SIZE){px, py};
         dc->VirtualMm = (SIZE){mx, my};
     }
+    UserLeave();
+    return dc != nullptr;
+}
+
+static RECT ordered(LONG left, LONG top, LONG right, LONG bottom);
+
+/*
+ * ConvertMetafileRect, which GetWinMetaFileBits asks: the rectangle in device units, ordered and with its right and
+ * bottom one pixel in, comes back in logical units. 1 when that leaves it empty, 2 otherwise, 0 for a bad dc.
+ */
+int NTAPI NtGdiConvertMetafileRect(HDC hdc, RECT *user_rect)
+{
+    RECT r;
+    if (!NT_SUCCESS(MimeCopyFromUser(&r, user_rect, sizeof(r)))) {
+        W32SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    UserEnter();
+    DC *dc = DcLookup(hdc);
+    int kind = 0;
+    if (dc) {
+        DcLogicalToDevice(dc, &r.left, &r.top);
+        DcLogicalToDevice(dc, &r.right, &r.bottom);
+        r = ordered(r.left, r.top, r.right, r.bottom);
+        r.right--;
+        r.bottom--;
+        kind = r.right < r.left || r.bottom < r.top ? 1 : 2;
+        DcDeviceToLogical(dc, &r.left, &r.top);
+        DcDeviceToLogical(dc, &r.right, &r.bottom);
+    }
+    UserLeave();
+    if (!kind || !NT_SUCCESS(MimeCopyToUser(user_rect, &r, sizeof(r)))) {
+        W32SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    return kind;
+}
+
+/* SetSizeDevice: the size of the virtual device in micrometers, which playing an enhanced metafile sets. */
+BOOL NTAPI NtGdiSetSizeDevice(HDC hdc, int cx, int cy)
+{
+    if (!cx || !cy)
+        return FALSE;
+    UserEnter();
+    DC *dc = DcLookup(hdc);
+    if (dc)
+        dc->VirtualUm = (SIZE){cx, cy};
     UserLeave();
     return dc != nullptr;
 }

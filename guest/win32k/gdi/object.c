@@ -53,6 +53,16 @@ HANDLE GdiCreateHandle(GDI_OBJECT *object, UCHAR type)
     return nullptr;
 }
 
+/*
+ * GreCreateDisplayDC with its alternate type: the handle of a metafile dc has the type LO_ALTDC_TYPE, 0x21, by which
+ * gdi32 records what is drawn on it.
+ */
+void GdiMakeAltHandle(GDI_OBJECT *object)
+{
+    object->Handle = (HANDLE)((ULONG_PTR)object->Handle | 0x200000);
+    GdiSharedSetUpper(object->Handle);
+}
+
 void GdiFreeHandle(GDI_OBJECT *object)
 {
     ULONG i = (ULONG)(ULONG_PTR)object->Handle & 0xFFFF;

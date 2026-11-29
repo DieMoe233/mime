@@ -134,6 +134,7 @@ typedef struct GDI_OBJECT {
 } GDI_OBJECT;
 
 HANDLE GdiCreateHandle(GDI_OBJECT *object, UCHAR type);
+void GdiMakeAltHandle(GDI_OBJECT *object);
 void GdiFreeHandle(GDI_OBJECT *object);
 GDI_OBJECT *GdiLookup(HANDLE handle, UCHAR type); /* type 0 accepts any. */
 UCHAR GdiHandleType(HANDLE handle);
@@ -152,6 +153,7 @@ struct GDI_REGION *GdiCreateRegion(void);
 /* gdi/shared.c: the table gdi32 reads. */
 void GdiSharedSet(const GDI_OBJECT *object);
 void GdiSharedClear(ULONG index);
+void GdiSharedSetUpper(HANDLE handle);
 void GdiSharedSetUser(HANDLE handle, PVOID user);
 void GdiSharedSetFlags(HANDLE handle, UCHAR flags);
 void GdiSharedDisplayCaps(void);
@@ -361,6 +363,7 @@ typedef struct DC {
     ULONG Monitor;
     SIZE VirtualPixels; /* SetVirtualResolution, zero when unset. */
     SIZE VirtualMm;
+    SIZE VirtualUm; /* SetSizeDevice, the size of the virtual device in micrometers, zero when unset. */
     PUCHAR Attr;         /* the attributes gdi32 reads and writes in the program that owns it, 0 when it has none. */
     UCHAR AttrSeen[0x170]; /* what was there when the kernel last read or wrote them. */
     BOOLEAN AttrTouched;
