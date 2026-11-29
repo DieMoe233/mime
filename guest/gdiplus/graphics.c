@@ -974,11 +974,26 @@ WINGDIPAPI GpStatus WINAPI GdipGetClip(GpGraphics *graphics, GpRegion *region)
 static void clip_world_bounds(GGraphics *g, BOOL visible, GpRectF *out)
 {
     if (!g->clip_set && !visible) {
-        out->X = out->Y = -4194304.0f;
+        /* the infinite region of the device, in the world a dc's viewport origin moved. */
+        out->X = -4194304.0f - (float)g->dc_x;
+        out->Y = -4194304.0f - (float)g->dc_y;
         out->Width = out->Height = 8388608.0f;
         return;
     }
     MimeVecRect b = target_rect(g);
+    /* what shows is cut by the clipping of the device context too. */
+    RECT box;
+    if (visible && g->hdc && !g->target) {
+        if (GetClipBox(g->hdc, &box) == NULLREGION) {
+            memset(out, 0, sizeof(*out));
+            return;
+        }
+        OffsetRect(&box, g->dc_x, g->dc_y);
+        b.left = box.left > b.left ? box.left : b.left;
+        b.top = box.top > b.top ? box.top : b.top;
+        b.right = box.right < b.right ? box.right : b.right;
+        b.bottom = box.bottom < b.bottom ? box.bottom : b.bottom;
+    }
     if (g->clip_set) {
         MimeVecRect cb = mime_vec_mask_bounds(&g->clip);
         if (cb.left > b.left)
