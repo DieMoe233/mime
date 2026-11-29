@@ -598,10 +598,11 @@ WINGDIPAPI GpStatus WINAPI GdipPlayMetafileRecord(const GpMetafile *metafile, Em
     GMetafile *m = gp_meta_cast(metafile);
     if (!m || m->state < GM_RECORDING || !type)
         return InvalidParameter;
-    if (GetCurrentThreadId() != m->play_thread)
-        return ObjectBusy;
+    /* measured on windows 11: a record played outside an enumeration is refused as a bad parameter. */
     if (m->state != GM_PLAYING || ((size & 3) && !(type & 0x10000)))
         return InvalidParameter;
+    if (GetCurrentThreadId() != m->play_thread)
+        return ObjectBusy;
     gp_meta_play_record(m, type, flags, size, data);
     return Ok;
 }

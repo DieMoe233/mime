@@ -1761,11 +1761,12 @@ static GMetafile *wmf_as_enhanced(const GMetafile *source)
  * of the new metafile after a GetDC record, and the frame is the source's pixel bounds on the screen. how gdi+
  * handles the gdi records here is a guess.
  */
-static GpStatus convert(const GpGraphics *graphics, GpMetafile *metafile, BOOL *success, const WCHAR *file,
+static GpStatus convert(const GpGraphics *graphics, GpMetafile *metafile, BOOL *failed, const WCHAR *file,
                         IStream *stream, EmfType type, const WCHAR *description, GpMetafile **out)
 {
-    if (success)
-        *success = FALSE;
+    /* the flag tells of records that could not be converted, measured on windows 11: FALSE when all of them were. */
+    if (failed)
+        *failed = FALSE;
     GGraphics *g = gp_graphics_cast(graphics);
     GMetafile *source = gp_meta_cast(metafile);
     if (!g || !source || !out || source->state < GM_RECORDING || source->header.Type >= MetafileTypeEmfPlusOnly)
@@ -1799,11 +1800,11 @@ static GpStatus convert(const GpGraphics *graphics, GpMetafile *metafile, BOOL *
             GdipDeleteGraphics(rg);
         if (st == Ok && m->state == GM_READY) {
             *out = recording;
-            if (success)
-                *success = TRUE;
         } else {
             gp_meta_free(m);
             st = GenericError;
+            if (failed)
+                *failed = TRUE;
         }
     }
     gp_meta_free(made_from_wmf);
@@ -1811,30 +1812,30 @@ static GpStatus convert(const GpGraphics *graphics, GpMetafile *metafile, BOOL *
 }
 
 
-WINGDIPAPI GpStatus WINAPI GdipConvertToEmfPlus(const GpGraphics *graphics, GpMetafile *metafile, BOOL *success,
+WINGDIPAPI GpStatus WINAPI GdipConvertToEmfPlus(const GpGraphics *graphics, GpMetafile *metafile, BOOL *failed,
                                                 EmfType type, const WCHAR *description, GpMetafile **out)
 {
-    return convert(graphics, metafile, success, nullptr, nullptr, type, description, out);
+    return convert(graphics, metafile, failed, nullptr, nullptr, type, description, out);
 }
 
-WINGDIPAPI GpStatus WINAPI GdipConvertToEmfPlusToFile(const GpGraphics *graphics, GpMetafile *metafile, BOOL *success,
+WINGDIPAPI GpStatus WINAPI GdipConvertToEmfPlusToFile(const GpGraphics *graphics, GpMetafile *metafile, BOOL *failed,
                                                       const WCHAR *file, EmfType type, const WCHAR *description,
                                                       GpMetafile **out)
 {
     GP_REQUIRE_INIT();
     if (!file)
         return InvalidParameter;
-    return convert(graphics, metafile, success, file, nullptr, type, description, out);
+    return convert(graphics, metafile, failed, file, nullptr, type, description, out);
 }
 
 WINGDIPAPI GpStatus WINAPI GdipConvertToEmfPlusToStream(const GpGraphics *graphics, GpMetafile *metafile,
-                                                        BOOL *success, IStream *stream, EmfType type,
+                                                        BOOL *failed, IStream *stream, EmfType type,
                                                         const WCHAR *description, GpMetafile **out)
 {
     GP_REQUIRE_INIT();
     if (!stream)
         return InvalidParameter;
-    return convert(graphics, metafile, success, nullptr, stream, type, description, out);
+    return convert(graphics, metafile, failed, nullptr, stream, type, description, out);
 }
 
 /* ------------------------------------------------------------------ down level */

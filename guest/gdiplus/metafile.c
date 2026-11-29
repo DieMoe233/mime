@@ -246,6 +246,8 @@ GpStatus gp_meta_header_of_emf(HENHMETAFILE hemf, MetafileHeader *out, BOOL *dam
     const BYTE *plus = nullptr;
     find_plus_header(bits, n, &plus);
     GpStatus st = fill_emf_header(out, bits, plus);
+    /* measured on windows 11: a handle gives the 88 bytes of GetEnhMetaFileHeader, a file its own size. */
+    out->EmfHeader.nSize = EMF_HEADER3_SIZE;
     if (st != Ok && damaged)
         *damaged = TRUE;
     gp_free(bits);
@@ -551,6 +553,51 @@ GpStatus gp_meta_init_wmf(GMetafile *m, HMETAFILE wmf, const WmfPlaceableFileHea
 /* ------------------------------------------------------------------ files and streams */
 
 /* used gets how many of the bytes the metafile takes. */
+/*
+ * an enhanced metafile cut short keeps the records it has whole and gets its end record again, as windows takes such a
+ * file, measured on windows 11.
+ */
+static HENHMETAFILE emf_of_cut_bits(const BYTE *data, SIZE_T size)
+{
+    DWORD head = rd32(data + 4);
+    /* a header cut in its description or its pixel format keeps what of it is left. */
+    BOOL cut_head = head > size;
+    if (cut_head)
+        head = (DWORD)size & ~3u;
+    if (head < EMF_HEADER3_SIZE)
+        return nullptr;
+    BYTE *copy = gp_alloc(size + 20);
+    if (!copy)
+        return nullptr;
+    SIZE_T at = head;
+    DWORD records = 1;
+    while (!cut_head && at + 8 <= size) {
+        DWORD n = rd32(data + at + 4);
+        if (n < 8 || (n & 3) || n > size - at || rd32(data + at) == EMR_EOF)
+            break;
+        at += n;
+        records++;
+    }
+    memcpy(copy, data, at);
+    if (cut_head) {
+        static const DWORD none[2] = {};
+        memcpy(copy + 4, &head, 4);
+        if ((SIZE_T)rd32(copy + 64) + 2 * (SIZE_T)rd32(copy + 60) > head)
+            memcpy(copy + 60, none, 8);
+        if (head >= 100 && (SIZE_T)rd32(copy + 96) + rd32(copy + 92) > head)
+            memcpy(copy + 92, none, 8);
+    }
+    static const DWORD eof[5] = {EMR_EOF, 20, 0, 16, 20};
+    memcpy(copy + at, eof, sizeof(eof));
+    DWORD bytes = (DWORD)at + 20;
+    records++;
+    memcpy(copy + 48, &bytes, 4);
+    memcpy(copy + 52, &records, 4);
+    HENHMETAFILE hemf = SetEnhMetaFileBits(bytes, copy);
+    gp_free(copy);
+    return hemf;
+}
+
 static GpStatus from_memory(const BYTE *data, SIZE_T size, INT compat, GMetafile **out, SIZE_T *used)
 {
     GMetafile *m = gp_meta_new();
@@ -562,9 +609,12 @@ static GpStatus from_memory(const BYTE *data, SIZE_T size, INT compat, GMetafile
         SIZE_T n = rd32(data + 48);
         if (n > size)
             n = size;
-        HENHMETAFILE hemf = SetEnhMetaFileBits((UINT)n, data);
+        HENHMETAFILE hemf = n < rd32(data + 48) ? emf_of_cut_bits(data, n) : SetEnhMetaFileBits((UINT)n, data);
         if (hemf) {
             st = gp_meta_init_emf(m, hemf, TRUE);
+            /* measured on windows 11: the header of a file or a stream keeps the size of its header record. */
+            if (st == Ok)
+                m->header.EmfHeader.nSize = rd32(data + 4);
             if (used)
                 *used = n;
         }
