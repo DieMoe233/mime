@@ -105,7 +105,7 @@ static UINT do_action(MSIHANDLE handle, LPCWSTR action, BOOL *absent)
     UINT error = action_start(handle, action);
     PWSTR message = nullptr;
     MIME_MSI_CA_ROW row = {};
-    BOOL custom = FALSE;
+    BOOL custom = FALSE, shown = FALSE;
     BOOL finalize = !wcscmp(action, L"InstallFinalize");
     AcquireSRWLockExclusive(&MimeMsiLock);
     if (!error) {
@@ -115,12 +115,16 @@ static UINT do_action(MSIHANDLE handle, LPCWSTR action, BOOL *absent)
         if (error == UINT32_MAX) {
             error = MimeMsiCustomActionLookup(package, action, &row);
             custom = !error;
-            if (error == ERROR_FUNCTION_NOT_CALLED && !standard_name(action))
+            if (error == ERROR_FUNCTION_NOT_CALLED && MimeMsiDialogExists(package, action))
+                shown = TRUE;
+            else if (error == ERROR_FUNCTION_NOT_CALLED && !standard_name(action))
                 *absent = TRUE;
         }
     }
     ReleaseSRWLockExclusive(&MimeMsiLock);
-    if (error == MIME_MSI_UNLOCKED_PENDING)
+    if (shown)
+        error = MimeMsiDialogAction(handle, package, action);
+    else if (error == MIME_MSI_UNLOCKED_PENDING)
         error = MimeMsiRunUnlocked(handle, package, action);
     else if (error == MIME_MSI_SCRIPT_PENDING) {
         /* the script runs without the lock because its actions call back into the installer. */
@@ -219,8 +223,8 @@ static UINT run_sequence_row(MSIHANDLE handle, MIME_MSI_PACKAGE *package, MIME_M
 }
 
 /*
- * a sequence of the user interface stops where it reaches ExecuteAction, which hands the work to the execute sequence the
- * caller runs next. what follows it in the table, the dialogs of the end, has no window to show here.
+ * ExecuteAction in a sequence of the user interface runs the execute sequence, the rows after it go on once it is done,
+ * and the row of the way the installation ended, a dialog as a rule, comes last.
  */
 static UINT run_sequence(MSIHANDLE handle, LPCWSTR name, BOOL ui)
 {
@@ -274,8 +278,16 @@ static UINT run_sequence(MSIHANDLE handle, LPCWSTR name, BOOL ui)
         for (ULONG sequence = 1; sequence < 32768 && !error && !ended; sequence++)
             for (ULONG row = heads[sequence]; row != UINT32_MAX && !error && !ended; row = next[row]) {
                 if (ui && !wcscmp(package->Database->Strings[MimeMsiCell(table, row, 0)], L"ExecuteAction")) {
-                    ended = TRUE;
-                    break;
+                    AcquireSRWLockExclusive(&MimeMsiLock);
+                    PCWSTR execute = package->ExecuteSequence;
+                    package->Executed = TRUE;
+                    package->SequenceRunning = FALSE;
+                    ReleaseSRWLockExclusive(&MimeMsiLock);
+                    error = execute ? run_sequence(handle, execute, FALSE) : ERROR_SUCCESS;
+                    AcquireSRWLockExclusive(&MimeMsiLock);
+                    package->SequenceRunning = TRUE;
+                    ReleaseSRWLockExclusive(&MimeMsiLock);
+                    continue;
                 }
                 error = run_sequence_row(handle, package, table, row);
                 /* an action may end the sequence early with success. */
@@ -285,7 +297,7 @@ static UINT run_sequence(MSIHANDLE handle, LPCWSTR name, BOOL ui)
                 }
             }
         int exit_sequence = error == ERROR_INSTALL_USEREXIT ? -2 : error ? -3 : -1;
-        for (ULONG row = 0; !ui && row < table->Rows; row++) {
+        for (ULONG row = 0; row < table->Rows; row++) {
             if ((int)MimeMsiCell(table, row, 2) - 0x8000 == exit_sequence) {
                 UINT exit_error = run_sequence_row(handle, package, table, row);
                 if (!error)

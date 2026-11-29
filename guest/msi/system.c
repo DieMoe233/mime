@@ -68,6 +68,33 @@ UINT MimeMsiSetScopeFolders(MIME_MSI_PACKAGE *package)
     return error;
 }
 
+/*
+ * the scope of an installation, once the command line is in. ALLUSERS=2 asks windows to choose: for the user alone when
+ * MSIINSTALLPERUSER is 1, with the program files folders moved under the user's own programs folder, else for the machine
+ * when the user administers it. ALLUSERS is left as 1 or empty.
+ */
+UINT MimeMsiResolveScope(MIME_MSI_PACKAGE *package)
+{
+    if (package->Maintenance || wcscmp(MimeMsiGetProperty(package, L"ALLUSERS"), L"2"))
+        return MimeMsiSetScopeFolders(package);
+    BOOL user = !wcscmp(MimeMsiGetProperty(package, L"MSIINSTALLPERUSER"), L"1");
+    BOOL machine = !user && *MimeMsiGetProperty(package, L"AdminUser");
+    UINT error = MimeMsiSetProperty(package, L"ALLUSERS", machine ? L"1" : L"");
+    error = error ? error : MimeMsiSetScopeFolders(package);
+    WCHAR programs[MAX_PATH + 32], common[MAX_PATH + 32];
+    if (error || !user || FAILED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA | CSIDL_FLAG_CREATE, nullptr,
+                                                  SHGFP_TYPE_CURRENT, programs)))
+        return error;
+    wcscat(programs, L"\\Programs");
+    wcscpy(common, programs);
+    wcscat(common, L"\\Common");
+    error = set_folder(package, L"ProgramFilesFolder", programs);
+    error = error ? error : set_folder(package, L"ProgramFiles64Folder", programs);
+    error = error ? error : set_folder(package, L"CommonFilesFolder", common);
+    error = error ? error : set_folder(package, L"CommonFiles64Folder", common);
+    return error;
+}
+
 UINT MimeMsiInitializeSystem(MIME_MSI_PACKAGE *package)
 {
     RTL_OSVERSIONINFOEXW version = {.dwOSVersionInfoSize = sizeof(version)};
