@@ -375,6 +375,17 @@ static BOOL glyph_box(const DwFontData *d, UINT16 glyph, int *x_min, int *y_min,
 {
     const MimeTtfFont *f = &d->ttf;
     *x_min = *y_min = *x_max = *y_max = 0;
+    if (f->postscript) {
+        /* a charstring has no box of its own. guess: the box of its points, the controls too. */
+        float x0, y0, x1, y1;
+        if (!mime_ttf_glyph_extent(f, glyph, &x0, &y0, &x1, &y1))
+            return FALSE;
+        *x_min = (int)floor_f(x0);
+        *y_min = (int)floor_f(y0);
+        *x_max = -(int)floor_f(-x1);
+        *y_max = -(int)floor_f(-y1);
+        return TRUE;
+    }
     if (!f->has_outlines || glyph >= f->num_glyphs)
         return FALSE;
     UINT64 start, end;

@@ -27,12 +27,15 @@ typedef struct MimeTtfFont {
     size_t size;
     MimeTtfTable head, hhea, hmtx, maxp, loca, glyf, cmap, kern, os2, name, post;
     MimeTtfTable fpgm, prep, cvt, hdmx, ltsh, vdmx, gasp, vhea, vmtx;
+    /* postscript outlines: the CFF table, its charstrings and subroutines, and the font DICTs of a CID keyed font. */
+    MimeTtfTable cff, cff_charstrings, cff_gsubrs, cff_subrs, cff_fdarray, cff_fdselect;
     MimeTtfTable cmap_sub;
     MimeTtfTable kern_pairs;
     uint32_t kern_count;
     uint16_t cmap_format;
     bool cmap_symbol;
     bool has_outlines;
+    bool postscript;
     uint16_t num_glyphs;
     uint16_t num_hmetrics;
     uint16_t units_per_em;
@@ -89,8 +92,15 @@ bool mime_ttf_open(MimeTtfFont *font, const void *data, size_t size, unsigned fa
 
 uint16_t mime_ttf_glyph_count(const MimeTtfFont *font);
 
-/* true when the face has glyf outlines the rasterizer can draw. */
+/* true when the face has glyf outlines, which are the ones a hinter runs. */
 bool mime_ttf_has_outlines(const MimeTtfFont *font);
+
+/* true when the outlines of the face are postscript ones, the charstrings of a CFF table. they draw unhinted. */
+bool mime_ttf_postscript(const MimeTtfFont *font);
+
+/* the box of the points of a glyph's outline in font units, the controls of its curves too. false without an outline. */
+bool mime_ttf_glyph_extent(const MimeTtfFont *font, uint16_t glyph, float *x_min, float *y_min, float *x_max,
+                           float *y_max);
 
 /* maps a unicode code point to a glyph, 0 is the missing glyph. */
 uint16_t mime_ttf_glyph_index(const MimeTtfFont *font, uint32_t codepoint);

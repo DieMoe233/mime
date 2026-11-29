@@ -211,6 +211,7 @@ bool mime_ttf_open(MimeTtfFont *font, const void *data, size_t size, unsigned fa
         case TAG('g', 'a', 's', 'p'): font->gasp = t; break;
         case TAG('v', 'h', 'e', 'a'): font->vhea = t; break;
         case TAG('v', 'm', 't', 'x'): font->vmtx = t; break;
+        case TAG('C', 'F', 'F', ' '): font->cff = t; break;
         default: break;
         }
     }
@@ -235,6 +236,9 @@ bool mime_ttf_open(MimeTtfFont *font, const void *data, size_t size, unsigned fa
         font->has_outlines = font->loca.size >= need;
     }
 
+    if (!font->has_outlines && font->cff.data)
+        font->postscript = mime_cff_open(font);
+
     select_cmap(font);
     select_kern(font);
     font->data = data;
@@ -254,6 +258,11 @@ uint16_t mime_ttf_glyph_count(const MimeTtfFont *font)
 bool mime_ttf_has_outlines(const MimeTtfFont *font)
 {
     return font && font->has_outlines;
+}
+
+bool mime_ttf_postscript(const MimeTtfFont *font)
+{
+    return font && font->postscript;
 }
 
 static uint32_t cmap_lookup(const MimeTtfFont *font, uint32_t cp)
@@ -907,10 +916,59 @@ static bool walk_glyph(const Walk *w, uint16_t glyph, const Xform *m, unsigned d
 
 bool mime_ttf_walk_outline(const MimeTtfFont *font, uint16_t glyph, const MimeTtfSink *sink)
 {
-    if (!font || !font->has_outlines || !sink)
+    if (!font || !sink)
+        return false;
+    if (font->postscript)
+        return mime_cff_walk(font, glyph, sink);
+    if (!font->has_outlines)
         return false;
     Budget budget = {MAX_GLYPH_VISITS, MAX_WALK_POINTS};
     Walk w = {font, sink, &budget};
     Xform identity = {1, 0, 0, 1, 0, 0};
     return walk_glyph(&w, glyph, &identity, 0, 0xffffffffu);
+}
+
+typedef struct Extent {
+    float x_min, y_min, x_max, y_max;
+    bool any;
+} Extent;
+
+static void extent_point(void *ctx, float x, float y, bool on_curve)
+{
+    Extent *e = ctx;
+    if (!e->any) {
+        e->x_min = e->x_max = x;
+        e->y_min = e->y_max = y;
+        e->any = true;
+        return;
+    }
+    if (x < e->x_min) e->x_min = x;
+    if (x > e->x_max) e->x_max = x;
+    if (y < e->y_min) e->y_min = y;
+    if (y > e->y_max) e->y_max = y;
+}
+
+static void extent_cubic(void *ctx, float x1, float y1, float x2, float y2, float x3, float y3)
+{
+    extent_point(ctx, x1, y1, false);
+    extent_point(ctx, x2, y2, false);
+    extent_point(ctx, x3, y3, true);
+}
+
+static void extent_end(void *ctx)
+{
+}
+
+bool mime_ttf_glyph_extent(const MimeTtfFont *font, uint16_t glyph, float *x_min, float *y_min, float *x_max,
+                           float *y_max)
+{
+    Extent e = {};
+    MimeTtfSink sink = {extent_point, extent_end, &e, extent_cubic};
+    if (!mime_ttf_walk_outline(font, glyph, &sink) || !e.any)
+        return false;
+    *x_min = e.x_min;
+    *y_min = e.y_min;
+    *x_max = e.x_max;
+    *y_max = e.y_max;
+    return true;
 }
