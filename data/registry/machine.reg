@@ -321,6 +321,9 @@
 [HKLM\SOFTWARE\Microsoft\WindowsRuntime\WellKnownContracts]
 "Windows.Foundation.UniversalApiContract"=dword:00130000
 
+; the servers of the runtime classes that run out of process, ActivationType 1, named by the Server of a class.
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\Server]
+
 ; the settings of the script hosts. The user keeps their own below HKCU, which the hosts create when //S saves them.
 [HKLM\SOFTWARE\Microsoft\Windows Script Host\Settings]
 

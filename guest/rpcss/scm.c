@@ -17,6 +17,25 @@ typedef struct RS_WINDOW_PROP {
     OXID_INFO Info;
 } RS_WINDOW_PROP;
 
+/* a windows runtime class a process serves, by the name of the class and of its server, as it registered it. */
+typedef struct RS_RUNTIME_CLASS {
+    struct RS_RUNTIME_CLASS *Next;
+    WCHAR *Name, *Server;
+    UINT64 Oxid;
+    GUID Ipid;
+    ULONG Flags, Key;
+    DWORD Pid;
+} RS_RUNTIME_CLASS;
+
+static RS_RUNTIME_CLASS *g_runtime_classes;
+
+static void runtime_class_free(RS_RUNTIME_CLASS *e)
+{
+    RsFree(e->Name);
+    RsFree(e->Server);
+    RsFree(e);
+}
+
 /* a surrogate that serves the classes of an AppID through the activator it marshaled. */
 typedef struct RS_SURROGATE {
     struct RS_SURROGATE *Next;
@@ -84,6 +103,15 @@ void RsProcessGone(DWORD pid)
 {
     AcquireSRWLockExclusive(&g_scm_lock);
     surrogates_of_pid_gone(pid);
+    for (RS_RUNTIME_CLASS **q = &g_runtime_classes; *q;) {
+        RS_RUNTIME_CLASS *e = *q;
+        if (e->Pid == pid) {
+            *q = e->Next;
+            runtime_class_free(e);
+        } else {
+            q = &e->Next;
+        }
+    }
     for (RS_CLASS_ENTRY **q = &g_classes; *q;) {
         RS_CLASS_ENTRY *e = *q;
         if (e->Class.Pid == pid) {
@@ -178,23 +206,63 @@ void WINAPI ISCM_NotifyStopped_s(handle_t hRpc, PHPROCESS phProcess, REVOKE_INPU
     ReleaseSRWLockExclusive(&g_scm_lock);
 }
 
-/* windows runtime classes of packaged servers: mime has no packages, so none registers. */
+/* the windows runtime classes a server process serves out of process, which RoRegisterActivationFactories registers. */
 long WINAPI ISCM_NotifyActivatableClassStarted_s(handle_t hRpc, PHPROCESS phProcess,
                                                  ACTIVATABLE_CLASS_REG_INPUT *pRegInput, REG_OUTPUT **ppRegOutput,
                                                  error_status_t *prpcstat)
 {
     *prpcstat = RPC_S_OK;
     *ppRegOutput = nullptr;
-    if (!RsCallerOf(hRpc, phProcess))
+    DWORD pid = RsCallerOf(hRpc, phProcess);
+    if (!pid)
         return E_ACCESSDENIED;
-    RsLog("ISCM NotifyActivatableClassStarted is not served");
-    return E_NOTIMPL;
+    ULONG count = pRegInput->dwSize;
+    REG_OUTPUT *out = MIDL_user_allocate(FIELD_OFFSET(REG_OUTPUT, RegKeys) + count * sizeof(ULONG));
+    if (!out)
+        return E_OUTOFMEMORY;
+    out->dwSize = count;
+    AcquireSRWLockExclusive(&g_scm_lock);
+    for (ULONG i = 0; i < count; i++) {
+        const ACTIVATABLE_CLASS_REG_ENTRY *in = &pRegInput->entries[i];
+        RS_RUNTIME_CLASS *e = RsAllocZero(sizeof(*e));
+        out->RegKeys[i] = 0;
+        if (!e)
+            continue;
+        e->Name = RsDupString(in->activatableClassId ? (const WCHAR *)in->activatableClassId : L"");
+        e->Server = RsDupString(in->serverName ? (const WCHAR *)in->serverName : L"");
+        e->Oxid = in->oxid;
+        e->Ipid = in->ipid;
+        e->Flags = in->dwFlags;
+        e->Pid = pid;
+        e->Key = g_next_key++;
+        e->Next = g_runtime_classes;
+        g_runtime_classes = e;
+        out->RegKeys[i] = e->Key;
+    }
+    ReleaseSRWLockExclusive(&g_scm_lock);
+    *ppRegOutput = out;
+    return S_OK;
 }
 
 void WINAPI ISCM_NotifyActivatableClassStopped_s(handle_t hRpc, PHPROCESS phProcess,
                                                  ACTIVATABLE_CLASS_STOP_INPUT *pRevInput, error_status_t *prpcstat)
 {
     *prpcstat = RPC_S_OK;
+    DWORD pid = RsCallerOf(hRpc, phProcess);
+    if (!pid)
+        return;
+    AcquireSRWLockExclusive(&g_scm_lock);
+    for (ULONG i = 0; i < pRevInput->dwSize; i++) {
+        for (RS_RUNTIME_CLASS **q = &g_runtime_classes; *q; q = &(*q)->Next) {
+            RS_RUNTIME_CLASS *e = *q;
+            if (e->Pid == pid && e->Key == pRevInput->entries[i].dwReg) {
+                *q = e->Next;
+                runtime_class_free(e);
+                break;
+            }
+        }
+    }
+    ReleaseSRWLockExclusive(&g_scm_lock);
 }
 
 void WINAPI ISCM_GetThreadID_s(handle_t hRpc, PHPROCESS phProcess, unsigned long *pThreadID, error_status_t *prpcstat)
