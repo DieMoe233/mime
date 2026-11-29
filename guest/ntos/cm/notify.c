@@ -128,9 +128,66 @@ static void copy_to_process(PEPROCESS process, PVOID address, const void *source
     IopCopyToProcess(process, address, source, length);
 }
 
+/*
+ * an answer with a routine waits for the thread: the status block is written and the event set when the thread takes
+ * the apc, as CmpPostApc of ntoskrnl 26300 does. measured on windows: the event stays clear until an alertable wait.
+ */
+typedef struct CM_POST_APC {
+    KAPC Apc;
+    PKEVENT Event;
+    PIO_STATUS_BLOCK Iosb;
+    NTSTATUS Status;
+} CM_POST_APC;
+
+static void NTAPI post_apc_kernel(PKAPC apc, PKNORMAL_ROUTINE *normal, PVOID *context, PVOID *arg1, PVOID *arg2)
+{
+    CM_POST_APC *p = CONTAINING_RECORD(apc, CM_POST_APC, Apc);
+    if (p->Iosb) {
+        ULONG64 image[2];
+        PVOID address;
+        ULONG length = IopIosbImage(p->Iosb, p->Status, 0, &address, image);
+        KiCopyToUser(address, image, length);
+    }
+    if (p->Event) {
+        KeSetEvent(p->Event, IO_NO_INCREMENT, FALSE);
+        ObDereferenceObject(p->Event);
+    }
+    ExFreePool(p);
+}
+
+static void NTAPI post_apc_rundown(PKAPC apc)
+{
+    CM_POST_APC *p = CONTAINING_RECORD(apc, CM_POST_APC, Apc);
+    if (p->Event)
+        ObDereferenceObject(p->Event);
+    ExFreePool(p);
+}
+
+static BOOLEAN queue_post_apc(CM_POST *post)
+{
+    CM_POST_APC *p = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*p), KI_TAG('C', 'm', 'P', 'a'));
+    if (!p)
+        return FALSE;
+    p->Event = post->Event;
+    p->Iosb = post->Iosb;
+    p->Status = post->Status;
+    KeInitializeApc(&p->Apc, &post->Thread->Tcb, OriginalApcEnvironment, post_apc_kernel, post_apc_rundown,
+                    (PKNORMAL_ROUTINE)post->ApcRoutine, UserMode, post->ApcContext);
+    PVOID iosb = (PVOID)((ULONG_PTR)post->Iosb & ~(ULONG_PTR)1);
+    if (!KeInsertQueueApc(&p->Apc, iosb, nullptr, IO_NO_INCREMENT)) {
+        ExFreePool(p);
+        return FALSE;
+    }
+    return TRUE;
+}
+
 /* for a post answered while the lock was held: the status block, then the event, then the apc. */
 static void finish(CM_POST *post)
 {
+    if (post->ApcRoutine && queue_post_apc(post)) {
+        release_post(post);
+        return;
+    }
     if (post->Iosb) {
         ULONG64 image[2];
         PVOID address;
@@ -303,6 +360,9 @@ NTSTATUS NTAPI NtNotifyChangeMultipleKeys(HANDLE key, ULONG count, POBJECT_ATTRI
         return STATUS_INVALID_PARAMETER;
     KPROCESSOR_MODE mode = KeGetPreviousMode();
     IopTakeIosb32(&apc_routine, &iosb);
+    /* the wow64 of a 32-bit program passes its own status block, which the answer fills in the 32-bit layout. */
+    if (mode == UserMode && iosb && !((ULONG_PTR)iosb & 1) && PspIsWow64Process(PsCurrentProcess()))
+        iosb = (PIO_STATUS_BLOCK)((ULONG_PTR)iosb | 1);
     BOOLEAN agnostic = FALSE;
     if (mode == UserMode) {
         if (filter & REG_NOTIFY_THREAD_AGNOSTIC) {
