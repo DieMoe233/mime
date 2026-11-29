@@ -199,6 +199,21 @@
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
 
+; Windows.Web.Diagnostics.dll
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Web.Http.Diagnostics.HttpDiagnosticProvider]
+"ActivationType"=dword:00000000
+"CLSID"="{0B92B6FF-930F-456F-9EE8-C2E666DA21FF}"
+"DllPath"=expand:"%SystemRoot%\\system32\\Windows.Web.Diagnostics.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000001
+
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Web.Http.Diagnostics.HttpDiagnosticProvider]
+"ActivationType"=dword:00000000
+"CLSID"="{0B92B6FF-930F-456F-9EE8-C2E666DA21FF}"
+"DllPath"=expand:"%SystemRoot%\\SysWOW64\\Windows.Web.Diagnostics.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000001
+
 ; Windows.Web.Http.dll
 [HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Web.Http.Filters.HttpBaseProtocolFilter]
 "ActivationType"=dword:00000000

@@ -1,0 +1,5 @@
+LIBRARY Windows.Web.Diagnostics.dll
+EXPORTS
+    DllCanUnloadNow@0 @1
+    DllGetActivationFactory@8 @2
+    DllGetClassObject@12 @3
