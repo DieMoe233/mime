@@ -44,6 +44,8 @@ extern HINSTANCE g_shell32;
 /* pidl.c */
 BOOL ShPathFromIdList(PCUIDLIST_ABSOLUTE pidl, LPWSTR path, DWORD chars);
 PIDLIST_ABSOLUTE ShIdListFromPath(LPCWSTR path);
+PIDLIST_ABSOLUTE ShIdListFromPathAs(LPCWSTR path, const DWORD *missing);
+BOOL ShIdListLastFile(PCIDLIST_ABSOLUTE pidl, BOOL *folder, DWORD *attributes);
 PIDLIST_ABSOLUTE ShComputerList(void);
 PIDLIST_ABSOLUTE ShClassList(BYTE sort, const GUID *clsid);
 BOOL ShIsComputerItem(const BYTE *item);

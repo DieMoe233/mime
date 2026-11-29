@@ -477,8 +477,24 @@ static HRESULT STDMETHODCALLTYPE item_get_attributes(IShellItem *This, SFGAOF ma
     }
     DWORD file = GetFileAttributesW(item->Path);
     if (file == INVALID_FILE_ATTRIBUTES) {
-        *attributes = 0;
-        return HRESULT_FROM_WIN32(GetLastError());
+        /*
+         * an item of a file that is not there, as a save dialog answers one or as find data described it, answers
+         * from its identifier: windows gives what needs no file, and only a caller that asks whether the item is valid
+         * is told it is not.
+         */
+        BOOL folder = FALSE;
+        DWORD kept = 0;
+        ShIdListLastFile(item->Pidl, &folder, &kept);
+        SFGAOF all = SFGAO_CANCOPY | SFGAO_CANLINK | SFGAO_HASPROPSHEET | SFGAO_DROPTARGET | SFGAO_FILESYSTEM;
+        all |= folder ? SFGAO_FOLDER | SFGAO_STORAGE | SFGAO_FILESYSANCESTOR | SFGAO_STORAGEANCESTOR : SFGAO_STREAM;
+        if (kept & FILE_ATTRIBUTE_READONLY)
+            all |= SFGAO_READONLY;
+        if (kept & FILE_ATTRIBUTE_HIDDEN)
+            all |= SFGAO_HIDDEN;
+        *attributes = all & mask;
+        if (mask & SFGAO_VALIDATE)
+            return E_FAIL;
+        return *attributes == mask ? S_OK : S_FALSE;
     }
     *attributes = ShAttributesFromFile(file) & mask;
     return *attributes == mask ? S_OK : S_FALSE;
@@ -596,16 +612,33 @@ static const IShellItemImageFactoryVtbl g_factory_vtbl = {
 
 /* ------------------------------------------------------------------ making items */
 
-/* whether the bind context carries find data for an item that need not exist. */
-static BOOL has_bind_data(IBindCtx *context)
+/*
+ * whether the bind context carries find data for an item that need not exist, or says the item is to be made: the
+ * attributes the item has then, those of the find data or of a normal file.
+ */
+static BOOL has_bind_data(IBindCtx *context, DWORD *attributes)
 {
     if (!context)
         return FALSE;
     IUnknown *data;
-    if (FAILED(context->lpVtbl->GetObjectParam(context, (LPOLESTR)STR_FILE_SYS_BIND_DATA, &data)))
-        return FALSE;
-    data->lpVtbl->Release(data);
-    return TRUE;
+    if (SUCCEEDED(context->lpVtbl->GetObjectParam(context, (LPOLESTR)STR_FILE_SYS_BIND_DATA, &data))) {
+        IFileSystemBindData *bind;
+        WIN32_FIND_DATAW find;
+        memset(&find, 0, sizeof(find));
+        if (SUCCEEDED(data->lpVtbl->QueryInterface(data, &IID_IFileSystemBindData, (void **)&bind))) {
+            bind->lpVtbl->GetFindData(bind, &find);
+            bind->lpVtbl->Release(bind);
+        }
+        data->lpVtbl->Release(data);
+        *attributes = find.dwFileAttributes;
+        return TRUE;
+    }
+    BIND_OPTS options = {sizeof(options)};
+    if (SUCCEEDED(context->lpVtbl->GetBindOptions(context, &options)) && (options.grfMode & STGM_CREATE)) {
+        *attributes = FILE_ATTRIBUTE_NORMAL;
+        return TRUE;
+    }
+    return FALSE;
 }
 
 /* a path, existing or described by bind data, or a virtual folder's class. */
@@ -631,18 +664,19 @@ HRESULT ShParseName(PCWSTR name, IBindCtx *context, PIDLIST_ABSOLUTE *pidl, DWOR
     DWORD n = GetFullPathNameW(name, MAX_PATH, full, nullptr);
     if (!n || n >= MAX_PATH)
         return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
-    DWORD file = GetFileAttributesW(full);
-    if (file == INVALID_FILE_ATTRIBUTES) {
+    DWORD file = GetFileAttributesW(full), described = 0;
+    BOOL missing = file == INVALID_FILE_ATTRIBUTES;
+    if (missing) {
         DWORD error = GetLastError();
-        if (!has_bind_data(context))
+        if (!has_bind_data(context, &described))
             return HRESULT_FROM_WIN32(error == ERROR_PATH_NOT_FOUND ? ERROR_PATH_NOT_FOUND : ERROR_FILE_NOT_FOUND);
-        file = FILE_ATTRIBUTE_NORMAL;
+        file = described ? described : FILE_ATTRIBUTE_NORMAL;
     }
     /* a trailing separator is not part of the item's name, except at the root. */
     SIZE_T length = wcslen(full);
     if (length > root_length(full) && full[length - 1] == L'\\')
         full[length - 1] = 0;
-    *pidl = ShIdListFromPath(full);
+    *pidl = missing ? ShIdListFromPathAs(full, &described) : ShIdListFromPath(full);
     if (!*pidl)
         return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
     if (attributes)
@@ -882,9 +916,9 @@ static HRESULT STDMETHODCALLTYPE array_get_item_at(IShellItemArray *This, DWORD 
     ITEM_ARRAY *array = (ITEM_ARRAY *)This;
     if (!item)
         return E_POINTER;
-    *item = nullptr;
     if (index >= array->Count)
-        return E_INVALIDARG;
+        return E_FAIL;
+    *item = nullptr;
     PIDLIST_ABSOLUTE pidl = ILClone(array->Lists[index]);
     return pidl ? create_item(pidl, &IID_IShellItem, (void **)item) : E_OUTOFMEMORY;
 }

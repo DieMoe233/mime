@@ -368,8 +368,12 @@ PIDLIST_ABSOLUTE ShClassList(BYTE sort, const GUID *clsid)
     return class_item(sort, clsid);
 }
 
-/* the path need not exist. when it does, the disk gives times, sizes and attributes. */
-PIDLIST_ABSOLUTE ShIdListFromPath(LPCWSTR path)
+/*
+ * the path need not exist. when it does, the disk gives times, sizes and attributes; a last name that does not exist
+ * takes the attributes given for it, those of the find data of a bind context or of a file to be made, and none
+ * without.
+ */
+PIDLIST_ABSOLUTE ShIdListFromPathAs(LPCWSTR path, const DWORD *missing)
 {
     SIZE_T length = wcslen(path);
     SIZE_T pos;
@@ -452,8 +456,13 @@ PIDLIST_ABSOLUTE ShIdListFromPath(LPCWSTR path)
         BOOL last = end >= length || !full[end + 1];
         BOOL folder = exists ? (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0
                              : !last || full[length - 1] == L'\\';
+        if (!exists && last) {
+            memset(&data, 0, sizeof(data));
+            data.dwFileAttributes = missing ? *missing : folder ? FILE_ATTRIBUTE_DIRECTORY : 0;
+            folder = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        }
         SIZE_T size;
-        BYTE *item = make_entry(name, folder, exists ? &data : nullptr, &size);
+        BYTE *item = make_entry(name, folder, exists || last ? &data : nullptr, &size);
         if (!item) {
             ShFree(list);
             list = nullptr;
@@ -465,6 +474,27 @@ PIDLIST_ABSOLUTE ShIdListFromPath(LPCWSTR path)
     }
     ShFree(full);
     return (PIDLIST_ABSOLUTE)list;
+}
+
+PIDLIST_ABSOLUTE ShIdListFromPath(LPCWSTR path)
+{
+    return ShIdListFromPathAs(path, nullptr);
+}
+
+/* what the last entry of a list says of its file: whether it is a folder, and its attributes. FALSE when it is none. */
+BOOL ShIdListLastFile(PCIDLIST_ABSOLUTE pidl, BOOL *folder, DWORD *attributes)
+{
+    const BYTE *item = (const BYTE *)pidl, *last = nullptr;
+    while (item && *(const USHORT *)item) {
+        last = item;
+        item += *(const USHORT *)item;
+    }
+    if (!last || *(const USHORT *)last < FILE_HEADER || (last[2] & ID_DRIVE_MASK) != ID_FILE_ENTRY ||
+        !(last[2] & (ID_FOLDER_BIT | ID_FILE_BIT)))
+        return FALSE;
+    *folder = (last[2] & ID_FOLDER_BIT) != 0;
+    *attributes = *(const USHORT *)(last + 12);
+    return TRUE;
 }
 
 PIDLIST_ABSOLUTE ShChildList(PCIDLIST_ABSOLUTE folder, const WIN32_FIND_DATAW *find)
