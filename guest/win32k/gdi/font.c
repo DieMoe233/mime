@@ -300,6 +300,7 @@ static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_o
         face->WinAscent = ascender;
         face->WinDescent = -descender;
         UCHAR o[96];
+        BOOLEAN family_known = FALSE;
         memset(o, 0, sizeof(o));
         ULONG os2_size = os2.Length < sizeof(o) ? os2.Length : sizeof(o);
         if (os2_size >= 78 && read_table(src, &os2, o, os2_size)) {
@@ -307,13 +308,21 @@ static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_o
             face->Weight = be16(o + 4);
             face->Italic = (be16(o + 62) & 1) != 0;
             face->Fixed = o[32 + 3] == 9; /* panose proportion monospaced */
+            /*
+             * the family as vFill_IFIMETRICS of the truetype driver of windows reads the panose: script and decorative
+             * by the family kind, modern for a monospaced one, else by the serif style, and none for a style of 0, 1
+             * or past 15, which is what Marlett and Wingdings have.
+             */
+            family_known = TRUE;
             if (o[32] == 3)
                 face->PitchFamily = FF_SCRIPT;
             else if (o[32] == 4)
                 face->PitchFamily = FF_DECORATIVE;
-            else if (o[32] == 2 && o[33] >= 2 && o[33] <= 10)
+            else if (face->Fixed)
+                face->PitchFamily = FF_MODERN;
+            else if (o[33] >= 2 && o[33] <= 10)
                 face->PitchFamily = FF_ROMAN;
-            else if (o[32] == 2 && o[33] >= 11)
+            else if (o[33] >= 11 && o[33] <= 15)
                 face->PitchFamily = FF_SWISS;
             face->WinAscent = be16(o + 74);
             face->WinDescent = be16(o + 76);
@@ -329,7 +338,7 @@ static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_o
         UCHAR pp[16];
         if (read_table(src, &post, pp, sizeof(pp)) && be32(pp + 12))
             face->Fixed = TRUE;
-        if (!face->PitchFamily)
+        if (!family_known)
             face->PitchFamily = face->Fixed ? FF_MODERN : FF_SWISS;
         LONG leading = gap + ascender - descender - (face->WinAscent + face->WinDescent);
         face->LineGap = leading > 0 ? leading : 0;
@@ -1024,6 +1033,19 @@ FONT_FACE *FontMatchFace(const LOGFONTW *lf)
     BOOLEAN italic = lf->lfItalic != 0;
     PCWSTR name = lf->lfFaceName[0] ? substitute_in(lf->lfFaceName, lf->lfCharSet) : nullptr;
     FONT_FACE *best = name ? match_family(name, weight, italic) : nullptr;
+    /*
+     * measured on windows 11: a symbol face asked with a charset that is neither its own nor the default is no match,
+     * and the mapper goes on as for a name it does not know. Symbol alone is taken with any charset.
+     */
+    if (best && !best->Raster && best->Symbol && lf->lfCharSet != DEFAULT_CHARSET && lf->lfCharSet != SYMBOL_CHARSET &&
+        _wcsicmp(best->Family, L"Symbol"))
+        best = nullptr;
+    /* and the symbol charset asked of a name that is no symbol face gives Symbol for a roman family, else Wingdings. */
+    if (lf->lfCharSet == SYMBOL_CHARSET && (!best || !best->Symbol) && (!name || name == lf->lfFaceName)) {
+        FONT_FACE *symbol = match_family((lf->lfPitchAndFamily & 0xF0) == FF_ROMAN ? L"Symbol" : L"Wingdings", weight, italic);
+        if (symbol && symbol->Symbol)
+            return symbol;
+    }
     if (best && best->Raster)
         best = raster_best(best->Family, lf);
     else if (!best && name && raster_standin(name))
