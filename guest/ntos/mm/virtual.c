@@ -272,6 +272,9 @@ BOOLEAN MiRangeIsFree(PMMADDRESS_SPACE as, ULONG_PTR start, ULONG_PTR end)
 
 NTSTATUS MiInsertVad(PMMADDRESS_SPACE as, PMMVAD vad)
 {
+    /* the last thread took the user half along: a view or an allocation made for the process now has no tables. */
+    if (!as->Root)
+        return STATUS_PROCESS_IS_TERMINATING;
     if (!vad_reserve_slots(as, 1))
         return STATUS_INSUFFICIENT_RESOURCES;
     ULONG i = vad_lower_bound(as, vad->StartVa);
@@ -1055,7 +1058,9 @@ NTSTATUS MiAllocateVirtualEx(PEPROCESS process, PVOID *base_io, SIZE_T *size_io,
 
     NTSTATUS status = STATUS_SUCCESS;
     MiLockAddressSpace(as);
-    if (reserve) {
+    if (!as->Root) {
+        status = STATUS_PROCESS_IS_TERMINATING;
+    } else if (reserve) {
         BOOLEAN commit = (type & MEM_COMMIT) != 0;
         BOOLEAN placeholder = (type & MEM_RESERVE_PLACEHOLDER) != 0;
         PMMVAD old = nullptr;
@@ -1418,9 +1423,11 @@ NTSTATUS MiQueryVirtual(PEPROCESS process, PVOID base, PMEMORY_BASIC_INFORMATION
     if (va > MM_HIGHEST_USER_ADDRESS)
         return STATUS_INVALID_PARAMETER;
     MiLockAddressSpace(as);
-    query_region(as, va, info, (SIZE_T)-1);
+    BOOLEAN deleted = !as->Root;
+    if (!deleted)
+        query_region(as, va, info, (SIZE_T)-1);
     MiUnlockAddressSpace(as);
-    return STATUS_SUCCESS;
+    return deleted ? STATUS_PROCESS_IS_TERMINATING : STATUS_SUCCESS;
 }
 
 /*
@@ -1942,6 +1949,10 @@ void MmDeleteAddressSpace(PMMADDRESS_SPACE as)
         return;
     /* another process may be reading or changing it, and the fast queries read it without the kernel lock. */
     MiLockAddressSpace(as);
+    if (!as->Root) {
+        MiUnlockAddressSpace(as);
+        return;
+    }
     while (as->VadCount) {
         PMMVAD v = as->Vads[as->VadCount - 1];
         release_pages(as, v->StartVa, v->EndVa);

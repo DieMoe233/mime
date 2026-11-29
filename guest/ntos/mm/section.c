@@ -1528,6 +1528,10 @@ NTSTATUS MiMapViewOfSectionEx(PSECTION s, PEPROCESS process, PVOID *base, ULONG6
     SIZE_T bytes = pages << PAGE_SHIFT;
 
     MiLockAddressSpace(as);
+    if (!as->Root) {
+        MiUnlockAddressSpace(as);
+        return STATUS_PROCESS_IS_TERMINATING;
+    }
     ULONG_PTR va = (ULONG_PTR)*base;
     BOOLEAN relocated = FALSE;
     ULONG_PTR shown = 0;
