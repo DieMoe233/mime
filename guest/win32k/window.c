@@ -624,6 +624,13 @@ void WndInvalidateRegion(WND *w, const REGION *screen_rgn, ULONG flags)
     if (flags & RDW_INVALIDATE) {
         /* measured on windows 11: RDW_FRAME brings WM_NCPAINT, for a window without a frame and a part of the client too. */
         if (flags & RDW_FRAME) {
+            /* what WM_NCPAINT is given: a frame that is dirty already for all of the window stays so. */
+            RgnOffset(&rgn, -w->WindowRect.left, -w->WindowRect.top);
+            if (!(w->Flags & WNDF_FRAME_DIRTY))
+                RgnCopy(&w->FrameUpdate, &rgn);
+            else if (!RgnIsEmpty(&w->FrameUpdate))
+                RgnCombine(&w->FrameUpdate, &w->FrameUpdate, &rgn, RGN_OR);
+            RgnOffset(&rgn, w->WindowRect.left, w->WindowRect.top);
             *WndEdit(w, Flags) |= WNDF_FRAME_DIRTY;
             if (g_sync_marking)
                 w->SyncPaint = TRUE;
@@ -1375,6 +1382,7 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
             client_bits(w, &old_screen, &old_client_screen, pos.flags);
         if ((sized || (pos.flags & (SWP_FRAMECHANGED | SWP_SHOWWINDOW))) && visible && !(w->Style & WS_MINIMIZE)) {
             *WndEdit(w, Flags) |= WNDF_FRAME_DIRTY;
+            RgnClear(&w->FrameUpdate);
             /*
              * measured on windows 11: a window that only changes size keeps what its client area shows and paints what
              * it grew by, its children left as they are, unless its class asks CS_HREDRAW or CS_VREDRAW for that side.
@@ -1392,6 +1400,10 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
                 RgnSetRect(&grown, &w->ClientRect);
                 RECT kept = {w->ClientRect.left, w->ClientRect.top, w->ClientRect.left + old_cx, w->ClientRect.top + old_cy};
                 RgnCombineRect(&grown, &grown, &kept, RGN_DIFF);
+                /* the frame is drawn again for all but the client area it kept. */
+                RgnSetRect(&w->FrameUpdate, &w->WindowRect);
+                RgnCombineRect(&w->FrameUpdate, &w->FrameUpdate, &kept, RGN_DIFF);
+                RgnOffset(&w->FrameUpdate, -w->WindowRect.left, -w->WindowRect.top);
                 if (!RgnIsEmpty(&grown))
                     WndInvalidateRegion(w, &grown, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
                 RgnFree(&grown);
@@ -2745,6 +2757,7 @@ static void free_window(WND *w)
     if (user_extra && w->Thread == PsGetCurrentThreadWin32Thread() && !w->Thread->Destroying)
         ClientFreeExtraBytes(w, user_extra);
     RgnFree(WndEdit(w, Update));
+    RgnFree(&w->FrameUpdate);
     w->Header.Destroyed = TRUE;
     DeskTouchAll();
     UserFreeHandle(&w->Header);
@@ -3115,6 +3128,7 @@ static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR ver
         goto out;
     }
     RgnInit(WndEdit(w, Update));
+    RgnInit(&w->FrameUpdate);
     *WndEdit(w, Thread) = t;
     *WndEdit(w, Class) = cls;
     cls->Windows++;

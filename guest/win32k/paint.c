@@ -708,6 +708,39 @@ HWND NTAPI NtUserWindowFromDC(HDC hdc)
     return hwnd;
 }
 
+/*
+ * xxxSendNCPaint: WM_NCPAINT is given 1 when all of the window is to be drawn, otherwise a region of the screen, its
+ * update region with the part of the frame, which is deleted after. measured on windows 11.
+ */
+void PaintSendNcPaint(WND *w)
+{
+    HRGN rgn = (HRGN)1;
+    if (!RgnIsEmpty(&w->FrameUpdate)) {
+        REGION part, left;
+        RgnInit(&part);
+        RgnInit(&left);
+        RgnCopy(&part, &w->FrameUpdate);
+        RgnOffset(&part, w->WindowRect.left, w->WindowRect.top);
+        RgnCombine(&part, &part, &w->Update, RGN_OR);
+        RgnCombineRect(&part, &part, &w->WindowRect, RGN_AND);
+        RgnSetRect(&left, &w->WindowRect);
+        RgnCombine(&left, &left, &part, RGN_DIFF);
+        GDI_REGION *r = !RgnIsEmpty(&left) ? GdiCreateRegion() : nullptr;
+        if (r) {
+            RgnCopy(&r->Region, &part);
+            GdiRegionAttrAttach(&r->Header);
+            rgn = (HRGN)r->Header.Handle;
+        }
+        RgnFree(&left);
+        RgnFree(&part);
+        RgnClear(&w->FrameUpdate);
+    }
+    MsgSend(w, WM_NCPAINT, (WPARAM)rgn, 0);
+    GDI_OBJECT *o = rgn != (HRGN)1 ? GdiLookup(rgn, GDI_TYPE_REGION) : nullptr;
+    if (o)
+        GdiDeleteObject(o);
+}
+
 /* user32 26300.9457 gives the device context alone. */
 int NTAPI NtUserReleaseDC(HDC hdc)
 {
@@ -724,7 +757,7 @@ int NTAPI NtUserReleaseDC(HDC hdc)
         if (top && !(top->Flags & WNDF_PRESENTED) && (top->Flags & WNDF_FRAME_DIRTY) && top->Thread == W32GetThread()) {
             UserReference(&top->Header);
             *WndEdit(top, Flags) &= ~WNDF_FRAME_DIRTY;
-            MsgSend(top, WM_NCPAINT, 1, 0);
+            PaintSendNcPaint(top);
             BOOLEAN gone = top->Header.Destroyed;
             UserDereference(&top->Header);
             if (gone)
@@ -747,7 +780,7 @@ HDC PaintBegin(WND *w, PAINTSTRUCT *ps)
     w->SyncPaint = FALSE;
     if (w->Flags & WNDF_FRAME_DIRTY) {
         *WndEdit(w, Flags) &= ~WNDF_FRAME_DIRTY;
-        MsgSend(w, WM_NCPAINT, 1, 0);
+        PaintSendNcPaint(w);
     }
     if (w->Header.Destroyed) {
         UserDereference(&w->Header);
@@ -838,7 +871,7 @@ static void update_now(WND *w, BOOLEAN children)
         if (RgnIsEmpty(&p->Update) && !(p->Flags & WNDF_INTERNAL_PAINT)) {
             /* only the frame is dirty. */
             *WndEdit(p, Flags) &= ~WNDF_FRAME_DIRTY;
-            MsgSend(p, WM_NCPAINT, 1, 0);
+            PaintSendNcPaint(p);
         } else {
             *WndEdit(p, Flags) &= ~WNDF_INTERNAL_PAINT;
             MsgSend(p, WM_PAINT, 0, 0);
@@ -991,7 +1024,7 @@ void PaintSync(WND *w)
     UserReference(&w->Header);
     if (w->Flags & WNDF_FRAME_DIRTY) {
         *WndEdit(w, Flags) &= ~WNDF_FRAME_DIRTY;
-        MsgSend(w, WM_NCPAINT, 1, 0);
+        PaintSendNcPaint(w);
     }
     if (!w->Header.Destroyed)
         erase_update(w);

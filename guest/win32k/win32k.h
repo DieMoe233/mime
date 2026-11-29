@@ -876,6 +876,7 @@ NTSTATUS DeskAttachThread(struct W32PROCESS *p);
 void DeskProcessExited(struct W32PROCESS *p);
 ULONG64 DeskUserWindow(struct WND *w);
 void PaintSync(struct WND *w);
+void PaintSendNcPaint(struct WND *w);
 /* control.c. */
 BOOLEAN CaretTimer(struct W32THREAD *t, HWND hwnd, UINT_PTR id);
 void CaretDestroyThread(struct W32THREAD *t);
@@ -1105,6 +1106,7 @@ typedef struct WND {
     const WCHAR *const Text;
     const ULONG TextLength;
     const REGION Update; /* client relative update region, screen coordinates. */
+    REGION FrameUpdate;  /* the part of the window its dirty frame is for, relative to it, empty for all of it. */
     HICON Icon;
     HICON IconSmall;
     const UINT Dpi;
