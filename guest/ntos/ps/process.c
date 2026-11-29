@@ -227,7 +227,7 @@ NTSTATUS PspCreateProcessObject(PEPROCESS parent, PEPROCESS *out)
     process->InheritedFromUniqueProcessId = parent ? parent->UniqueProcessId : 0;
     static volatile LONG64 made;
     process->SequenceNumber = (ULONG64)__atomic_add_fetch(&made, 1, __ATOMIC_RELAXED);
-    KeQuerySystemTime((PLARGE_INTEGER)&process->CreateTime);
+    process->CreateTime = KiQueryTickSystemTime();
     ULONG64 s = KiAcquireDispatcherLock();
     InsertTailList(&PsActiveProcessHead, &process->ActiveProcessLinks);
     KiReleaseDispatcherLock(s);
@@ -255,7 +255,7 @@ void PspProcessExit(PEPROCESS process)
     if (image)
         ObDereferenceObject(image);
     process->Exited = TRUE;
-    KeQuerySystemTime((PLARGE_INTEGER)&process->ExitTime);
+    process->ExitTime = KiQueryTickSystemTime();
     ConsoleProcessExit(process);
     MimeSessionProcessExited(process);
     ULONG64 s = KiAcquireDispatcherLock();
@@ -1682,6 +1682,8 @@ void PsInitialize(void)
     system->Pcb.BasePriority = 8;
     system->PriorityClass = PROCESS_PRIORITY_CLASS_NORMAL;
     system->UniqueProcessId = (HANDLE)4;
+    /* the system process is as old as the boot. */
+    system->CreateTime = HalBootInfo->boot_filetime;
     g_cid_table[1] = system;
     memcpy(system->ImageFileName, "System", 7);
     /* the mode every process starts from: hard errors raise their box. the win32 side shows the bit inverted. */

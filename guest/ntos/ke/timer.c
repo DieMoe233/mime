@@ -132,6 +132,20 @@ void NTAPI KeQuerySystemTime(PLARGE_INTEGER time)
     time->QuadPart = (LONGLONG)(KeBootFiletime + KiQueryInterruptTime());
 }
 
+/* the system time of the last tick, the one GetSystemTimeAsFileTime reads: windows stamps processes and threads with it. */
+ULONG64 KiQueryTickSystemTime(void)
+{
+    if (!SharedUserData)
+        return KeBootFiletime + KiQueryInterruptTime();
+    LONG high;
+    ULONG low;
+    do {
+        high = __atomic_load_n(&SharedUserData->SystemTime.High1Time, __ATOMIC_ACQUIRE);
+        low = __atomic_load_n(&SharedUserData->SystemTime.LowPart, __ATOMIC_ACQUIRE);
+    } while (high != __atomic_load_n(&SharedUserData->SystemTime.High2Time, __ATOMIC_ACQUIRE));
+    return (ULONG64)(ULONG)high << 32 | low;
+}
+
 void NTAPI KeQueryTickCount(PLARGE_INTEGER count)
 {
     count->QuadPart = (LONGLONG)(KiQueryInterruptTime() / KI_CLOCK_TICK_HNS);

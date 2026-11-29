@@ -530,6 +530,7 @@ void KiUnwaitThread(PKTHREAD thread, LONG_PTR status);
 void KiInitializeTimers(void);
 void KiClockInterrupt(PKTRAP_FRAME frame);
 ULONG64 KiQueryInterruptTime(void);
+ULONG64 KiQueryTickSystemTime(void);
 ULONG64 KiQpcFrequency(void);
 void KiProgramNextTimer(void);
 DECLSPEC_NORETURN void KiTerminateCurrentThread(NTSTATUS status);

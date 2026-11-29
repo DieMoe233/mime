@@ -151,7 +151,7 @@ NTSTATUS PspCreateThread(PEPROCESS process, BOOLEAN system, PKSTART_ROUTINE rout
     }
     thread->SystemThread = system;
     thread->StartAddress = (PVOID)routine;
-    KeQuerySystemTime((PLARGE_INTEGER)&thread->CreateTime);
+    thread->CreateTime = KiQueryTickSystemTime();
     KiInitializeThread(&thread->Tcb, &process->Pcb, top, limit, routine, context);
 
     static ULONG64 sequence;
@@ -719,7 +719,7 @@ void PspExitThread(NTSTATUS status)
     if (last && !process->SystemProcess)
         PspProcessExit(process);
 
-    KeQuerySystemTime((PLARGE_INTEGER)&thread->ExitTime);
+    thread->ExitTime = KiQueryTickSystemTime();
     s = KiAcquireDispatcherLock();
     RemoveEntryList(&thread->Tcb.ThreadListEntry);
     thread->Tcb.Process->ActiveThreads--;
