@@ -1359,3 +1359,10 @@
 "DisplayName"="Intranet recommended safety (less secure)"
 "Icon"="wininet.dll#00001206"
 "TemplateIndex"=dword:00010500
+
+; the dialogs InternetErrorDlg shows come from the library this names, for every error.
+[HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\LUI]
+"0"=expand:"%SystemRoot%\\system32\\wininetlui.dll!InternetErrorDlgEx"
+
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Internet Settings\LUI]
+"0"=expand:"%SystemRoot%\\system32\\wininetlui.dll!InternetErrorDlgEx"
