@@ -281,6 +281,8 @@ void NtUserGetAsyncKeyState(void);
 void NtUserGetClassInfoEx(void);
 void NtUserGetClassName(void);
 void NtUserGetCPD(void);
+void NtUserGetProcessDefaultLayout(void);
+void NtUserSetProcessDefaultLayout(void);
 void NtUserGetClipCursor(void);
 void NtUserGetProp2(void);
 void NtUserGetComboBoxInfo(void);
@@ -1792,6 +1794,16 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtUserGetClassInfoEx & 0xFFF] = (SERVICE){(void *)NtUserGetClassInfoEx, STACK_ARGS(5), 1, 0};
 #else
 #warning "NtUserGetClassInfoEx has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserGetProcessDefaultLayout
+    table[MIME_SVC_NtUserGetProcessDefaultLayout & 0xFFF] = (SERVICE){(void *)NtUserGetProcessDefaultLayout, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserGetProcessDefaultLayout has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserSetProcessDefaultLayout
+    table[MIME_SVC_NtUserSetProcessDefaultLayout & 0xFFF] = (SERVICE){(void *)NtUserSetProcessDefaultLayout, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserSetProcessDefaultLayout has no syscall number"
 #endif
 #ifdef MIME_SVC_NtUserGetCPD
     table[MIME_SVC_NtUserGetCPD & 0xFFF] = (SERVICE){(void *)NtUserGetCPD, STACK_ARGS(3), 1, 0};

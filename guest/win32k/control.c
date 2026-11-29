@@ -540,6 +540,32 @@ DWORD NTAPI NtUserModifyUserStartupInfoFlags(DWORD set, DWORD clear)
     return old;
 }
 
+/* _GetProcessDefaultLayout and _SetProcessDefaultLayout: the three low bits are kept, another one is refused. */
+BOOL NTAPI NtUserGetProcessDefaultLayout(DWORD *user_layout)
+{
+    UserEnter();
+    W32PROCESS *p = W32GetProcess();
+    DWORD layout = p ? p->Layout : 0;
+    BOOL ok = user_layout && NT_SUCCESS(MimeCopyToUser(user_layout, &layout, sizeof(layout)));
+    if (!ok)
+        W32SetLastError(ERROR_NOACCESS);
+    UserLeave();
+    return ok;
+}
+
+BOOL NTAPI NtUserSetProcessDefaultLayout(DWORD layout)
+{
+    UserEnter();
+    W32PROCESS *p = W32GetProcess();
+    BOOL ok = p && !(layout & ~7u);
+    if (ok)
+        p->Layout = layout;
+    else
+        W32SetLastError(ERROR_INVALID_PARAMETER);
+    UserLeave();
+    return ok;
+}
+
 /* ------------------------------------------------------------------ FillWindow */
 
 static HBRUSH control_color(WND *parent, WND *w, HDC hdc, UINT msg);

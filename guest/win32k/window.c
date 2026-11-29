@@ -2955,6 +2955,20 @@ static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR ver
             goto out; /* children need a parent. */
         style &= ~WS_CHILD;
     }
+    /*
+     * xxxCreateWindowEx: a child takes the right to left layout of a parent that lets it, and a window with neither
+     * parent nor owner the default layout of its process, unless it is a dialog made by the atom of its class.
+     */
+    if (!(ex_style & WS_EX_LAYOUTRTL)) {
+        W32PROCESS *maker = W32GetProcess();
+        if (parent_h) {
+            if (!message_only && (style & (WS_CHILD | WS_POPUP)) == WS_CHILD &&
+                (parent->ExStyle & (WS_EX_LAYOUTRTL | WS_EX_NOINHERITLAYOUT)) == WS_EX_LAYOUTRTL)
+                ex_style |= WS_EX_LAYOUTRTL;
+        } else if (atom != 0x8002 && maker && (maker->Layout & LAYOUT_RTL)) {
+            ex_style |= WS_EX_LAYOUTRTL;
+        }
+    }
 
     WND *w = W32Alloc(sizeof(WND));
     if (!w)
