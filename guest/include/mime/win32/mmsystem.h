@@ -1019,6 +1019,14 @@ WINMMAPI MMRESULT WINAPI waveInGetDevCapsW(UINT_PTR id, LPWAVEINCAPSW caps, UINT
 WINMMAPI MMRESULT WINAPI waveInOpen(LPHWAVEIN in, UINT id, LPCWAVEFORMATEX format, DWORD_PTR callback,
                                     DWORD_PTR instance, DWORD flags);
 WINMMAPI MMRESULT WINAPI waveInClose(HWAVEIN wave);
+WINMMAPI MMRESULT WINAPI waveInPrepareHeader(HWAVEIN wave, LPWAVEHDR header, UINT size);
+WINMMAPI MMRESULT WINAPI waveInUnprepareHeader(HWAVEIN wave, LPWAVEHDR header, UINT size);
+WINMMAPI MMRESULT WINAPI waveInAddBuffer(HWAVEIN wave, LPWAVEHDR header, UINT size);
+WINMMAPI MMRESULT WINAPI waveInStart(HWAVEIN wave);
+WINMMAPI MMRESULT WINAPI waveInStop(HWAVEIN wave);
+WINMMAPI MMRESULT WINAPI waveInReset(HWAVEIN wave);
+WINMMAPI MMRESULT WINAPI waveInGetPosition(HWAVEIN wave, LPMMTIME time, UINT size);
+WINMMAPI MMRESULT WINAPI waveInGetID(HWAVEIN wave, LPUINT id);
 
 /* ------------------------------------------------------------------ mixers */
 
