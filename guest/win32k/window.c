@@ -1133,9 +1133,10 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
     WINDOWPOS pos = {WndHandle(w), after, x, y, cx, cy, flags};
     RECT old_window = w->WindowRect;
     screen_to_parent(w, &old_window);
-    /* WM_WINDOWPOSCHANGING gets the place and size as the caller gave them, whatever the flags keep. */
-    if ((pos.flags & SWP_SHOWWINDOW) && (w->Style & WS_VISIBLE))
-        pos.flags &= ~SWP_SHOWWINDOW;
+    /*
+     * WM_WINDOWPOSCHANGING gets the place and size as the caller gave them, whatever the flags keep, and SWP_SHOWWINDOW
+     * of a window that is shown already: measured on windows 11, the flag that changes nothing goes afterwards.
+     */
     if ((pos.flags & SWP_HIDEWINDOW) && !(w->Style & WS_VISIBLE))
         pos.flags &= ~SWP_HIDEWINDOW;
     if (!(pos.flags & SWP_NOSENDCHANGING)) {
@@ -1167,6 +1168,8 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
             pos.cy = old_window.bottom - old_window.top;
         }
     }
+    if ((pos.flags & SWP_SHOWWINDOW) && (w->Style & WS_VISIBLE))
+        pos.flags &= ~SWP_SHOWWINDOW;
     if (pos.cx < 0)
         pos.cx = 0;
     if (pos.cy < 0)
@@ -1998,9 +2001,10 @@ void WndShow(WND *w, int cmd)
     BOOLEAN was_visible = (w->Style & WS_VISIBLE) != 0;
     BOOLEAN show = cmd != SW_HIDE;
     /* a child is shown where it is in the z order and does not become active. */
+    /* measured on windows 11: a child becomes active when it is maximized or shown as an icon, by no other command. */
     BOOLEAN noactivate = cmd == SW_HIDE || cmd == SW_SHOWNOACTIVATE || cmd == SW_SHOWNA ||
                          cmd == SW_SHOWMINNOACTIVE || cmd == SW_MINIMIZE || cmd == SW_FORCEMINIMIZE ||
-                         (w->Style & WS_CHILD);
+                         ((w->Style & WS_CHILD) && cmd != SW_MAXIMIZE && cmd != SW_SHOWMINIMIZED);
     DWORD old_state = w->Style & (WS_MINIMIZE | WS_MAXIMIZE);
     DWORD new_state = old_state;
     switch (cmd) {
@@ -2103,14 +2107,32 @@ void WndShow(WND *w, int cmd)
         }
     }
     BOOLEAN restored = state_changed && (old_state & WS_MINIMIZE);
-    if (state_changed || show != was_visible) {
-        /* a top level window comes to the top when it is activated, shown by SW_SHOWNA, or restored from an icon. */
+    /*
+     * measured on windows 11: going to an icon passes SWP_SHOWWINDOW and SWP_NOCOPYBITS whether the window was shown or
+     * not, and SW_SHOWNA of a shown window goes through SetWindowPos all the same.
+     */
+    BOOLEAN to_icon = state_changed && new_state == WS_MINIMIZE && show;
+    if (to_icon)
+        flags |= SWP_SHOWWINDOW | SWP_NOCOPYBITS;
+    if (cmd == SW_SHOWNA && was_visible)
+        flags |= SWP_SHOWWINDOW;
+    if (state_changed || show != was_visible || cmd == SW_SHOWNA) {
+        /*
+         * a top level window comes to the top when it is activated, shown by SW_SHOWNA, or restored from an icon, and
+         * goes to the bottom when it becomes an icon without being activated. a child changes its place when activated.
+         */
+        HWND after = HWND_TOP;
         if (show && WndIsTopLevel(w) && (!noactivate || cmd == SW_SHOWNA || restored))
+            flags &= ~SWP_NOZORDER;
+        else if (to_icon && WndIsTopLevel(w) && (cmd == SW_MINIMIZE || cmd == SW_FORCEMINIMIZE)) {
+            flags &= ~SWP_NOZORDER;
+            after = HWND_BOTTOM;
+        } else if (show && !WndIsTopLevel(w) && !noactivate)
             flags &= ~SWP_NOZORDER;
         /* what SetWindowPos is told to keep reaches WM_WINDOWPOSCHANGING as 0, as windows gives it. */
         LONG x = flags & SWP_NOMOVE ? 0 : rect.left, y = flags & SWP_NOMOVE ? 0 : rect.top;
         LONG cx = flags & SWP_NOSIZE ? 0 : rect.right - rect.left, cy = flags & SWP_NOSIZE ? 0 : rect.bottom - rect.top;
-        WndSetPos(w, (WND *)HWND_TOP, x, y, cx, cy, flags);
+        WndSetPos(w, (WND *)after, x, y, cx, cy, flags);
         if (!alive(w))
             goto done;
         if (state_changed && (old_state & WS_MINIMIZE)) {
