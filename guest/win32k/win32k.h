@@ -228,6 +228,9 @@ ULONG SurfaceRawOf(SURFACE *s, ULONG pixel);
 ULONG SurfaceGetRaw(SURFACE *s, LONG x, LONG y);
 void SurfacePutRaw(SURFACE *s, LONG x, LONG y, ULONG raw);
 SURFACE *SurfaceLookup(HBITMAP bitmap);
+/* the conversions of the clipboard between a packed dib in kernel memory and a bitmap. */
+HBITMAP GdiBitmapFromPackedDib(const UCHAR *dib, SIZE_T size);
+PUCHAR GdiPackedDibFromBitmap(HBITMAP bitmap, SIZE_T *size);
 
 typedef struct BRUSH {
     GDI_OBJECT Header;
@@ -567,6 +570,7 @@ enum {
     USER_TYPE_CURSOR = 3,
     USER_TYPE_SETWINDOWPOS = 4,
     USER_TYPE_HOOK = 5,
+    USER_TYPE_CLIPDATA = 6,
     USER_TYPE_CALLPROC = 7,
     USER_TYPE_ACCELTABLE = 8,
     USER_TYPE_MONITOR = 12,

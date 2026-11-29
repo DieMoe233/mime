@@ -534,16 +534,19 @@ enum {
 /* ------------------------------------------------------------------ clipboard */
 
 /*
- * memory formats travel as bytes: NtUserSetClipboardData copies Size bytes from Data, NtUserGetClipboardData
- * copies up to Size bytes into Data and returns the full size in Size. gdi formats pass their handle and no data;
- * delayed rendering passes neither.
+ * memory formats travel as clipboard data objects of NtUserConvertMemHandle, which NtUserCreateLocalMemHandle copies
+ * back out. gdi formats pass their handle, delayed rendering none.
  */
-typedef struct MIME_CLIPBOARD_DATA {
-    PVOID Data;
-    SIZE_T Size;
-    DWORD Sequence; /* get: the sequence number the data belongs to. */
-    BOOL Gdi;       /* get: the result is a gdi handle. */
-} MIME_CLIPBOARD_DATA;
+typedef struct SETCLIPBDATA {
+    BOOL fGlobalHandle;    /* the handle is a clipboard data object. */
+    BOOL fIncSerialNumber; /* a change of the contents, 0 when user32 stores a format it converted. */
+} SETCLIPBDATA;
+
+typedef struct GETCLIPBDATA {
+    UINT uFmtRet;       /* the format the data is in, which user32 converts to the asked one. */
+    BOOL fGlobalHandle;
+    HANDLE hLocale;     /* the CF_LOCALE data of a text format, the palette of a bitmap one. */
+} GETCLIPBDATA;
 
 /* ------------------------------------------------------------------ window properties */
 
@@ -993,11 +996,13 @@ typedef struct MIME_CAPTURE_WINDOW {
 } MIME_CAPTURE_WINDOW;
 W32KAPI LONG NTAPI NtUserMimeCapture(ULONG op, ULONG id, PUCHAR info, PUCHAR data, ULONG size);
 
-W32KAPI BOOL NTAPI NtUserOpenClipboard(HWND owner, ULONG reserved);
+W32KAPI BOOL NTAPI NtUserOpenClipboard(HWND owner, BOOL *empty_client);
 W32KAPI BOOL NTAPI NtUserCloseClipboard(void);
 W32KAPI BOOL NTAPI NtUserEmptyClipboard(void);
-W32KAPI HANDLE NTAPI NtUserSetClipboardData(UINT format, HANDLE handle, MIME_CLIPBOARD_DATA *data);
-W32KAPI HANDLE NTAPI NtUserGetClipboardData(UINT format, MIME_CLIPBOARD_DATA *data);
+W32KAPI BOOL NTAPI NtUserSetClipboardData(UINT format, HANDLE handle, const SETCLIPBDATA *data);
+W32KAPI HANDLE NTAPI NtUserGetClipboardData(UINT format, GETCLIPBDATA *data);
+W32KAPI HANDLE NTAPI NtUserConvertMemHandle(const void *data, UINT size);
+W32KAPI NTSTATUS NTAPI NtUserCreateLocalMemHandle(HANDLE handle, PVOID data, UINT size, UINT *needed);
 W32KAPI BOOL NTAPI NtUserIsClipboardFormatAvailable(UINT format);
 W32KAPI BOOL NTAPI NtUserGetUpdatedClipboardFormats(UINT *formats, UINT count, UINT *out);
 W32KAPI int NTAPI NtUserCountClipboardFormats(void);

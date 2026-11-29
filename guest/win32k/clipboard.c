@@ -1,6 +1,8 @@
 /*
- * the session clipboard. memory formats are stored as copies of their bytes so any process can read them, gdi
- * formats keep their handle.
+ * the session clipboard, as win32kfull keeps it. memory formats are clipboard data objects that user32 makes with
+ * NtUserConvertMemHandle and copies back out with NtUserCreateLocalMemHandle, gdi formats keep their handle, a
+ * delayed format has none until its owner renders it, and the formats the system derives hold a dummy handle that
+ * the first read converts.
  *
  * the contents are shared with the host clipboard, see MIME_CLIP_* in abi.h. closing the clipboard after a change
  * offers the host what it can take, and the host asks for the data only when a host program pastes. a host copy
@@ -8,18 +10,27 @@
  */
 #include "win32k.h"
 
+/* a memory format: a user object without an owner, which only the clipboard frees. */
+typedef struct CLIP_DATA {
+    USER_OBJECT Header;
+    ULONG Size;
+    UCHAR Bytes[];
+} CLIP_DATA;
+
+/* the data of the formats the system derives, converted when read. */
+#define DUMMY_TEXT ((HANDLE)1)
+#define DUMMY_DIB ((HANDLE)2)
+#define DUMMY_METARENDER ((HANDLE)3)
+#define DUMMY_METACLONE ((HANDLE)4)
+
 typedef struct CLIP_FORMAT {
     UINT Format;
-    BOOLEAN Gdi;
-    BOOLEAN Delayed;  /* the owner renders it on WM_RENDERFORMAT. */
-    BOOLEAN Synthesized;
-    ULONG HostKind;   /* MIME_CLIP_* kind fetched from the host on demand, 0 for the session's own. */
-    HANDLE Handle;    /* gdi formats. */
-    PUCHAR Data;
-    SIZE_T Size;
+    HANDLE Data;    /* null while delayed, a dummy, a clipboard data object or a gdi handle. */
+    BOOL Global;    /* SETCLIPBDATA.fGlobalHandle. */
+    ULONG HostKind; /* MIME_CLIP_* kind fetched from the host on demand, 0 for the session's own. */
 } CLIP_FORMAT;
 
-#define MAX_CLIP_FORMATS 64
+#define MAX_CLIP_FORMATS 128
 #define MAX_LISTENERS 32
 
 static CLIP_FORMAT g_formats[MAX_CLIP_FORMATS];
@@ -31,8 +42,8 @@ static W32THREAD *g_owner_thread;
 static HWND g_viewer;
 static HWND g_listeners[MAX_LISTENERS];
 static DWORD g_sequence = 1;
-static BOOLEAN g_changed;    /* the clipboard changed while open. */
-static BOOLEAN g_rendering;  /* the owner is answering WM_RENDERFORMAT. */
+static BOOLEAN g_changed;    /* WSF_CLIPBOARDCHANGED: the contents changed since the viewers were told. */
+static BOOLEAN g_rendering;  /* WSF_INDELAYEDRENDERING: the owner is answering WM_RENDERFORMAT. */
 static BOOLEAN g_host_pending; /* the host clipboard changed while the clipboard was open. */
 static ULONG g_host_mask;      /* the kinds the host clipboard holds. */
 static ULONG g_host_generation;
@@ -41,31 +52,99 @@ static BOOLEAN g_offer_unsupported; /* the host takes text only, in one piece. *
 static ULONG g_offer_sequence;      /* the sequence number the host was last offered. */
 static ATOM g_format_png, g_format_html, g_format_url, g_format_effect;
 
-static BOOLEAN is_gdi_format(UINT format)
+/* ------------------------------------------------------------------ clipboard data objects */
+
+static HANDLE clipdata_create(const void *bytes, ULONG size, BOOLEAN user)
 {
-    return format == CF_BITMAP || format == CF_PALETTE || format == CF_ENHMETAFILE || format == CF_DSPBITMAP ||
-           format == CF_DSPENHMETAFILE || (format >= CF_GDIOBJFIRST && format <= CF_GDIOBJLAST);
+    CLIP_DATA *d = W32Alloc(sizeof(CLIP_DATA) + (size ? size : 1));
+    if (!d)
+        return nullptr;
+    memset(d, 0, sizeof(*d));
+    d->Size = size;
+    if (size && user ? !NT_SUCCESS(MimeCopyFromUser(d->Bytes, bytes, size)) : (memcpy(d->Bytes, bytes, size), FALSE)) {
+        W32Free(d);
+        return nullptr;
+    }
+    HANDLE h = UserCreateHandle(&d->Header, USER_TYPE_CLIPDATA);
+    if (!h)
+        W32Free(d);
+    return h;
+}
+
+static CLIP_DATA *clipdata_of(HANDLE h)
+{
+    return h ? (CLIP_DATA *)UserLookup(h, USER_TYPE_CLIPDATA) : nullptr;
+}
+
+static void clipdata_destroy(HANDLE h)
+{
+    CLIP_DATA *d = clipdata_of(h);
+    if (d) {
+        d->Header.Destroyed = TRUE;
+        UserDereference(&d->Header);
+    }
+}
+
+/* ------------------------------------------------------------------ formats */
+
+enum { FORMAT_PRIVATE, FORMAT_GDI, FORMAT_MEMORY, FORMAT_METAFILE };
+
+/* UT_GetFormatType. */
+static int format_type(UINT format)
+{
+    switch (format) {
+    case CF_BITMAP:
+    case CF_PALETTE:
+    case CF_DSPBITMAP:
+        return FORMAT_GDI;
+    case CF_METAFILEPICT:
+    case CF_ENHMETAFILE:
+    case CF_DSPMETAFILEPICT:
+    case CF_DSPENHMETAFILE:
+        return FORMAT_METAFILE;
+    case CF_OWNERDISPLAY:
+        return FORMAT_PRIVATE;
+    }
+    return FORMAT_MEMORY;
+}
+
+static BOOLEAN is_dummy(HANDLE h)
+{
+    return (ULONG_PTR)h - 1 <= 3;
 }
 
 static CLIP_FORMAT *find_format(UINT format)
 {
-    for (ULONG i = 0; i < g_format_count; i++)
+    for (ULONG i = 0; format && i < g_format_count; i++)
         if (g_formats[i].Format == format)
             return &g_formats[i];
     return nullptr;
 }
 
+/* UT_FreeCBFormat. mime makes no server metafiles, so a metafile format holds nothing of the clipboard's. */
 static void free_format(CLIP_FORMAT *f)
 {
-    W32Free(f->Data);
+    HANDLE h = f->Data;
     f->Data = nullptr;
-    f->Size = 0;
-    if (f->Gdi && f->Handle) {
-        GDI_OBJECT *o = GdiLookup(f->Handle, 0);
-        if (o && !(o->Flags & (GDI_FLAG_STOCK | GDI_FLAG_SYSTEM)))
-            GdiDeleteObject(o);
+    if (!h)
+        return;
+    switch (format_type(f->Format)) {
+    case FORMAT_PRIVATE:
+        if (f->Global)
+            clipdata_destroy(h);
+        break;
+    case FORMAT_MEMORY:
+        if (h != DUMMY_TEXT && h != DUMMY_DIB)
+            clipdata_destroy(h);
+        break;
+    case FORMAT_GDI:
+        if (h != DUMMY_DIB) {
+            GDI_OBJECT *o = GdiLookup(h, 0);
+            if (o && !(o->Flags & (GDI_FLAG_STOCK | GDI_FLAG_SYSTEM)))
+                GdiDeleteObject(o);
+        }
+        break;
     }
-    f->Handle = nullptr;
 }
 
 static void empty_formats(void)
@@ -80,58 +159,104 @@ static BOOLEAN caller_has_open(W32THREAD *t)
     return t && g_open_thread == t;
 }
 
-static void notify_listeners(void)
+/* InternalSetClipboardData, less its check that the clipboard is open. a change counts in the sequence number unless
+ * the owner is rendering. */
+static BOOL set_format(UINT format, HANDLE data, BOOL global, BOOL change)
 {
+    if (!format) {
+        W32SetLastError(ERROR_CLIPBOARD_NOT_OPEN);
+        return FALSE;
+    }
+    CLIP_FORMAT *f = find_format(format);
+    if (f) {
+        free_format(f);
+    } else if (g_format_count < MAX_CLIP_FORMATS) {
+        f = &g_formats[g_format_count++];
+        memset(f, 0, sizeof(*f));
+        f->Format = format;
+    } else {
+        W32SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    f->Data = data;
+    f->Global = global;
+    f->HostKind = 0;
+    if (change) {
+        g_changed = TRUE;
+        if (!g_rendering)
+            g_sequence++;
+    }
+    return TRUE;
+}
+
+static void make_public(HANDLE h)
+{
+    GDI_OBJECT *o = GdiLookup(h, 0);
+    if (o)
+        o->OwnerPid = 0;
+}
+
+/*
+ * MungeClipData: the formats the system derives from the ones a program set, in windows' order. the locale and the
+ * other text formats, the other metafile format, then the other image formats. the screen has no palette, so no
+ * CF_PALETTE is made.
+ */
+static void synthesize_formats(void)
+{
+    BOOLEAN text = find_format(CF_TEXT) != nullptr, oem = find_format(CF_OEMTEXT) != nullptr,
+            unicode = find_format(CF_UNICODETEXT) != nullptr;
+    if (text || oem || unicode) {
+        if (!find_format(CF_LOCALE)) {
+            DWORD lcid = W32GetThread() ? LOWORD((ULONG_PTR)KeyboardCurrentLayout()) : 0;
+            if (!lcid)
+                lcid = 0x0409;
+            HANDLE h = clipdata_create(&lcid, sizeof(lcid), FALSE);
+            if (h && !set_format(CF_LOCALE, h, FALSE, TRUE))
+                clipdata_destroy(h);
+        }
+        if (!text)
+            set_format(CF_TEXT, DUMMY_TEXT, FALSE, TRUE);
+        if (!oem)
+            set_format(CF_OEMTEXT, DUMMY_TEXT, FALSE, TRUE);
+        if (!unicode)
+            set_format(CF_UNICODETEXT, DUMMY_TEXT, FALSE, TRUE);
+    }
+    CLIP_FORMAT *m;
+    if (!find_format(CF_METAFILEPICT) && (m = find_format(CF_ENHMETAFILE)))
+        set_format(CF_METAFILEPICT, m->Data ? DUMMY_METACLONE : DUMMY_METARENDER, FALSE, TRUE);
+    else if (!find_format(CF_ENHMETAFILE) && (m = find_format(CF_METAFILEPICT)))
+        set_format(CF_ENHMETAFILE, m->Data ? DUMMY_METACLONE : DUMMY_METARENDER, FALSE, TRUE);
+    BOOLEAN bitmap = find_format(CF_BITMAP) != nullptr, dib = find_format(CF_DIB) != nullptr,
+            v5 = find_format(CF_DIBV5) != nullptr;
+    if (!bitmap) {
+        if (!dib && !v5)
+            return;
+        set_format(CF_BITMAP, DUMMY_DIB, FALSE, TRUE);
+    }
+    if (!dib)
+        set_format(CF_DIB, DUMMY_DIB, FALSE, TRUE);
+    if (!v5)
+        set_format(CF_DIBV5, DUMMY_DIB, FALSE, TRUE);
+}
+
+/* xxxDrawClipboard: the viewer is told, the listeners get the count of formats. */
+static void draw_clipboard(BOOLEAN posted)
+{
+    g_changed = FALSE;
+    WND *v = g_viewer ? WndLookup(g_viewer) : nullptr;
+    if (!v)
+        g_viewer = nullptr;
+    else if (posted)
+        QueuePost(v->Thread, g_viewer, WM_DRAWCLIPBOARD, (WPARAM)g_owner, 0);
+    else
+        MsgSendEvent(v, WM_DRAWCLIPBOARD, (WPARAM)g_owner, 0);
     for (ULONG i = 0; i < MAX_LISTENERS; i++) {
         WND *w = g_listeners[i] ? WndLookup(g_listeners[i]) : nullptr;
         if (!w) {
             g_listeners[i] = nullptr;
             continue;
         }
-        QueuePost(w->Thread, g_listeners[i], WM_CLIPBOARDUPDATE, 0, 0);
-    }
-    WND *v = g_viewer ? WndLookup(g_viewer) : nullptr;
-    if (v)
-        MsgSendKernel(v, WM_DRAWCLIPBOARD, (WPARAM)g_owner, 0, MIME_LPARAM_VALUE, 0);
-    else
-        g_viewer = nullptr;
-}
-
-static void add_synthesized(UINT format)
-{
-    if (find_format(format) || g_format_count >= MAX_CLIP_FORMATS)
-        return;
-    CLIP_FORMAT *f = &g_formats[g_format_count++];
-    memset(f, 0, sizeof(*f));
-    f->Format = format;
-    f->Synthesized = TRUE;
-}
-
-/*
- * formats the system derives from the ones a program set, in windows' order: the locale and the other text
- * formats, then the other image formats. user32 converts the data when asked.
- */
-static void synthesize_formats(void)
-{
-    if (find_format(CF_TEXT) || find_format(CF_OEMTEXT) || find_format(CF_UNICODETEXT)) {
-        if (!find_format(CF_LOCALE) && g_format_count < MAX_CLIP_FORMATS) {
-            CLIP_FORMAT *f = &g_formats[g_format_count++];
-            memset(f, 0, sizeof(*f));
-            f->Format = CF_LOCALE;
-            f->Data = W32Alloc(sizeof(DWORD));
-            if (f->Data) {
-                *(DWORD *)f->Data = 0x0409; /* en-US, the session locale. */
-                f->Size = sizeof(DWORD);
-            }
-        }
-        add_synthesized(CF_TEXT);
-        add_synthesized(CF_OEMTEXT);
-        add_synthesized(CF_UNICODETEXT);
-    }
-    if (find_format(CF_BITMAP) || find_format(CF_DIB) || find_format(CF_DIBV5)) {
-        add_synthesized(CF_BITMAP);
-        add_synthesized(CF_DIB);
-        add_synthesized(CF_DIBV5);
+        QueuePost(w->Thread, g_listeners[i], WM_CLIPBOARDUPDATE, g_format_count, 0);
     }
 }
 
@@ -148,7 +273,7 @@ static BOOLEAN host_page(void)
     return g_host_page != nullptr;
 }
 
-static void render_format(CLIP_FORMAT *f);
+static HANDLE render(UINT format);
 
 static void register_formats(void)
 {
@@ -196,8 +321,8 @@ ULONG ClipboardKindOfFormat(UINT format)
 /* a format a program stored, not one the system derives or the host owns. */
 static CLIP_FORMAT *own_format(UINT format)
 {
-    CLIP_FORMAT *f = format ? find_format(format) : nullptr;
-    return f && !f->Synthesized && !f->HostKind ? f : nullptr;
+    CLIP_FORMAT *f = find_format(format);
+    return f && !is_dummy(f->Data) && !f->HostKind ? f : nullptr;
 }
 
 static ULONG offerable_kinds(void)
@@ -292,31 +417,32 @@ static PUCHAR gather(ULONG kind, SIZE_T *size)
         CLIP_FORMAT *f = own_format(id);
         if (!f)
             continue;
-        if (f->Delayed) {
-            render_format(f);
+        if (!f->Data) {
+            render(id);
             f = own_format(id);
-            if (!f || f->Delayed)
+            if (!f || !f->Data)
                 continue;
         }
-        if (f->Gdi) {
-            PUCHAR dib = bitmap_to_dib(f->Handle, size);
+        if (format_type(id) == FORMAT_GDI) {
+            PUCHAR dib = bitmap_to_dib(f->Data, size);
             if (dib)
                 return dib;
             continue;
         }
-        if (!f->Data)
+        CLIP_DATA *cd = clipdata_of(f->Data);
+        if (!cd)
             continue;
         if (kind != MIME_CLIP_TEXT) {
-            PUCHAR copy = W32Alloc(f->Size ? f->Size : 1);
+            PUCHAR copy = W32Alloc(cd->Size ? cd->Size : 1);
             if (copy)
-                memcpy(copy, f->Data, f->Size);
-            *size = f->Size;
+                memcpy(copy, cd->Bytes, cd->Size);
+            *size = cd->Size;
             return copy;
         }
         SIZE_T chars = 0;
         if (id == CF_UNICODETEXT) {
-            const WCHAR *w = (const WCHAR *)f->Data;
-            SIZE_T max = f->Size / sizeof(WCHAR);
+            const WCHAR *w = (const WCHAR *)cd->Bytes;
+            SIZE_T max = cd->Size / sizeof(WCHAR);
             while (chars < max && w[chars])
                 chars++;
             PUCHAR copy = W32Alloc(chars * sizeof(WCHAR) + 2);
@@ -326,13 +452,13 @@ static PUCHAR gather(ULONG kind, SIZE_T *size)
             return copy;
         }
         /* ansi and oem text are widened as latin 1, which covers ascii. */
-        while (chars < f->Size && f->Data[chars])
+        while (chars < cd->Size && cd->Bytes[chars])
             chars++;
         PWCHAR wide = W32Alloc(chars * sizeof(WCHAR) + 2);
         if (!wide)
             return nullptr;
         for (SIZE_T k = 0; k < chars; k++)
-            wide[k] = f->Data[k];
+            wide[k] = cd->Bytes[k];
         *size = chars * sizeof(WCHAR);
         return (PUCHAR)wide;
     }
@@ -445,7 +571,6 @@ static void offer_to_host(void)
 /* leaves the format empty when the host has no data. */
 static void fetch_host(CLIP_FORMAT *f)
 {
-    f->Delayed = FALSE;
     if (!host_page())
         return;
     ULONG64 pa = (ULONG64)MmGetPhysicalAddress(g_host_page).QuadPart;
@@ -483,9 +608,12 @@ static void fetch_host(CLIP_FORMAT *f)
         memcpy(data + offset, g_host_page, (SIZE_T)n);
         offset += n;
     }
-    f->Data = data;
     /* text carries its terminator, which the host leaves out. */
-    f->Size = (SIZE_T)total + (f->HostKind == MIME_CLIP_TEXT ? sizeof(WCHAR) : 0);
+    if (f->HostKind == MIME_CLIP_TEXT)
+        *(PWCHAR)(data + total) = 0;
+    f->Data = clipdata_create(data, (ULONG)total + (f->HostKind == MIME_CLIP_TEXT ? sizeof(WCHAR) : 0), FALSE);
+    f->Global = f->Data != nullptr;
+    W32Free(data);
 }
 
 static void add_host_format(UINT format, ULONG kind)
@@ -495,7 +623,6 @@ static void add_host_format(UINT format, ULONG kind)
     CLIP_FORMAT *f = &g_formats[g_format_count++];
     memset(f, 0, sizeof(*f));
     f->Format = format;
-    f->Delayed = TRUE;
     f->HostKind = kind;
 }
 
@@ -530,16 +657,7 @@ static void pull_from_host(void)
     /* the host no longer holds what the guest offered. */
     g_offer_sequence = g_sequence;
     /* posted rather than sent: this runs on the input thread. */
-    for (ULONG i = 0; i < MAX_LISTENERS; i++) {
-        WND *w = g_listeners[i] ? WndLookup(g_listeners[i]) : nullptr;
-        if (w)
-            QueuePost(w->Thread, g_listeners[i], WM_CLIPBOARDUPDATE, 0, 0);
-        else
-            g_listeners[i] = nullptr;
-    }
-    WND *v = g_viewer ? WndLookup(g_viewer) : nullptr;
-    if (v)
-        QueuePost(v->Thread, g_viewer, WM_DRAWCLIPBOARD, 0, 0);
+    draw_clipboard(TRUE);
 }
 
 void ClipboardHostChanged(ULONG mask, ULONG generation)
@@ -552,38 +670,271 @@ void ClipboardHostChanged(ULONG mask, ULONG generation)
         pull_from_host();
 }
 
+/* ------------------------------------------------------------------ reading */
+
+static void fetch_host(CLIP_FORMAT *f);
+
+/* xxxGetRenderData: the owner sets the data in WM_RENDERFORMAT, which is no change of the contents. */
+static HANDLE render(UINT format)
+{
+    CLIP_FORMAT *f = find_format(format);
+    if (f && f->HostKind) {
+        if (!f->Data)
+            fetch_host(f);
+    } else {
+        WND *owner = g_owner ? WndLookup(g_owner) : nullptr;
+        if (owner) {
+            BOOLEAN rendering = g_rendering, changed = g_changed;
+            g_rendering = TRUE;
+            UserReference(&owner->Header);
+            MsgSendKernel(owner, WM_RENDERFORMAT, format, 0, MIME_LPARAM_VALUE, 0);
+            UserDereference(&owner->Header);
+            g_rendering = rendering;
+            g_changed = changed;
+        }
+    }
+    f = find_format(format);
+    return f ? f->Data : nullptr;
+}
+
+static HANDLE get_data(UINT format, GETCLIPBDATA *d);
+
+/* xxxGetDummyText: the stored text user32 converts, of the unicode format first, with the locale it was set in. */
+static HANDLE dummy_text(UINT format, GETCLIPBDATA *d)
+{
+    UINT first, second;
+    switch (format) {
+    case CF_TEXT:
+        first = CF_UNICODETEXT, second = CF_OEMTEXT;
+        break;
+    case CF_OEMTEXT:
+        first = CF_UNICODETEXT, second = CF_TEXT;
+        break;
+    case CF_UNICODETEXT:
+        first = CF_TEXT, second = CF_OEMTEXT;
+        break;
+    default:
+        return nullptr;
+    }
+    CLIP_FORMAT *f = find_format(first);
+    if (!f)
+        return nullptr;
+    UINT source = first;
+    if (f->Data == DUMMY_TEXT) {
+        CLIP_FORMAT *s = find_format(second);
+        if (!s || s->Data == DUMMY_TEXT)
+            return nullptr;
+        source = second;
+    }
+    if (!get_data(source, d) || !(f = find_format(source)))
+        return nullptr;
+    d->uFmtRet = f->Format;
+    CLIP_FORMAT *locale = find_format(CF_LOCALE);
+    d->hLocale = locale ? locale->Data : nullptr;
+    return f->Data;
+}
+
+static HANDLE stored(UINT format, GETCLIPBDATA *d)
+{
+    CLIP_FORMAT *f = find_format(format);
+    return f && f->Data != DUMMY_DIB ? get_data(format, d) : nullptr;
+}
+
+/* a converted image takes the place of its dummy, or is dropped when the format went meanwhile. */
+static BOOLEAN keep_converted(UINT format, HANDLE h, GETCLIPBDATA *d)
+{
+    CLIP_FORMAT *f = find_format(format);
+    if (!f)
+        return FALSE;
+    free_format(f);
+    f->Data = h;
+    d->uFmtRet = format;
+    return TRUE;
+}
+
+/* xxxGetDummyBitmap: user32 makes the bitmap of a version 5 dib, the kernel the one of a plain dib. */
+static HANDLE dummy_bitmap(GETCLIPBDATA *d)
+{
+    HANDLE h = stored(CF_DIBV5, d);
+    if (h) {
+        d->uFmtRet = CF_DIBV5;
+        d->hLocale = nullptr;
+        return h;
+    }
+    CLIP_DATA *dib = clipdata_of(stored(CF_DIB, d));
+    HBITMAP bitmap = dib ? GdiBitmapFromPackedDib(dib->Bytes, dib->Size) : nullptr;
+    if (!bitmap)
+        return nullptr;
+    if (!keep_converted(CF_BITMAP, bitmap, d)) {
+        GDI_OBJECT *o = GdiLookup(bitmap, 0);
+        if (o)
+            GdiDeleteObject(o);
+        return nullptr;
+    }
+    make_public(bitmap);
+    return bitmap;
+}
+
+/* xxxGetDummyDib: user32 converts a version 5 dib, the kernel reads the bits of a bitmap. */
+static HANDLE dummy_dib(GETCLIPBDATA *d)
+{
+    HANDLE h = stored(CF_DIBV5, d);
+    if (h) {
+        d->uFmtRet = CF_DIBV5;
+        d->hLocale = nullptr;
+        return h;
+    }
+    HANDLE bitmap = stored(CF_BITMAP, d);
+    SIZE_T size = 0;
+    PUCHAR dib = bitmap ? GdiPackedDibFromBitmap(bitmap, &size) : nullptr;
+    h = dib ? clipdata_create(dib, (ULONG)size, FALSE) : nullptr;
+    W32Free(dib);
+    if (h && !keep_converted(CF_DIB, h, d)) {
+        clipdata_destroy(h);
+        h = nullptr;
+    }
+    return h;
+}
+
+/* SizeOfDibColorTable. */
+static ULONG dib_table_size(const BITMAPINFOHEADER *h)
+{
+    switch (h->biCompression) {
+    case BI_BITFIELDS:
+        return h->biBitCount == 16 || h->biBitCount == 32 ? 12 : 0;
+    case BI_RLE8:
+        return 1024;
+    case BI_RLE4:
+        return 64;
+    case BI_RGB:
+        if (h->biClrUsed)
+            return 4 * h->biClrUsed;
+        return h->biBitCount <= 8 ? 4u << h->biBitCount : 0;
+    }
+    return 0;
+}
+
+/* DIBtoDIBV5: the header grows to 124 bytes in srgb, the masks or the table and the bits follow it. */
+static PUCHAR dib_to_v5(const UCHAR *dib, SIZE_T size, ULONG *out_size)
+{
+    if (size < sizeof(BITMAPINFOHEADER))
+        return nullptr;
+    const BITMAPINFOHEADER *h = (const BITMAPINFOHEADER *)dib;
+    if (h->biSize != sizeof(BITMAPINFOHEADER))
+        return nullptr;
+    ULONG64 bits = (ULONG64)(ULONG)h->biWidth * h->biBitCount;
+    ULONG height = h->biHeight < 0 ? (ULONG)-h->biHeight : (ULONG)h->biHeight;
+    ULONG64 image = bits > 0xFFFFFFFF ? ~0ull : (ULONG64)height * ((((ULONG)bits + 31) >> 3) & ~3u);
+    ULONG table = dib_table_size(h);
+    if (image > 0xFFFFFFFF || size < sizeof(*h) + table + image)
+        return nullptr;
+    ULONG total = 124 + table + (ULONG)image;
+    PUCHAR v5 = W32Alloc(total);
+    if (!v5)
+        return nullptr;
+    memset(v5, 0, 124);
+    memcpy(v5, dib, sizeof(*h));
+    *(PULONG)v5 = 124;
+    *(PULONG)(v5 + 56) = 0x73524742; /* LCS_sRGB. */
+    *(PULONG)(v5 + 108) = 4;         /* LCS_GM_IMAGES. */
+    if (h->biCompression == BI_BITFIELDS && (h->biBitCount == 16 || h->biBitCount == 32))
+        memcpy(v5 + 40, dib + sizeof(*h), 12);
+    memcpy(v5 + 124, dib + sizeof(*h), table + (SIZE_T)image);
+    *out_size = total;
+    return v5;
+}
+
+/* xxxGetDummyDibV5: the kernel converts a plain dib, or the bits of a bitmap. */
+static HANDLE dummy_dibv5(GETCLIPBDATA *d)
+{
+    PUCHAR v5 = nullptr;
+    ULONG size = 0;
+    CLIP_DATA *dib = clipdata_of(stored(CF_DIB, d));
+    if (dib)
+        v5 = dib_to_v5(dib->Bytes, dib->Size, &size);
+    if (!v5) {
+        HANDLE bitmap = stored(CF_BITMAP, d);
+        SIZE_T n = 0;
+        PUCHAR plain = bitmap ? GdiPackedDibFromBitmap(bitmap, &n) : nullptr;
+        if (plain) {
+            v5 = dib_to_v5(plain, n, &size);
+            W32Free(plain);
+        }
+    }
+    HANDLE h = v5 ? clipdata_create(v5, size, FALSE) : nullptr;
+    W32Free(v5);
+    if (h && !keep_converted(CF_DIBV5, h, d)) {
+        clipdata_destroy(h);
+        h = nullptr;
+    }
+    return h;
+}
+
+/* xxxGetClipboardData. d->uFmtRet comes in as the asked format and leaves as the one of the data. */
+static HANDLE get_data(UINT format, GETCLIPBDATA *d)
+{
+    CLIP_FORMAT *f = find_format(format);
+    if (!f) {
+        W32SetLastError(ERROR_NOT_FOUND);
+        return nullptr;
+    }
+    if (f->Data == DUMMY_METARENDER || f->Data == DUMMY_METACLONE) {
+        format = format == CF_ENHMETAFILE ? CF_METAFILEPICT : format == CF_METAFILEPICT ? CF_ENHMETAFILE : format;
+        if (!(f = find_format(format)))
+            return nullptr;
+    }
+    HANDLE h = f->Data;
+    if (!h || h == DUMMY_METARENDER) {
+        h = render(format);
+    } else if (h == DUMMY_DIB) {
+        h = format == CF_BITMAP ? dummy_bitmap(d) : format == CF_DIB ? dummy_dib(d) : format == CF_DIBV5 ? dummy_dibv5(d) : nullptr;
+    } else if (h == DUMMY_TEXT) {
+        h = dummy_text(format, d);
+    } else {
+        d->fGlobalHandle = f->Global;
+        return h;
+    }
+    if (!(f = find_format(format)))
+        return nullptr;
+    d->fGlobalHandle = f->Global;
+    return h;
+}
+
 /* ------------------------------------------------------------------ cleanup */
 
 /*
- * the owner gets WM_RENDERALLFORMATS before WM_DESTROY. whatever it leaves unrendered is dropped, which counts as
- * a change.
+ * xxxDisownClipboard: the owner gets WM_RENDERALLFORMATS before WM_DESTROY and opens the clipboard to set what it
+ * renders. the formats it leaves delayed go, as does a derived text whose source went, which counts as a change.
  */
 void ClipboardDisown(WND *w)
 {
     HWND h = WndHandle(w);
     if (g_owner != h)
         return;
-    BOOLEAN delayed = FALSE;
-    for (ULONG i = 0; i < g_format_count; i++)
-        if (g_formats[i].Delayed && !g_formats[i].HostKind)
-            delayed = TRUE;
-    if (!delayed)
-        return;
-    g_rendering = TRUE;
     MsgSendKernel(w, WM_RENDERALLFORMATS, 0, 0, MIME_LPARAM_VALUE, 0);
-    g_rendering = FALSE;
     ULONG kept = 0;
+    BOOLEAN text = FALSE;
     for (ULONG i = 0; i < g_format_count; i++) {
-        if (g_formats[i].Delayed && !g_formats[i].HostKind)
+        CLIP_FORMAT *f = &g_formats[i];
+        if (!f->Data || (f->Data == DUMMY_TEXT && !text))
             continue;
-        g_formats[kept++] = g_formats[i];
+        if (f->Data != DUMMY_TEXT && (f->Format == CF_TEXT || f->Format == CF_OEMTEXT || f->Format == CF_UNICODETEXT))
+            text = TRUE;
+        g_formats[kept++] = *f;
+    }
+    if (g_owner == h) {
+        g_owner = nullptr;
+        g_owner_thread = nullptr;
     }
     if (kept != g_format_count) {
-        g_format_count = kept;
+        g_changed = TRUE;
         g_sequence++;
+    }
+    g_format_count = kept;
+    if (g_changed) {
+        draw_clipboard(FALSE);
         synthesize_formats();
         offer_to_host();
-        notify_listeners();
     }
 }
 
@@ -595,7 +946,7 @@ void ClipboardWindowDestroyed(WND *w)
     if (g_owner == h) {
         ULONG kept = 0;
         for (ULONG i = 0; i < g_format_count; i++) {
-            if (g_formats[i].Delayed)
+            if (!g_formats[i].Data && !g_formats[i].HostKind)
                 continue;
             g_formats[kept++] = g_formats[i];
         }
@@ -631,48 +982,53 @@ void ClipboardThreadDestroyed(W32THREAD *t)
 
 /* ------------------------------------------------------------------ services */
 
-BOOL NTAPI NtUserOpenClipboard(HWND owner, ULONG reserved)
+/* *empty_client tells user32 to forget the handles it made for formats of another process. */
+BOOL NTAPI NtUserOpenClipboard(HWND owner, BOOL *empty_client)
 {
     UserEnter();
     W32THREAD *t = W32GetThread();
     WND *w = owner ? WndLookup(owner) : nullptr;
-    BOOL ok = FALSE;
+    BOOL ok = FALSE, empty = FALSE;
     ULONG error = 0;
-    if (owner && !w)
+    if (owner && !w) {
         error = ERROR_INVALID_WINDOW_HANDLE;
-    else if (g_open_thread && g_open_thread != t)
+    } else if (!t) {
         error = ERROR_ACCESS_DENIED;
-    else if (t) {
+    } else if (g_open_thread == t && g_open_window == owner) {
+        ok = TRUE;
+    } else if (g_open_thread) {
+        error = ERROR_ACCESS_DENIED;
+    } else {
         g_open_thread = t;
         g_open_window = owner;
-        g_changed = FALSE;
+        WND *o = g_owner ? WndLookup(g_owner) : nullptr;
+        empty = !o || !o->Thread || o->Thread->Process != t->Process;
         ok = TRUE;
     }
     UserLeave();
+    if (empty_client && !NT_SUCCESS(MimeCopyToUser(empty_client, &empty, sizeof(empty))))
+        ok = FALSE;
     if (error)
         W32SetLastError(error);
-    (void)reserved;
     return ok;
 }
 
+/* xxxCloseClipboard: a change is completed with the derived formats, and the viewers and the host are told. */
 BOOL NTAPI NtUserCloseClipboard(void)
 {
     UserEnter();
     W32THREAD *t = W32GetThread();
     BOOL ok = caller_has_open(t);
-    BOOLEAN changed = FALSE;
     if (ok) {
+        if (g_changed)
+            synthesize_formats();
         g_open_thread = nullptr;
         g_open_window = nullptr;
-        changed = g_changed;
-        g_changed = FALSE;
-        if (changed) {
+        if (g_changed) {
             /* contents written after the host change are newer than it. */
             g_host_pending = FALSE;
-            synthesize_formats();
-            g_sequence++;
             offer_to_host();
-            notify_listeners();
+            draw_clipboard(FALSE);
         } else if (g_host_pending) {
             g_host_pending = FALSE;
             pull_from_host();
@@ -702,6 +1058,7 @@ BOOL NTAPI NtUserEmptyClipboard(void)
         g_owner = g_open_window;
         g_owner_thread = g_open_window ? t : nullptr;
         g_changed = TRUE;
+        g_rendering = FALSE;
         g_sequence++;
     }
     UserLeave();
@@ -710,154 +1067,83 @@ BOOL NTAPI NtUserEmptyClipboard(void)
     return ok;
 }
 
-HANDLE NTAPI NtUserSetClipboardData(UINT format, HANDLE handle, MIME_CLIPBOARD_DATA *user_data)
+/*
+ * the handle is a clipboard data object when data->fGlobalHandle says so, a gdi handle for the gdi formats, any value
+ * for a private format, or null for delayed rendering. the clipboard must be open, by any thread: the owner renders a
+ * delayed format while the reader has it open.
+ */
+BOOL NTAPI NtUserSetClipboardData(UINT format, HANDLE handle, const SETCLIPBDATA *data)
 {
     if (W32UiLimited(W32_UILIMIT_WRITECLIPBOARD)) {
         W32SetLastError(ERROR_ACCESS_DENIED);
-        return nullptr;
+        return FALSE;
     }
-    MIME_CLIPBOARD_DATA d = {nullptr, 0, 0, FALSE};
-    if (user_data && !NT_SUCCESS(MimeCopyFromUser(&d, user_data, sizeof(d)))) {
+    SETCLIPBDATA d;
+    if (!data || !NT_SUCCESS(MimeCopyFromUser(&d, data, sizeof(d)))) {
         W32SetLastError(ERROR_NOACCESS);
-        return nullptr;
-    }
-    if (!format || (d.Data && d.Size > 256 * 1024 * 1024)) {
-        W32SetLastError(ERROR_INVALID_PARAMETER);
-        return nullptr;
-    }
-    PUCHAR copy = nullptr;
-    if (d.Data) {
-        copy = W32Alloc(d.Size);
-        if (!copy) {
-            W32SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-            return nullptr;
-        }
-        if (d.Size && !NT_SUCCESS(MimeCopyFromUser(copy, d.Data, d.Size))) {
-            W32Free(copy);
-            W32SetLastError(ERROR_NOACCESS);
-            return nullptr;
-        }
+        return FALSE;
     }
     UserEnter();
-    W32THREAD *t = W32GetThread();
-    HANDLE result = nullptr;
-    /* the owner may render a delayed format without opening the clipboard. */
-    BOOLEAN allowed = caller_has_open(t) || (g_rendering && g_owner_thread == t);
-    if (allowed) {
-        CLIP_FORMAT *f = find_format(format);
-        if (!f && g_format_count < MAX_CLIP_FORMATS) {
-            f = &g_formats[g_format_count++];
-            memset(f, 0, sizeof(*f));
-            f->Format = format;
-        }
-        if (f) {
-            free_format(f);
-            f->Synthesized = FALSE;
-            f->HostKind = 0;
-            f->Gdi = is_gdi_format(format) && !d.Data;
-            f->Delayed = !d.Data && !handle;
-            f->Handle = f->Gdi ? handle : nullptr;
-            f->Data = copy;
-            f->Size = d.Data ? d.Size : 0;
-            copy = nullptr;
-            if (f->Gdi && handle) {
-                /* the clipboard now owns the gdi object, beyond the life of the process. */
-                GDI_OBJECT *o = GdiLookup(handle, 0);
-                if (o)
-                    o->OwnerPid = 0;
-            }
-            g_changed = TRUE;
-            if (!g_rendering)
-                g_sequence++;
-            result = handle ? handle : (HANDLE)(ULONG_PTR)(d.Data ? 1 : 0);
-        }
+    BOOL ok = FALSE;
+    if (is_dummy(handle)) {
+        W32SetLastError(ERROR_INVALID_PARAMETER);
+    } else if (!g_open_thread && !g_rendering) {
+        W32SetLastError(ERROR_CLIPBOARD_NOT_OPEN);
+    } else {
+        ok = set_format(format, handle, d.fGlobalHandle != 0, d.fIncSerialNumber != 0);
+        if (ok && handle && (format == CF_BITMAP || format == CF_PALETTE))
+            make_public(handle);
     }
     UserLeave();
-    W32Free(copy);
-    if (!allowed)
-        W32SetLastError(ERROR_CLIPBOARD_NOT_OPEN);
-    else if (!result && (d.Data || handle))
-        W32SetLastError(ERROR_NOT_ENOUGH_MEMORY);
-    return result;
+    return ok;
 }
 
-/* returns with the lock held. */
-static void render_format(CLIP_FORMAT *f)
+HANDLE NTAPI NtUserGetClipboardData(UINT format, GETCLIPBDATA *user_data)
 {
-    if (f->HostKind) {
-        fetch_host(f);
-        return;
-    }
-    WND *owner = g_owner ? WndLookup(g_owner) : nullptr;
-    if (!owner)
-        return;
-    g_rendering = TRUE;
-    MsgSendKernel(owner, WM_RENDERFORMAT, f->Format, 0, MIME_LPARAM_VALUE, 0);
-    g_rendering = FALSE;
-}
-
-HANDLE NTAPI NtUserGetClipboardData(UINT format, MIME_CLIPBOARD_DATA *user_data)
-{
+    W32SetLastError(0);
     if (W32UiLimited(W32_UILIMIT_READCLIPBOARD)) {
         W32SetLastError(ERROR_ACCESS_DENIED);
         return nullptr;
     }
-    MIME_CLIPBOARD_DATA d;
-    if (!user_data || !NT_SUCCESS(MimeCopyFromUser(&d, user_data, sizeof(d)))) {
-        W32SetLastError(ERROR_NOACCESS);
-        return nullptr;
-    }
     UserEnter();
-    W32THREAD *t = W32GetThread();
-    HANDLE result = nullptr;
-    PUCHAR copy = nullptr;
-    SIZE_T size = 0;
-    ULONG error = 0;
-    if (!caller_has_open(t)) {
-        error = ERROR_CLIPBOARD_NOT_OPEN;
-    } else {
-        CLIP_FORMAT *f = find_format(format);
-        if (f && f->Delayed) {
-            render_format(f);
-            f = find_format(format);
-        }
-        if (!f || f->Delayed || f->Synthesized) {
-            /* missing. user32 converts synthesized formats from a stored text format. */
-        } else if (f->Gdi) {
-            result = f->Handle;
-            d.Gdi = TRUE;
-            d.Size = 0;
-        } else {
-            size = f->Size;
-            SIZE_T n = d.Data ? (d.Size < size ? d.Size : size) : 0;
-            if (n) {
-                copy = W32Alloc(n);
-                if (copy)
-                    memcpy(copy, f->Data, n);
-            }
-            d.Gdi = FALSE;
-            d.Size = size;
-            result = (HANDLE)1;
-            if (n && !copy) {
-                result = nullptr;
-                error = ERROR_NOT_ENOUGH_MEMORY;
-            }
-        }
-        d.Sequence = g_sequence;
-    }
+    GETCLIPBDATA d = {format, FALSE, nullptr};
+    HANDLE h = nullptr;
+    if (!caller_has_open(W32GetThread()))
+        W32SetLastError(ERROR_CLIPBOARD_NOT_OPEN);
+    else
+        h = get_data(format, &d);
     UserLeave();
-    if (result && copy && !NT_SUCCESS(MimeCopyToUser(d.Data, copy, d.Size < size ? d.Size : size))) {
-        result = nullptr;
-        error = ERROR_NOACCESS;
+    if (h && !NT_SUCCESS(MimeCopyToUser(user_data, &d, sizeof(d)))) {
+        W32SetLastError(ERROR_NOACCESS);
+        h = nullptr;
     }
-    W32Free(copy);
-    if (result && !NT_SUCCESS(MimeCopyToUser(user_data, &d, sizeof(d)))) {
-        result = nullptr;
-        error = ERROR_NOACCESS;
-    }
-    if (error)
-        W32SetLastError(error);
-    return result;
+    return h;
+}
+
+HANDLE NTAPI NtUserConvertMemHandle(const void *data, UINT size)
+{
+    UserEnter();
+    HANDLE h = clipdata_create(data, size, TRUE);
+    UserLeave();
+    return h;
+}
+
+/* the size goes to *needed, the bytes to data when it has room for them all. */
+NTSTATUS NTAPI NtUserCreateLocalMemHandle(HANDLE handle, PVOID data, UINT size, UINT *needed)
+{
+    UserEnter();
+    CLIP_DATA *cd = clipdata_of(handle);
+    NTSTATUS status = STATUS_SUCCESS;
+    if (!cd)
+        status = STATUS_INVALID_HANDLE;
+    else if (needed && !NT_SUCCESS(MimeCopyToUser(needed, &cd->Size, sizeof(UINT))))
+        status = STATUS_ACCESS_VIOLATION;
+    else if (!data || size < cd->Size)
+        status = STATUS_BUFFER_TOO_SMALL;
+    else if (!NT_SUCCESS(MimeCopyToUser(data, cd->Bytes, cd->Size)))
+        status = STATUS_ACCESS_VIOLATION;
+    UserLeave();
+    return status;
 }
 
 BOOL NTAPI NtUserIsClipboardFormatAvailable(UINT format)

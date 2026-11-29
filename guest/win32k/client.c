@@ -50,6 +50,7 @@ enum {
     FI_INLPWINDOWPOS = 17,
     FI_INOUTLPPOINT5 = 18,
     FI_INOUTLPSCROLLINFO = 19,
+    FI_INDESTROYCLIPBRD = 25,
     FI_INOUTLPRECT = 20,
     FI_INOUTNCCALCSIZE = 21,
     FI_INOUTLPWINDOWPOS = 22,
@@ -103,6 +104,7 @@ enum {
     SFN_OUTLBOXSTRING = 32,
     SFN_OUTDWORDINDWORD = 34,
     SFN_INOUTNEXTMENU = 35,
+    SFN_INDESTROYCLIPBRD = 39,
     SFN_DWORD2 = 43,
     SFN_DWORD3 = 44,
     SFN_GETDBCSTEXTLENGTHS = 46,
@@ -939,6 +941,7 @@ static LRESULT call_message(WND *w, ULONG64 xparam, ULONG64 xpfn, BOOLEAN ansi, 
     case SFN_DWORD6:
     case SFN_EMPTY:
     case SFN_NCDESTROY:
+    case SFN_INDESTROYCLIPBRD:
     case SFN_INWPARAMDBCSCHAR:
     case SFN_INWPARAMCHAR: {
         if (!value && lparam)
@@ -949,7 +952,11 @@ static LRESULT call_message(WND *w, ULONG64 xparam, ULONG64 xpfn, BOOLEAN ansi, 
         m.Lparam = value ? lparam : 0;
         m.Xparam = xparam;
         m.Xpfn = xpfn;
-        ULONG index = fn == SFN_NCDESTROY ? FI_NCDESTROY : fn == SFN_EMPTY ? FI_EMPTY : FI_DWORD;
+        /* __fnINDESTROYCLIPBRD has user32 forget its handles of the clipboard after the procedure. */
+        ULONG index = fn == SFN_NCDESTROY         ? FI_NCDESTROY
+                      : fn == SFN_EMPTY           ? FI_EMPTY
+                      : fn == SFN_INDESTROYCLIPBRD ? FI_INDESTROYCLIPBRD
+                                                  : FI_DWORD;
         CALLBACK_RESULT r;
         return NT_SUCCESS(call_client(w, index, &m, sizeof(m), &r)) ? (LRESULT)r.Result : 0;
     }

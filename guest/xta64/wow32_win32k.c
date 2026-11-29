@@ -1014,22 +1014,17 @@ ULONG Mx32Win32kCall(ULONG number, const ULONG *a)
         }
         return result;
     }
-    case MIME_SVC_NtUserSetClipboardData:
     case MIME_SVC_NtUserGetClipboardData: {
-        /* the 16-byte x86 MIME_CLIPBOARD_DATA. */
-        BOOLEAN get = number == MIME_SVC_NtUserGetClipboardData;
-        ULONG *p = ptr32(a[get ? 1 : 2]);
-        MIME_CLIPBOARD_DATA data = {};
-        if (p)
-            data = (MIME_CLIPBOARD_DATA){ptr32(p[0]), p[1], p[2], p[3]};
+        /* GETCLIPBDATA ends in a handle, 4 bytes on x86. */
+        ULONG *p = ptr32(a[1]);
+        GETCLIPBDATA data = {};
         v[0] = a[0];
-        v[1] = a[1];
-        v[get ? 1 : 2] = p ? (ULONG_PTR)&data : 0;
+        v[1] = p ? (ULONG_PTR)&data : 0;
         ULONG result = (ULONG)MxCallService(number, v);
-        if (get && result && p) {
-            p[1] = (ULONG)data.Size;
-            p[2] = data.Sequence;
-            p[3] = data.Gdi;
+        if (result && p) {
+            p[0] = data.uFmtRet;
+            p[1] = (ULONG)data.fGlobalHandle;
+            p[2] = (ULONG)(ULONG_PTR)data.hLocale;
         }
         return result;
     }

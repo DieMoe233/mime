@@ -1472,3 +1472,116 @@ LONG NTAPI NtGdiSetBitmapBits(HBITMAP bitmap, ULONG size, const UCHAR *user_bits
     W32Free(copy);
     return result;
 }
+
+/* ------------------------------------------------------------------ packed dibs of the clipboard */
+
+/* the bitmap of xxxDIBtoBMP: monochrome for a 1 bit dib, of the screen's depth for any other. needs the user lock. */
+HBITMAP GdiBitmapFromPackedDib(const UCHAR *dib, SIZE_T size)
+{
+    if (size < sizeof(BITMAPINFOHEADER))
+        return nullptr;
+    BITMAPINFO *info = W32Alloc(sizeof(BITMAPINFOHEADER) + 256 * sizeof(RGBQUAD) + 16);
+    if (!info)
+        return nullptr;
+    memcpy(&info->bmiHeader, dib, sizeof(BITMAPINFOHEADER));
+    DIB_DESC d;
+    HBITMAP h = nullptr;
+    ULONG header = info->bmiHeader.biSize;
+    if (header > size || !describe_dib_rle(info, DIB_RGB_COLORS, &d, TRUE) || d.HeaderSize > size)
+        goto done;
+    SIZE_T table = d.HeaderSize - header;
+    memcpy(info->bmiColors, dib + header, table);
+    if (d.Compression == BI_BITFIELDS && header >= 52)
+        memcpy(info->bmiColors, dib + sizeof(BITMAPINFOHEADER), 12);
+    info->bmiHeader.biClrUsed = d.Colors;
+    info->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    const UCHAR *bits = dib + d.HeaderSize;
+    SIZE_T room = size - d.HeaderSize;
+    PULONG decoded = nullptr;
+    SURFACE *src;
+    if (d.Compression == BI_RLE8 || d.Compression == BI_RLE4) {
+        decoded = W32Alloc((SIZE_T)d.Width * (SIZE_T)d.Height * sizeof(ULONG));
+        if (!decoded)
+            goto done;
+        decode_rle(bits, room < info->bmiHeader.biSizeImage ? room : info->bmiHeader.biSizeImage,
+                   d.Compression == BI_RLE4, d.Width, d.Height, info->bmiColors, d.Colors, decoded);
+        DIB_DESC wide = d;
+        wide.Bpp = 32;
+        wide.Stride = d.Width * 4;
+        wide.TopDown = FALSE;
+        src = wrap_dib_bits(&wide, nullptr, decoded, (ULONG)d.Height, 0);
+    } else {
+        if (room < (SIZE_T)d.Stride * (SIZE_T)d.Height)
+            goto done;
+        src = wrap_dib_bits(&d, info, (PVOID)bits, (ULONG)d.Height, 0);
+    }
+    SURFACE *s = src ? SurfaceCreate(d.Width, d.Height, d.Bpp == 1 ? 1 : 32, 0) : nullptr;
+    if (s && GdiCreateHandle(&s->Header, GDI_TYPE_BITMAP)) {
+        h = (HBITMAP)s->Header.Handle;
+        for (LONG y = 0; y < d.Height; y++)
+            for (LONG x = 0; x < d.Width; x++)
+                SurfacePutPixel(s, x, y, SurfaceGetPixel(src, x, y));
+    } else if (s) {
+        SurfaceDestroy(s);
+    }
+    W32Free(src);
+    W32Free(decoded);
+done:
+    W32Free(info);
+    return h;
+}
+
+/*
+ * the dib of xxxBMPtoDIB: a 40 byte header of the bitmap's depth rounded up to 1, 4, 8, 16, 24 or 32 bits, the masks
+ * at 16 and 32 bits or the table at 8 bits and less, then the rows bottom up. needs the user lock.
+ */
+PUCHAR GdiPackedDibFromBitmap(HBITMAP bitmap, SIZE_T *size_out)
+{
+    SURFACE *s = SurfaceLookup(bitmap);
+    if (!s || s->Width <= 0 || s->Height <= 0)
+        return nullptr;
+    UCHAR bpp = s->Bpp <= 1 ? 1 : s->Bpp <= 4 ? 4 : s->Bpp <= 8 ? 8 : s->Bpp <= 16 ? 16 : s->Bpp <= 24 ? 24 : 32;
+    SIZE_T stride = (SIZE_T)dib_stride(s->Width, bpp), image = stride * (SIZE_T)s->Height;
+    ULONG table = bpp <= 8 ? 4u << bpp : bpp == 16 || bpp == 32 ? 12 : 0;
+    SIZE_T total = sizeof(BITMAPINFOHEADER) + table + image;
+    PUCHAR dib = W32Alloc(total);
+    if (!dib)
+        return nullptr;
+    memset(dib, 0, total);
+    BITMAPINFOHEADER *h = (BITMAPINFOHEADER *)dib;
+    *h = (BITMAPINFOHEADER){sizeof(*h), s->Width, s->Height, 1, bpp};
+    h->biCompression = table == 12 ? BI_BITFIELDS : BI_RGB;
+    h->biSizeImage = (DWORD)image;
+    PULONG masks = (PULONG)(dib + sizeof(*h));
+    RGBQUAD *colors = (RGBQUAD *)masks;
+    if (bpp == 32) {
+        masks[0] = 0xFF0000, masks[1] = 0xFF00, masks[2] = 0xFF;
+    } else if (bpp == 16) {
+        if (s->Bpp == 16)
+            memcpy(masks, s->Masks, 12);
+        else
+            masks[0] = 0x7C00, masks[1] = 0x3E0, masks[2] = 0x1F;
+    } else if (bpp <= 8) {
+        if (s->Bpp == bpp)
+            memcpy(colors, s->Colors, (SIZE_T)table);
+        else
+            default_dib_table(bpp, colors);
+    }
+    BITMAPINFO *info = (BITMAPINFO *)dib;
+    SURFACE *out = SurfaceWrap(s->Width, s->Height, bpp, dib + sizeof(*h) + table + (s->Height - 1) * stride,
+                               -(LONG)stride, info);
+    if (!out) {
+        W32Free(dib);
+        return nullptr;
+    }
+    for (LONG y = 0; y < s->Height; y++)
+        for (LONG x = 0; x < s->Width; x++) {
+            if (s->Bpp == bpp)
+                SurfacePutRaw(out, x, y, SurfaceGetRaw(s, x, y));
+            else
+                SurfacePutPixel(out, x, y, SurfaceGetPixel(s, x, y));
+        }
+    W32Free(out);
+    *size_out = total;
+    return dib;
+}
