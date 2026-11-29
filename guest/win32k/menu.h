@@ -33,6 +33,7 @@ typedef struct MENU {
     const HBRUSH Background;
     const DWORD HelpId;
     const ULONG_PTR MenuData;
+    BOOLEAN RightToLeft; /* NtUserSetMenuFlagRtoL: its popups are laid out from the right. */
     ULONG Serial; /* changes with every edit, so a menu bar layout knows it is stale. */
     LONG Users;   /* windows that have it as their menu bar. */
     ULONG DeskItems, DeskItemsSize; /* its items and their text in the desktop heap, deskheap.c. */

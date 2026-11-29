@@ -236,6 +236,9 @@ void NtUserGetMenuBarInfo(void);
 void NtUserGetMenuItemRect(void);
 void NtUserMenuItemFromPoint(void);
 void NtUserHiliteMenuItem(void);
+void NtUserSetMenuFlagRtoL(void);
+void NtUserMNDragOver(void);
+void NtUserMNDragLeave(void);
 void NtUserEndPaint(void);
 void NtUserEnumClipboardFormats(void);
 void NtUserEnumDisplayDevices(void);
@@ -1572,6 +1575,21 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtUserHiliteMenuItem & 0xFFF] = (SERVICE){(void *)NtUserHiliteMenuItem, STACK_ARGS(4), 1, 0};
 #else
 #warning "NtUserHiliteMenuItem has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserSetMenuFlagRtoL
+    table[MIME_SVC_NtUserSetMenuFlagRtoL & 0xFFF] = (SERVICE){(void *)NtUserSetMenuFlagRtoL, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserSetMenuFlagRtoL has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserMNDragOver
+    table[MIME_SVC_NtUserMNDragOver & 0xFFF] = (SERVICE){(void *)NtUserMNDragOver, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtUserMNDragOver has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserMNDragLeave
+    table[MIME_SVC_NtUserMNDragLeave & 0xFFF] = (SERVICE){(void *)NtUserMNDragLeave, STACK_ARGS(0), 1, 0};
+#else
+#warning "NtUserMNDragLeave has no syscall number"
 #endif
 #ifdef MIME_SVC_NtUserEndPaint
     table[MIME_SVC_NtUserEndPaint & 0xFFF] = (SERVICE){(void *)NtUserEndPaint, STACK_ARGS(2), 1, 0};

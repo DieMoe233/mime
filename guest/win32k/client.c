@@ -890,6 +890,42 @@ void ClientFreeExtraBytes(WND *w, PVOID bytes)
         t->CallbackDepth--;
 }
 
+/*
+ * the three calls of a menu that takes drops: user32 loads OLE, and registers a popup window with a drop target of
+ * its own, which asks win32k what the drag is over (NtUserMNDragOver). each answers with a status alone.
+ */
+static NTSTATUS call_status(ULONG index, PVOID message, ULONG length)
+{
+    W32THREAD *t = W32GetThread();
+    if (t)
+        t->CallbackDepth++;
+    ULONG depth = UserLeaveAll();
+    PVOID out = nullptr;
+    ULONG out_len = 0;
+    NTSTATUS status = KeUserModeCallback(index, message, length, &out, &out_len);
+    UserReenter(depth);
+    if (t)
+        t->CallbackDepth--;
+    return status;
+}
+
+BOOLEAN ClientLoadOle(void)
+{
+    return NT_SUCCESS(call_status(99, nullptr, 0));
+}
+
+BOOLEAN ClientRegisterDragDrop(HWND hwnd)
+{
+    ULONG64 m = (ULONG64)(ULONG_PTR)hwnd;
+    return NT_SUCCESS(call_status(100, &m, sizeof(m)));
+}
+
+void ClientRevokeDragDrop(HWND hwnd)
+{
+    ULONG64 m = (ULONG64)(ULONG_PTR)hwnd;
+    call_status(101, &m, sizeof(m));
+}
+
 /* the extra bytes win32k changed reach the copy user32 reads. */
 void WndExtraChanged(WND *w, ULONG offset, ULONG size)
 {

@@ -808,6 +808,9 @@ HMODULE ClientLoadLibrary(PCWSTR library, PCWSTR init);
 HANDLE ClientCopyImage(HANDLE image, UINT type, int cx, int cy, UINT flags);
 PVOID ClientAllocExtraBytes(ULONG size);
 void ClientFreeExtraBytes(struct WND *w, PVOID bytes);
+BOOLEAN ClientLoadOle(void);
+BOOLEAN ClientRegisterDragDrop(HWND hwnd);
+void ClientRevokeDragDrop(HWND hwnd);
 BOOL ClientMonitorEnumProc(HMONITOR monitor, HDC dc, const RECT *rect, LPARAM lparam, ULONG64 proc);
 void WndExtraChanged(struct WND *w, ULONG offset, ULONG size);
 LRESULT ClientCallWindowProc(struct WND *w, WNDPROC proc, BOOLEAN ansi, UINT msg, WPARAM wparam, LPARAM lparam,

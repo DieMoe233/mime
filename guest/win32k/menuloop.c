@@ -26,6 +26,16 @@ enum { MENU_POPUPBACKGROUND = 9, MENU_POPUPBORDERS = 10, MENU_POPUPITEM = 14, ME
 
 enum { HIT_NONE, HIT_LEVEL, HIT_BAR, HIT_BAR_GAP, HIT_ICON };
 
+/* the answers of WM_MENUDRAG and the gaps of WM_MENUGETOBJECT. */
+#ifndef MND_ENDMENU
+#define MND_CONTINUE 0
+#define MND_ENDMENU 1
+#endif
+#ifndef MNGOF_TOPGAP
+#define MNGOF_TOPGAP 1
+#define MNGOF_BOTTOMGAP 2
+#endif
+
 /* an item as it was when its menu was shown or last edited, with its place in the popup. */
 typedef struct ITEM {
     MENU_ITEM I; /* the text is a copy. */
@@ -35,6 +45,8 @@ typedef struct ITEM {
 } ITEM;
 
 struct LOOP;
+static BOOLEAN loop_timer(struct LOOP *l, UINT_PTR id);
+static void begin_drag(struct LOOP *l, POINT pt);
 
 typedef struct LEVEL {
     HMENU Menu;
@@ -43,7 +55,10 @@ typedef struct LEVEL {
     LONG Count;
     LONG Hot;
     LONG Left, Top, Width, Height; /* on the screen. */
-    LONG Gutter;                   /* the width of the column of check marks and bitmaps. */
+    LONG Border;                   /* the frame of the popup window, which the items lie inside. */
+    LONG Gutter;                   /* what a bitmap wider than a check mark adds before the texts. */
+    BOOLEAN Rtl;                   /* laid out from the right: texts at the right, arrows and submenus at the left. */
+    BOOLEAN DropTarget;            /* user32 registered the window with OLE, for a menu with MNS_DRAGDROP. */
     BOOLEAN Scrollable;            /* the items are taller than the screen, so they scroll between two arrows. */
     LONG Columns;
     LONG Content; /* the height of all the items. */
@@ -98,6 +113,15 @@ typedef struct LOOP {
     DWORD LastCharTick;
     RECT Exclude;
     BOOLEAN HasExclude;
+    BOOLEAN Rtl;        /* TPM_LAYOUTRTL, or the window of a bar is laid out from the right. */
+    BOOLEAN DragDrop;   /* the popups take drops: user32 registered them with OLE. */
+    BOOLEAN Dragging;   /* in WM_MENUDRAG. */
+    BOOLEAN DragStale;  /* the drag just came to a popup: the next place is told as a change too. */
+    POINT Press;        /* where the button went down on an item. */
+    LONG PressLevel, PressItem;
+    HWND DragWindow;    /* what the last NtUserMNDragOver was over. */
+    LONG DragItem;
+    UINT DragGap;
 } LOOP;
 
 /* a character that opened the menu from its key down, whose WM_SYSCHAR must not open it again. */
@@ -157,6 +181,11 @@ static LOOP *loop_matching(HWND window, HMENU menu, LEVEL **level)
         }
     }
     return nullptr;
+}
+
+static LONG absl(LONG v)
+{
+    return v < 0 ? -v : v;
 }
 
 static LONG scale(LONG v, UINT dpi)
@@ -289,23 +318,29 @@ static FONT_INSTANCE *popup_font(UINT dpi, BOOLEAN bold)
 /*
  * the items go down a column, and an item with MFT_MENUBREAK or MFT_MENUBARBREAK starts the next one. the second kind has
  * a line before its column. the columns have the width of their widest item.
+ *
+ * measured on windows 11 at 96 dpi: the window is 3 pixels larger than its items on every side, an item is 7 pixels
+ * taller than the menu font and a separator is 9 pixels high. a column is as wide as its widest label and its widest
+ * accelerator and 92 pixels more, whether it has accelerators or submenus or not: the label starts 35 pixels in and
+ * the accelerator ends 24 pixels before the end. a bitmap wider than 16 pixels moves the labels by what it has more,
+ * and its item is 6 pixels taller than it.
  */
 static void level_measure(LOOP *l, LEVEL *lv)
 {
     FONT_INSTANCE *fi = l->Font;
-    LONG text_height = fi ? fi->Metrics.tmHeight : scale(16, l->Dpi);
-    LONG item_height = W32Max(text_height + scale(10, l->Dpi), scale(24, l->Dpi));
+    LONG text_height = fi ? fi->Metrics.tmHeight : scale(15, l->Dpi);
+    LONG item_height = text_height + scale(7, l->Dpi);
     LONG label_width[MAX_COLUMNS] = {}, accel_width[MAX_COLUMNS] = {}, column_height[MAX_COLUMNS] = {};
     LONG bitmap_width = 0, column = 0;
-    LONG pad = scale(4, l->Dpi);
-    LONG y = pad;
+    LONG border = MetricsGet(SM_CXFIXEDFRAME, l->Dpi);
+    LONG y = border;
     WND *owner = owner_of(l);
     for (LONG i = 0; i < lv->Count; i++) {
         ITEM *it = &lv->Items[i];
         if (i > 0 && (it->I.Type & (MFT_MENUBREAK | MFT_MENUBARBREAK)) && column < MAX_COLUMNS - 1) {
-            column_height[column] = y + pad;
+            column_height[column] = y + border;
             column++;
-            y = pad;
+            y = border;
             it->RuleBefore = (it->I.Type & MFT_MENUBARBREAK) != 0;
         } else {
             it->RuleBefore = FALSE;
@@ -322,7 +357,7 @@ static void level_measure(LOOP *l, LEVEL *lv)
                 owner = owner_of(l);
             }
             it->Height = (LONG)mi.itemHeight;
-            label_width[column] = W32Max(label_width[column], (LONG)mi.itemWidth);
+            label_width[column] = W32Max(label_width[column], (LONG)mi.itemWidth - scale(92, l->Dpi));
         } else if (it->I.Type & MFT_SEPARATOR) {
             it->Height = scale(9, l->Dpi);
         } else {
@@ -334,8 +369,8 @@ static void level_measure(LOOP *l, LEVEL *lv)
                 label_width[column] = W32Max(label_width[column], FontTextWidth(font, label, n, 0));
             PCWSTR accel;
             ULONG accel_chars = accelerator(it, &accel);
-            if (accel_chars && fi)
-                accel_width[column] = W32Max(accel_width[column], FontTextWidth(fi, accel, accel_chars, 0));
+            if (accel_chars && font)
+                accel_width[column] = W32Max(accel_width[column], FontTextWidth(font, accel, accel_chars, 0));
             if (it->I.Bitmap && owner) {
                 LONG bw, bh;
                 UserReference(&owner->Header);
@@ -343,29 +378,27 @@ static void level_measure(LOOP *l, LEVEL *lv)
                 UserDereference(&owner->Header);
                 owner = owner_of(l);
                 bitmap_width = W32Max(bitmap_width, bw);
-                it->Height = W32Max(it->Height, bh + scale(4, l->Dpi));
+                it->Height = W32Max(it->Height, bh + scale(6, l->Dpi));
             }
         }
         y += it->Height;
     }
-    column_height[column] = y + pad;
-    lv->Gutter = scale(36, l->Dpi);
-    if (bitmap_width)
-        lv->Gutter = W32Max(lv->Gutter, bitmap_width + scale(16, l->Dpi));
+    column_height[column] = y + border;
+    lv->Border = border;
+    lv->Gutter = W32Max(0, bitmap_width - scale(16, l->Dpi));
     LONG left[MAX_COLUMNS] = {}, width[MAX_COLUMNS] = {};
-    LONG total = 0, tallest = 0;
+    LONG total = border, tallest = 0;
     for (LONG c = 0; c <= column; c++) {
-        width[c] = lv->Gutter + label_width[c] + (accel_width[c] ? scale(32, l->Dpi) + accel_width[c] : 0) +
-                   scale(32, l->Dpi);
-        width[c] = W32Max(width[c], scale(120, l->Dpi));
+        width[c] = lv->Gutter + label_width[c] + accel_width[c] + scale(92, l->Dpi);
         left[c] = total;
         total += width[c];
         tallest = W32Max(tallest, column_height[c]);
     }
+    total += border;
     for (LONG i = 0; i < lv->Count; i++) {
         ITEM *it = &lv->Items[i];
         LONG c = it->Left;
-        it->Left = left[c];
+        it->Left = lv->Rtl ? total - left[c] - width[c] : left[c];
         it->Cx = width[c];
     }
     lv->Width = total;
@@ -406,13 +439,15 @@ static void stroke(SURFACE *s, const REGION *clip, LONG x0, LONG y0, LONG x1, LO
     }
 }
 
-/* a triangle that points right, up or down, from rows or columns of one pixel. */
+/* a triangle that points right (0), left (2), up (-1) or down (1), from rows or columns of one pixel. */
 static void triangle(SURFACE *s, const REGION *clip, LONG cx, LONG cy, LONG size, int direction, ULONG pixel)
 {
     for (LONG i = 0; i < size; i++) {
         RECT r;
         if (direction == 0)
             r = (RECT){cx - size / 2 + i, cy - (size - 1 - i), cx - size / 2 + i + 1, cy + (size - 1 - i) + 1};
+        else if (direction == 2)
+            r = (RECT){cx + size / 2 - i, cy - (size - 1 - i), cx + size / 2 - i + 1, cy + (size - 1 - i) + 1};
         else if (direction < 0)
             r = (RECT){cx - i, cy - size / 2 + i, cx + i + 1, cy - size / 2 + i + 1};
         else
@@ -516,21 +551,25 @@ static void paint_level(LOOP *l, LEVEL *lv)
     for (int i = 0; i < 4; i++)
         DrawFillRect(s, &clip, &edges[i], ColorToPixel(border));
 
-    /* the items are cut at the arrows of a menu that scrolls. */
+    /* the items are cut at the frame, and at the arrows of a menu that scrolls. */
     REGION body;
     RgnInit(&body);
-    RECT inner = {1, lv->Scrollable ? lv->Arrow : 1, lv->Width - 1, lv->Height - (lv->Scrollable ? lv->Arrow : 1)};
+    LONG edge = lv->Border;
+    RECT inner = {edge, lv->Scrollable ? lv->Arrow : edge, lv->Width - edge, lv->Height - (lv->Scrollable ? lv->Arrow : edge)};
     RgnSetRect(&body, &inner);
     FONT_INSTANCE *fi = l->Font;
-    LONG pad = scale(4, l->Dpi), right = scale(16, l->Dpi);
+    BOOLEAN rtl = lv->Rtl;
     for (LONG i = 0; i < lv->Count && !w->Header.Destroyed; i++) {
         ITEM *it = &lv->Items[i];
         LONG top = item_top(lv, it);
         if (lv->Scrollable && (top + it->Height <= lv->Arrow || top >= lv->Height - lv->Arrow))
             continue;
-        RECT r = {it->Left + pad, top, it->Left + it->Cx - pad, top + it->Height};
+        RECT r = {it->Left, top, it->Left + it->Cx, top + it->Height};
+        /* a place of the item counted from the side its texts start at. */
+#define FROM_START(x) (rtl ? r.right - (x) : r.left + (x))
         if (it->RuleBefore && (i == 0 || lv->Items[i - 1].Left != it->Left)) {
-            RECT rule = {it->Left, pad, it->Left + 1, lv->Height - pad};
+            LONG x = rtl ? r.right : r.left - 1;
+            RECT rule = {x, edge + 1, x + 1, lv->Height - edge - 1};
             DrawFillRect(s, &clip, &rule, ColorToPixel(rule_color));
         }
         BOOLEAN hot = i == lv->Hot || (it->I.State & MFS_HILITE) != 0;
@@ -547,16 +586,23 @@ static void paint_level(LOOP *l, LEVEL *lv)
             continue;
         }
         if (it->I.Type & MFT_SEPARATOR) {
-            RECT line = {r.left + scale(8, l->Dpi), (r.top + r.bottom) / 2, r.right - scale(8, l->Dpi),
-                         (r.top + r.bottom) / 2 + 1};
+            LONG a = FROM_START(scale(31, l->Dpi)), b = FROM_START(it->Cx - scale(3, l->Dpi));
+            RECT line = {W32Min(a, b), (r.top + r.bottom) / 2, W32Max(a, b), (r.top + r.bottom) / 2 + 1};
             DrawFillRect(s, &body, &line, ColorToPixel(rule_color));
             continue;
         }
         if (hot)
             DrawFillRect(s, &body, &r, ColorToPixel(grey ? grey_hot_fill : hot_fill));
+        /* the drop of a drag goes before or after the item, where the bar is. */
+        if (l->DragWindow == lv->Window && l->DragItem == i && l->DragGap) {
+            LONG bar = W32Max(2, scale(2, l->Dpi));
+            RECT gap = {r.left, l->DragGap == 1 ? r.top : r.bottom - bar, r.right, l->DragGap == 1 ? r.top + bar : r.bottom};
+            DrawFillRect(s, &body, &gap, ColorToPixel(text_color));
+        }
         COLORREF color = grey ? grey_text : hot && !themed ? MetricsSysColor(COLOR_HIGHLIGHTTEXT) : text_color;
         ULONG pixel = ColorToPixel(color);
-        RECT gutter = {r.left, r.top, r.left + lv->Gutter - pad, r.bottom};
+        LONG g0 = FROM_START(0), g1 = FROM_START(scale(28, l->Dpi) + lv->Gutter);
+        RECT gutter = {W32Min(g0, g1), r.top, W32Max(g0, g1), r.bottom};
         HBITMAP mark = (it->I.State & MFS_CHECKED) ? it->I.Checked : it->I.Unchecked;
         if (mark) {
             draw_mark(w, s, &body, it, mark, &gutter, color, l->Dpi);
@@ -564,7 +610,7 @@ static void paint_level(LOOP *l, LEVEL *lv)
             draw_mark(w, s, &body, it, it->I.Bitmap, &gutter, color, l->Dpi);
         } else if (it->I.State & MFS_CHECKED) {
             /* a check mark, or a dot for radio items. */
-            LONG cx = r.left + scale(14, l->Dpi), cy = (r.top + r.bottom) / 2, sz = scale(4, l->Dpi);
+            LONG cx = FROM_START(scale(14, l->Dpi)), cy = (r.top + r.bottom) / 2, sz = scale(4, l->Dpi);
             LONG th = W32Max(1, scale(2, l->Dpi));
             if (it->I.Type & MFT_RADIOCHECK) {
                 disc(s, &body, cx, cy, W32Max(2, scale(3, l->Dpi)), pixel);
@@ -573,10 +619,14 @@ static void paint_level(LOOP *l, LEVEL *lv)
                 stroke(s, &body, cx - sz / 3, cy + sz - sz / 3, cx + sz + 1, cy - sz, th, pixel);
             }
         }
-        RECT text = {r.left + lv->Gutter - pad, r.top, r.right - right, r.bottom};
+        LONG text_start = scale(35, l->Dpi) + lv->Gutter, accel_end = it->Cx - scale(24, l->Dpi);
         if (it->I.Type & MFT_BITMAP) {
             /* an old style bitmap item is the bitmap alone. */
-            MenuDrawItemBitmap(w, s, &body, &it->I, &text, color, l->Dpi, (POINT){0, 0});
+            LONG bw, bh;
+            MenuItemBitmapSize(w, &it->I, l->Dpi, &bw, &bh);
+            RECT at = {rtl ? r.right - text_start - bw : r.left + text_start, r.top, 0, r.bottom};
+            at.right = at.left + bw;
+            MenuDrawItemBitmap(w, s, &body, &it->I, &at, color, l->Dpi, (POINT){0, 0});
             continue;
         }
         FONT_INSTANCE *font = (it->I.State & MFS_DEFAULT) && l->BoldFont ? l->BoldFont : fi;
@@ -589,10 +639,12 @@ static void paint_level(LOOP *l, LEVEL *lv)
             REGION text_clip;
             RgnInit(&text_clip);
             RgnCombineRect(&text_clip, &body, &r, RGN_AND);
+            LONG label_width = n ? FontTextWidth(font, label, n, 0) : 0;
+            LONG x = rtl ? r.right - text_start - label_width : r.left + text_start;
             if (n)
-                FrameDrawText(s, &text_clip, font, text.left, baseline, label, n, text.right, pixel);
+                FrameDrawText(s, &text_clip, font, x, baseline, label, n, r.right, pixel);
             if (n && l->Cues && underline >= 0 && (ULONG)underline < n) {
-                LONG ux = text.left + FontTextWidth(font, label, (ULONG)underline, 0);
+                LONG ux = x + FontTextWidth(font, label, (ULONG)underline, 0);
                 const GLYPH *g = FontGetGlyph(font, label[underline]);
                 LONG advance = g ? g->Advance : font->Metrics.tmAveCharWidth;
                 RECT u = {ux, baseline + font->UnderlinePos, ux + advance,
@@ -601,13 +653,17 @@ static void paint_level(LOOP *l, LEVEL *lv)
             }
             PCWSTR accel;
             ULONG accel_chars = accelerator(it, &accel);
-            if (accel_chars && fi)
-                FrameDrawText(s, &text_clip, fi, text.right - FontTextWidth(fi, accel, accel_chars, 0), baseline, accel,
-                              accel_chars, text.right, pixel);
+            if (accel_chars) {
+                LONG aw = FontTextWidth(font, accel, accel_chars, 0);
+                FrameDrawText(s, &text_clip, font, rtl ? r.right - accel_end : r.left + accel_end - aw, baseline, accel, accel_chars,
+                              r.right, pixel);
+            }
             RgnFree(&text_clip);
         }
         if (it->I.SubMenu)
-            triangle(s, &body, r.right - scale(10, l->Dpi), (r.top + r.bottom) / 2, W32Max(3, scale(4, l->Dpi)), 0, pixel);
+            triangle(s, &body, FROM_START(it->Cx - scale(15, l->Dpi)), (r.top + r.bottom) / 2, W32Max(3, scale(4, l->Dpi)),
+                     rtl ? 2 : 0, pixel);
+#undef FROM_START
     }
     if (lv->Scrollable && !w->Header.Destroyed && w->Surface) {
         s = w->Surface;
@@ -688,6 +744,11 @@ LRESULT MenuWindowProc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam)
         return 0;
     case 0x01E1: /* MN_GETHMENU */
         return lv ? (LRESULT)lv->Menu : 0;
+    case WM_SYSTIMER:
+        /* the loop of a drag gave the timer of the menu loop to its window. */
+        if (l && WndHandle(w) == l->TimerWindow && loop_timer(l, wparam))
+            return 0;
+        break;
     }
     return DefWindowProcKernel(w, msg, wparam, lparam);
 }
@@ -796,6 +857,8 @@ static void place_popup(LOOP *l, LEVEL *lv, LONG *x, LONG *y, const RECT *exclud
         LONG flipped = (exclude ? exclude->top : *y) - lv->Height;
         *y = flipped >= area.top ? flipped : area.bottom - lv->Height;
     }
+    if (*x < area.left && exclude && h == TPM_RIGHTALIGN && !from_bar && exclude->right + lv->Width <= area.right)
+        *x = exclude->right;
     *x = W32Max(*x, area.left);
     *y = W32Max(*y, area.top);
 }
@@ -814,6 +877,9 @@ static BOOLEAN level_create(LOOP *l, HMENU menu, BOOLEAN system, LONG parent_ite
     lv->Items = load_items(menu, &lv->Count, &lv->Serial);
     if (!lv->Items)
         return FALSE;
+    MENU *m = MenuLookup(menu);
+    lv->Rtl = l->Rtl || (m && m->RightToLeft);
+    BOOLEAN drops = m && (m->Style & MNS_DRAGDROP);
     level_measure(l, lv);
     if (!owner_of(l) || !is_menu(menu)) {
         free_items(lv->Items, lv->Count);
@@ -832,6 +898,12 @@ static BOOLEAN level_create(LOOP *l, HMENU menu, BOOLEAN system, LONG parent_ite
     lv->Window = WndHandle(w);
     l->Depth++;
     UserReference(&w->Header);
+    /* a menu that takes drops: user32 loads OLE once and registers the window with its own drop target. */
+    if (drops && !l->DragDrop)
+        l->DragDrop = ClientLoadOle();
+    if (drops && l->DragDrop && !w->Header.Destroyed && ClientRegisterDragDrop(WndHandle(w)) &&
+        l->Depth > 0 && l->Levels[l->Depth - 1].Window == WndHandle(w))
+        l->Levels[l->Depth - 1].DropTarget = TRUE;
     WndSetPos(w, nullptr, x, y, lv->Width, lv->Height, SWP_NOACTIVATE | SWP_NOZORDER);
     if (!w->Header.Destroyed)
         WndShow(w, SW_SHOWNOACTIVATE);
@@ -852,10 +924,18 @@ static void level_close(LOOP *l)
     HMENU menu = lv->Menu;
     BOOLEAN system = lv->System;
     HWND window = lv->Window;
+    BOOLEAN drop_target = lv->DropTarget;
     lv->Window = nullptr;
     free_items(lv->Items, lv->Count);
     lv->Items = nullptr;
     lv->Count = 0;
+    if (l->DragWindow == window) {
+        l->DragWindow = nullptr;
+        l->DragItem = NO_ITEM;
+        l->DragGap = 0;
+    }
+    if (drop_target && WndLookup(window))
+        ClientRevokeDragDrop(window);
     WND *w = WndLookup(window);
     if (w && !w->Header.Destroyed)
         WndDestroy(w);
@@ -1093,17 +1173,21 @@ static void open_submenu(LOOP *l, LONG level, LONG item, BOOLEAN select_first)
     if (level >= l->Depth)
         return;
     HMENU sub = it->I.SubMenu;
-    /* the first item of the submenu is level with its item. */
+    /*
+     * the first item of the submenu is level with its item, and the two windows lie over each other by their frames.
+     * a popup laid out from the right opens its submenus at its left.
+     */
     LONG row = item_top(parent, it);
-    LONG x = parent->Left + it->Left + it->Cx - scale(3, l->Dpi), y = parent->Top + row - scale(4, l->Dpi);
-    RECT around = {parent->Left + it->Left, parent->Top + row, parent->Left + it->Left + it->Cx,
+    LONG x = parent->Rtl ? parent->Left + 2 * parent->Border : parent->Left + parent->Width - 2 * parent->Border;
+    LONG y = parent->Top + row - parent->Border;
+    RECT around = {parent->Left + 2 * parent->Border, parent->Top + row, parent->Left + parent->Width - 2 * parent->Border,
                    parent->Top + row + it->Height};
     BOOLEAN system = parent->System;
     if (l->Notify)
         notify(l, WM_INITMENUPOPUP, (WPARAM)sub, MAKELPARAM(item, system ? 1 : 0));
     if (!is_menu(sub) || level >= l->Depth || l->Depth != level + 1)
         return;
-    if (!level_create(l, sub, system, item, x, y, &around, 0, FALSE))
+    if (!level_create(l, sub, system, item, x, y, &around, parent->Rtl ? TPM_RIGHTALIGN : 0, FALSE))
         return;
     if (select_first) {
         LEVEL *lv = &l->Levels[l->Depth - 1];
@@ -1349,13 +1433,28 @@ static void show_cues(LOOP *l)
         redraw_level(l, &l->Levels[d]);
 }
 
+/* a popup closed from the keys: the window is told the item it hung from again, as selected by the keys. */
+static void reselect_parent(LOOP *l)
+{
+    if (l->Depth <= 0)
+        return;
+    LEVEL *lv = &l->Levels[l->Depth - 1];
+    l->ByMouse = FALSE;
+    if (in_range(lv->Hot, lv->Count))
+        send_select(l, lv->Menu, lv->Hot, &lv->Items[lv->Hot], lv->System);
+}
+
 static void key_down(LOOP *l, UINT vk)
 {
     show_cues(l);
+    /* the two arrows change places where the submenus open at the left. */
+    if ((vk == VK_LEFT || vk == VK_RIGHT) && (l->Depth > 0 ? l->Levels[l->Depth - 1].Rtl : l->Rtl))
+        vk = vk == VK_LEFT ? VK_RIGHT : VK_LEFT;
     switch (vk) {
     case VK_ESCAPE:
         if (l->Depth > 0) {
             close_to_depth(l, l->Depth - 1);
+            reselect_parent(l);
             if (l->Depth == 0 && !l->BarWindow)
                 end_loop(l);
             else if (l->Depth == 0) {
@@ -1395,6 +1494,7 @@ static void key_down(LOOP *l, UINT vk)
     case VK_LEFT:
         if (l->Depth > 1) {
             close_to_depth(l, l->Depth - 1);
+            reselect_parent(l);
         } else if (l->BarWindow) {
             bar_to(l, bar_step(l, l->BarSel, -1), l->Depth > 0);
         }
@@ -1461,11 +1561,6 @@ static void key_down(LOOP *l, UINT vk)
 
 /* ------------------------------------------------------------------ the loop */
 
-static LONG absl(LONG v)
-{
-    return v < 0 ? -v : v;
-}
-
 static void mouse_message(LOOP *l, const MSG *msg)
 {
     POINT pt = msg->pt;
@@ -1478,6 +1573,10 @@ static void mouse_message(LOOP *l, const MSG *msg)
         if (pt.x == l->LastMouse.x && pt.y == l->LastMouse.y)
             return;
         l->LastMouse = pt;
+        begin_drag(l, pt);
+        if (l->Done)
+            return;
+        hit = hit_test(l, pt, &level, &item);
         if (hit == HIT_LEVEL) {
             LEVEL *lv = &l->Levels[level];
             LONG pick = in_range(item, lv->Count) && selectable(&lv->Items[item]) ? item : NO_ITEM;
@@ -1510,6 +1609,9 @@ static void mouse_message(LOOP *l, const MSG *msg)
     case WM_NCRBUTTONDOWN:
         l->ButtonDown = TRUE;
         l->DownSeen = TRUE;
+        l->Press = pt;
+        l->PressLevel = level;
+        l->PressItem = hit == HIT_LEVEL && in_range(item, l->Levels[level].Count) ? item : NO_ITEM;
         if (hit == HIT_NONE) {
             end_loop(l);
         } else if (hit == HIT_LEVEL) {
@@ -1548,6 +1650,7 @@ static void mouse_message(LOOP *l, const MSG *msg)
         }
         BOOLEAN was_down = l->ButtonDown;
         l->ButtonDown = FALSE;
+        l->PressItem = NO_ITEM;
         if (!was_down || l->Done)
             break;
         if (right && l->Track && !(l->Flags & TPM_RIGHTBUTTON))
@@ -1577,30 +1680,82 @@ static void mouse_message(LOOP *l, const MSG *msg)
     }
 }
 
+/* the timers of the loop: the scrolling of a tall popup and the delay before a submenu opens or closes. */
+static BOOLEAN loop_timer(LOOP *l, UINT_PTR id)
+{
+    if (id == SCROLL_TIMER) {
+        if (l->ScrollLevel < l->Depth) {
+            LEVEL *lv = &l->Levels[l->ScrollLevel];
+            scroll_to(l, lv, lv->Scroll + l->ScrollDir * scale(12, l->Dpi));
+        } else {
+            stop_scroll(l);
+        }
+        return TRUE;
+    }
+    if (id == OPEN_TIMER) {
+        LONG level = l->TimerLevel, item = l->TimerItem;
+        kill_open_timer(l);
+        if (level < l->Depth && l->Levels[level].Hot == item) {
+            if (l->Depth > level + 1 && l->Levels[level + 1].ParentItem != item)
+                close_to_depth(l, level + 1);
+            open_submenu(l, level, item, FALSE);
+        }
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/*
+ * the button went down on an item of a menu that takes drops and the mouse left the drag rectangle: the window of
+ * the menu is told with WM_MENUDRAG, and runs its drag before it answers. the capture the drag took comes back.
+ */
+static void begin_drag(LOOP *l, POINT pt)
+{
+    if (!l->ButtonDown || l->Dragging || l->PressItem == NO_ITEM || l->PressLevel >= l->Depth)
+        return;
+    LEVEL *lv = &l->Levels[l->PressLevel];
+    if (!lv->DropTarget || !in_range(l->PressItem, lv->Count))
+        return;
+    LONG cx = MetricsGet(SM_CXDRAG, l->Dpi), cy = MetricsGet(SM_CYDRAG, l->Dpi);
+    if (absl(pt.x - l->Press.x) <= cx && absl(pt.y - l->Press.y) <= cy)
+        return;
+    LONG item = l->PressItem;
+    HMENU menu = lv->Menu;
+    l->PressItem = NO_ITEM;
+    l->Dragging = TRUE;
+    LRESULT answer = notify(l, WM_MENUDRAG, (WPARAM)item, (LPARAM)menu);
+    l->Dragging = FALSE;
+    if (l->DragWindow) {
+        LEVEL *over = nullptr;
+        loop_matching(l->DragWindow, nullptr, &over);
+        l->DragWindow = nullptr;
+        l->DragItem = NO_ITEM;
+        l->DragGap = 0;
+        if (over)
+            redraw_level(l, over);
+    }
+    if (answer == MND_ENDMENU || !owner_of(l)) {
+        end_loop(l);
+        return;
+    }
+    /* the drag ended with the button up, which the loop of the drag took. */
+    if (!(InputAsyncKeys[VK_LBUTTON] & 0x80) && !(InputAsyncKeys[VK_RBUTTON] & 0x80))
+        l->ButtonDown = FALSE;
+    WND *capture = WndLookup(l->Capture);
+    if (capture && l->Thread->Capture != l->Capture)
+        InputSetCapture(l->Thread, capture, 0);
+    /* the moves that waited through the drag are of before it. */
+    MSG stale;
+    while (MsgPeek(l->Thread, &stale, nullptr, WM_MOUSEMOVE, WM_MOUSEMOVE, PM_REMOVE, FALSE))
+        ;
+    l->LastMouse = InputCursorPos;
+}
+
 static BOOLEAN handle_message(LOOP *l, MSG *msg)
 {
     switch (msg->message) {
     case WM_SYSTIMER:
-        if (msg->wParam == SCROLL_TIMER && msg->hwnd == l->TimerWindow) {
-            if (l->ScrollLevel < l->Depth) {
-                LEVEL *lv = &l->Levels[l->ScrollLevel];
-                scroll_to(l, lv, lv->Scroll + l->ScrollDir * scale(12, l->Dpi));
-            } else {
-                stop_scroll(l);
-            }
-            return TRUE;
-        }
-        if (msg->wParam == OPEN_TIMER && msg->hwnd == l->TimerWindow) {
-            LONG level = l->TimerLevel, item = l->TimerItem;
-            kill_open_timer(l);
-            if (level < l->Depth && l->Levels[level].Hot == item) {
-                if (l->Depth > level + 1 && l->Levels[level + 1].ParentItem != item)
-                    close_to_depth(l, level + 1);
-                open_submenu(l, level, item, FALSE);
-            }
-            return TRUE;
-        }
-        return FALSE;
+        return msg->hwnd == l->TimerWindow && loop_timer(l, msg->wParam);
     case WM_MOUSEMOVE:
     case WM_LBUTTONDOWN:
     case WM_LBUTTONUP:
@@ -1877,6 +2032,8 @@ BOOL NTAPI NtUserTrackPopupMenuEx(HMENU menu, UINT flags, int x, int y, HWND hwn
     start_common(l, t, owner, at);
     l->Track = TRUE;
     l->Flags = flags;
+    l->Rtl = (flags & TPM_LAYOUTRTL) != 0;
+    l->PressItem = l->DragItem = NO_ITEM;
     l->Notify = !(flags & TPM_NONOTIFY);
     l->TimerWindow = hwnd;
     l->ResultPos = (POINT){x, y};
@@ -2010,6 +2167,8 @@ static void run_window_menu(WND *w, LONG start, BOOLEAN open, WCHAR ch, BOOLEAN 
     DpiPixelConvert(&at, w->Awareness, DPI_PHYSICAL);
     start_common(l, t, w, at);
     l->Notify = TRUE;
+    l->Rtl = (w->ExStyle & WS_EX_LAYOUTRTL) != 0;
+    l->PressItem = l->DragItem = NO_ITEM;
     l->BarWindow = WndHandle(w);
     l->BarMenu = bar;
     l->SystemMenu = system;
@@ -2289,7 +2448,8 @@ BOOL NTAPI NtUserGetMenuBarInfo(HWND hwnd, LONG object, LONG item, PMENUBARINFO 
         /* a popup window of a loop. */
         if (l && lv && item <= lv->Count) {
             info.hMenu = lv->Menu;
-            RECT r = item == 0 ? (RECT){lv->Left, lv->Top, lv->Left + lv->Width, lv->Top + lv->Height}
+            RECT r = item == 0 ? (RECT){lv->Left + lv->Border, lv->Top + lv->Border, lv->Left + lv->Width - lv->Border,
+                                        lv->Top + lv->Height - lv->Border}
                                : level_item_rect(lv, item - 1);
             rect_for_caller(&r, DPI_PHYSICAL);
             info.rcBar = r;
@@ -2370,4 +2530,104 @@ BOOL NTAPI NtUserHiliteMenuItem(HWND hwnd, HMENU menu, UINT item, UINT flags)
     }
     UserLeave();
     return ok;
+}
+
+/*
+ * the drop target user32 gives a popup of a menu with MNS_DRAGDROP asks what a drag is over: the item at the point,
+ * whether the point is in the gap before or after it, and the window to ask for the drop target of the item with
+ * WM_MENUGETOBJECT. bit 4 tells that the answer changed since the last call. the item is selected as the mouse
+ * selects it, so its submenu opens after the delay. xxxMNDragOver of win32kfull.
+ */
+typedef struct MNDRAGOVERINFO {
+    DWORD Flags;
+    HMENU Menu;
+    UINT Item;
+    HWND Notify;
+} MNDRAGOVERINFO;
+
+BOOL NTAPI NtUserMNDragOver(POINT *user_point, PVOID user_info)
+{
+    POINT pt;
+    if (!NT_SUCCESS(MimeCopyFromUser(&pt, user_point, sizeof(pt))))
+        return FALSE;
+    MNDRAGOVERINFO info;
+    memset(&info, 0, sizeof(info));
+    info.Item = (UINT)-1;
+    BOOL ok = FALSE;
+    UserEnter();
+    W32THREAD *t = W32GetThread();
+    LOOP *l = t ? thread_loop(t) : nullptr;
+    if (l && !l->Done) {
+        DpiPixelConvert(&pt, DpiThreadAwareness(t), DPI_PHYSICAL);
+        LONG level, item;
+        HWND window = nullptr;
+        UINT gap = 0;
+        if (hit_test(l, pt, &level, &item) == HIT_LEVEL) {
+            LEVEL *lv = &l->Levels[level];
+            window = lv->Window;
+            info.Menu = lv->Menu;
+            keep_parents(l, level);
+            if (in_range(item, lv->Count)) {
+                LONG top = lv->Top + item_top(lv, &lv->Items[item]), band = MetricsGet(SM_CYDRAG, l->Dpi);
+                gap = pt.y < top + band ? MNGOF_TOPGAP : pt.y >= top + lv->Items[item].Height - band ? MNGOF_BOTTOMGAP : 0;
+                if (selectable(&lv->Items[item]))
+                    select_level_item(l, level, item, TRUE);
+            } else {
+                item = NO_ITEM;
+            }
+        } else {
+            item = NO_ITEM;
+        }
+        /*
+         * xxxMNUpdateDraggingInfo: the gap after an item and the gap before the next one are the same place, so going
+         * from one to the other changes nothing. anything else is told as a change, bit 4.
+         */
+        LONG step = item - l->DragItem;
+        /* measured on windows: the call after the one that came to a popup tells a change again. */
+        BOOLEAN entered = window && window != l->DragWindow;
+        BOOLEAN same = !l->DragStale && window == l->DragWindow &&
+                       ((step == 0 && gap == l->DragGap) || (step == 1 && gap == MNGOF_TOPGAP && l->DragGap == MNGOF_BOTTOMGAP) ||
+                        (step == -1 && gap == MNGOF_BOTTOMGAP && l->DragGap == MNGOF_TOPGAP));
+        LEVEL *before = nullptr, *now = nullptr;
+        loop_matching(l->DragWindow, nullptr, &before);
+        BOOLEAN moved = window != l->DragWindow || item != l->DragItem || gap != l->DragGap;
+        l->DragWindow = window;
+        l->DragItem = item;
+        l->DragGap = gap;
+        l->DragStale = entered;
+        loop_matching(window, nullptr, &now);
+        if (moved && before)
+            redraw_level(l, before);
+        if (moved && now && now != before)
+            redraw_level(l, now);
+        if (window) {
+            /* the gap after an item is told as the place of the next one. */
+            info.Flags = gap | (same ? 0 : 4);
+            info.Item = item == NO_ITEM ? (UINT)-1 : (UINT)item + (gap == MNGOF_BOTTOMGAP ? 1 : 0);
+            info.Notify = l->Owner;
+            ok = TRUE;
+        }
+    }
+    UserLeave();
+    if (ok && !NT_SUCCESS(MimeCopyToUser(user_info, &info, sizeof(info))))
+        ok = FALSE;
+    return ok;
+}
+
+BOOL NTAPI NtUserMNDragLeave(void)
+{
+    UserEnter();
+    W32THREAD *t = W32GetThread();
+    LOOP *l = t ? thread_loop(t) : nullptr;
+    if (l && l->DragWindow) {
+        LEVEL *lv = nullptr;
+        loop_matching(l->DragWindow, nullptr, &lv);
+        l->DragWindow = nullptr;
+        l->DragItem = NO_ITEM;
+        l->DragGap = 0;
+        if (lv)
+            redraw_level(l, lv);
+    }
+    UserLeave();
+    return TRUE;
 }

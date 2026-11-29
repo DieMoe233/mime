@@ -817,6 +817,21 @@ BOOL NTAPI NtUserDrawMenuBar(HWND hwnd)
     return w != nullptr;
 }
 
+/* a menu loaded for a language written from the right, MFRTL of win32kfull. */
+BOOL NTAPI NtUserSetMenuFlagRtoL(HMENU menu)
+{
+    UserEnter();
+    MENU *m = menu_lookup(menu);
+    if (m) {
+        m->RightToLeft = TRUE;
+        touch(m);
+    }
+    UserLeave();
+    if (!m)
+        W32SetLastError(ERROR_INVALID_MENU_HANDLE);
+    return m != nullptr;
+}
+
 /* the highlight HiliteMenuItem gives an item, which stays until it is taken away. */
 BOOLEAN MenuSetItemHilite(HMENU menu, UINT item, BOOLEAN by_position, BOOLEAN hilite)
 {
