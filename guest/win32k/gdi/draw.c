@@ -822,7 +822,8 @@ BOOL NTAPI NtGdiMaskBlt(HDC hdst, int x, int y, int width, int height, HDC hsrc,
         dirty = dr;
         ok = TRUE;
     } else if (ctx.Dc) {
-        ok = m != nullptr;
+        /* measured on windows 11: a mask that has colors fails the call. */
+        ok = m && m->Bpp == 1;
     }
     end_draw(&ctx, &dirty);
     UserLeave();
