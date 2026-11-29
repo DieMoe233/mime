@@ -1571,6 +1571,7 @@ void MenuRefreshWindowState(WND *w);
 void ClipboardWindowDestroyed(WND *w);
 void ClipboardDisown(WND *w);
 void ClipboardThreadDestroyed(W32THREAD *t);
+void InputBlockThreadGone(W32THREAD *t);
 void ClipboardHostChanged(ULONG mask, ULONG generation); /* the MIME_CLIP_* kinds the host clipboard holds. */
 void ClipboardHostRequest(ULONG kind, ULONG id);
 UINT ClipboardFormatOfKind(ULONG kind);

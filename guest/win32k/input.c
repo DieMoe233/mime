@@ -543,9 +543,14 @@ DWORD InputLastTime;
 BOOLEAN InputPointerOutside;
 BOOLEAN InputCursorByProgram;
 
+/* the thread whose BlockInput keeps the input of the devices from the programs, gptiBlockInput. */
+static W32THREAD *g_block_input;
+
 static void dispatch_event(const MimeInputEvent *in, BOOLEAN injected, ULONG_PTR extra)
 {
     W32THREAD *t = nullptr;
+    if (g_block_input && !injected && in->type >= MIME_INPUT_MOUSE_MOVE && in->type <= MIME_INPUT_CHAR)
+        return;
     InputLastTime = W32TickCount();
     MimeInputEvent copy = *in;
     const MimeInputEvent *ev = &copy;
@@ -1936,14 +1941,35 @@ BOOL NTAPI NtUserGetCurrentInputMessageSource(INPUT_MESSAGE_SOURCE *user_source)
 }
 
 /* _BlockInput: only a process of high integrity may block the input of the desktop, the others are refused. */
+/*
+ * _BlockInput: only one thread blocks at a time and only it lets go, with no error either way. the input of the
+ * devices is dropped meanwhile, what SendInput injects goes through.
+ */
 BOOL NTAPI NtUserBlockInput(BOOL block)
 {
     if (block && SeThreadIntegrityRid() < SECURITY_MANDATORY_HIGH_RID) {
         W32SetLastError(ERROR_ACCESS_DENIED);
         return FALSE;
     }
-    W32SetLastError(ERROR_NOT_SUPPORTED);
-    return FALSE;
+    UserEnter();
+    W32THREAD *t = W32GetThread();
+    BOOL ok = FALSE;
+    if (block && t && !g_block_input) {
+        g_block_input = t;
+        ok = TRUE;
+    } else if (!block && t && g_block_input == t) {
+        g_block_input = nullptr;
+        ok = TRUE;
+    }
+    UserLeave();
+    return ok;
+}
+
+/* the input comes back when the thread that blocked it ends. */
+void InputBlockThreadGone(W32THREAD *t)
+{
+    if (g_block_input == t)
+        g_block_input = nullptr;
 }
 
 /*
