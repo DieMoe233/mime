@@ -142,6 +142,8 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING class_id, IActivationFactory **fa
         return CredentialFactory(factory);
     if (is(class_id, L"Windows.Security.Credentials.PasswordCredentialPropertyStore"))
         return StoreFactory(factory);
+    if (is(class_id, L"Windows.Security.Credentials.PasswordVault"))
+        return PasswordVaultFactory(factory);
     RoOriginateError(CLASS_E_CLASSNOTAVAILABLE, class_id);
     return CLASS_E_CLASSNOTAVAILABLE;
 }

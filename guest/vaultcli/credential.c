@@ -105,15 +105,23 @@ static HRESULT STDMETHODCALLTYPE put_password(void *This, HSTRING value)
     return S_OK;
 }
 
-/*
- * the password of a named credential comes from the web password items of the default vault. mime keeps no vault,
- * PasswordVault is not served, so no item is ever found: windows answers ERROR_NOT_FOUND from VaultGetItem then.
- */
+HRESULT VaultHresult(DWORD error)
+{
+    return (HRESULT)error <= 0 ? (HRESULT)error : (HRESULT)((error & 0xFFFF) | 0x80070000);
+}
+
+const GUID VaultDefaultVault = {0x4BF4C442, 0x9B8A, 0x41A0, {0xB3, 0x80, 0xDD, 0x4A, 0x70, 0x4D, 0xDB, 0x28}};
+const GUID VaultWebPasswordSchema = {0x3CCD5499, 0x87A8, 0x4B10, {0xA2, 0x15, 0x60, 0x88, 0x88, 0xDD, 0x3B, 0x55}};
+
+/* the password of a named credential comes from its web password item of the default vault. */
 static HRESULT STDMETHODCALLTYPE retrieve_password(void *This)
 {
     CREDENTIAL *c = credential_of(This);
     AcquireSRWLockShared(&c->Lock);
     BOOL have = c->Password || c->PasswordLoaded, named = c->Resource && c->UserName;
+    VLT_ELEMENT resource = {1, {VLT_STRING}}, identity = {2, {VLT_STRING}};
+    resource.Value.String = (WCHAR *)WindowsGetStringRawBuffer(c->Resource, nullptr);
+    identity.Value.String = (WCHAR *)WindowsGetStringRawBuffer(c->UserName, nullptr);
     ReleaseSRWLockShared(&c->Lock);
     if (have)
         return S_OK;
@@ -121,9 +129,38 @@ static HRESULT STDMETHODCALLTYPE retrieve_password(void *This)
         VaultOriginate(E_INVALIDARG, VAULT_INVALID_ARGUMENT);
         return E_INVALIDARG;
     }
-    HRESULT hr = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
-    VaultOriginate(hr, VAULT_GET_FAILED);
-    return hr;
+    HANDLE vault = nullptr;
+    DWORD error = VaultOpenVault(&VaultDefaultVault, 0, &vault);
+    if (error) {
+        VaultOriginate(VaultHresult(error), VAULT_OPEN_FAILED);
+        return VaultHresult(error);
+    }
+    VLT_ITEM *item = nullptr;
+    error = VaultGetItem(vault, &VaultWebPasswordSchema, &resource, &identity, nullptr, nullptr, 0, &item);
+    VaultCloseVault(&vault);
+    if (error) {
+        VaultFree(item);
+        VaultOriginate(VaultHresult(error), VAULT_GET_FAILED);
+        return VaultHresult(error);
+    }
+    HRESULT hr = S_OK;
+    HSTRING password = nullptr;
+    if (item->Authenticator && item->Authenticator->Value.String) {
+        hr = WindowsCreateString(item->Authenticator->Value.String, (UINT32)wcslen(item->Authenticator->Value.String),
+                                 &password);
+        if (FAILED(hr))
+            VaultOriginate(hr, VAULT_CREATE_PASSWORD);
+    }
+    VaultFree(item);
+    if (FAILED(hr))
+        return hr;
+    AcquireSRWLockExclusive(&c->Lock);
+    HSTRING old = c->Password;
+    c->Password = password;
+    c->PasswordLoaded = TRUE;
+    ReleaseSRWLockExclusive(&c->Lock);
+    WindowsDeleteString(old);
+    return S_OK;
 }
 
 /* the property set is made with the first call and kept. */
@@ -137,7 +174,7 @@ static HRESULT STDMETHODCALLTYPE get_properties(void *This, void **out)
     AcquireSRWLockExclusive(&c->Lock);
     HRESULT hr = S_OK;
     if (!c->Properties) {
-        hr = StoreCreateSet(nullptr, FALSE, &c->Properties);
+        hr = StoreCreateSet(nullptr, nullptr, FALSE, &c->Properties);
         if (FAILED(hr))
             VaultOriginate(hr, VAULT_CREATE_SET);
     }
@@ -209,13 +246,78 @@ static HRESULT credential_initialize(CREDENTIAL *c, HSTRING resource, HSTRING us
     if (error)
         return HRESULT_FROM_WIN32(error);
     static const GUID ie_app_id = {0x4E3CB6D5, 0x2556, 0x4CD8, {0xA4, 0x8D, 0xC7, 0x55, 0xC7, 0x37, 0xCB, 0xA6}};
-    hr = StoreCreateSet(privileged ? &ie_app_id : nullptr, FALSE, &c->Properties);
+    hr = StoreCreateSet(nullptr, privileged ? &ie_app_id : nullptr, FALSE, &c->Properties);
     if (FAILED(hr)) {
         VaultOriginate(hr, VAULT_CREATE_SET);
         return hr;
     }
     c->PasswordLoaded = TRUE;
     return S_OK;
+}
+
+/*
+ * CPasswordCredential::ItemToCredential: the resource and the user of the item, its application in the property
+ * set, and its password when the item has one.
+ */
+HRESULT CredentialFromItem(const VLT_ITEM *item, void **out)
+{
+    *out = nullptr;
+    CREDENTIAL *c;
+    HRESULT hr = credential_new(&c);
+    if (FAILED(hr)) {
+        RoOriginateError(hr, nullptr);
+        return hr;
+    }
+    const GUID *application_id = nullptr;
+    for (DWORD i = 0; i < item->Count; i++)
+        if (item->Properties[i].Id == 100 && item->Properties[i].Value.Type == VLT_BYTES &&
+            item->Properties[i].Value.Bytes.Size == sizeof(GUID)) {
+            application_id = (const GUID *)item->Properties[i].Value.Bytes.Data;
+            break;
+        }
+    hr = StoreCreateSet(item->Name, application_id, (item->Flags & VLT_HIDDEN) != 0, &c->Properties);
+    if (FAILED(hr))
+        VaultOriginate(hr, VAULT_CREATE_SET);
+    const WCHAR *texts[3] = {item->Resource && item->Resource->Value.Type == VLT_STRING ? item->Resource->Value.String
+                                                                                        : nullptr,
+                             item->Identity && item->Identity->Value.Type == VLT_STRING ? item->Identity->Value.String
+                                                                                        : nullptr,
+                             item->Authenticator && item->Authenticator->Value.Type == VLT_STRING
+                                 ? item->Authenticator->Value.String
+                                 : nullptr};
+    HSTRING *fields[3] = {&c->Resource, &c->UserName, &c->Password};
+    for (int i = 0; i < 3 && SUCCEEDED(hr); i++)
+        if (texts[i])
+            hr = WindowsCreateString(texts[i], (UINT32)wcslen(texts[i]), fields[i]);
+    if (FAILED(hr)) {
+        WrtAgileRelease((WRT_IFACE *)WrtAgileIface(&c->Object));
+        return hr;
+    }
+    c->PasswordLoaded = texts[2] != nullptr;
+    *out = WrtAgileIface(&c->Object);
+    return S_OK;
+}
+
+/* the strings and the property set of a credential of this library, which PasswordVault takes as its own class. */
+HRESULT CredentialFields(void *credential, HSTRING *resource, HSTRING *user, HSTRING *password, IInspectable **store)
+{
+    *resource = *user = *password = nullptr;
+    *store = nullptr;
+    if (!credential || *(const void *const **)credential != g_credential_vtbl)
+        return E_INVALIDARG;
+    CREDENTIAL *c = credential_of(credential);
+    AcquireSRWLockShared(&c->Lock);
+    HRESULT hr = WindowsDuplicateString(c->Resource, resource);
+    if (SUCCEEDED(hr))
+        hr = WindowsDuplicateString(c->UserName, user);
+    if (SUCCEEDED(hr))
+        hr = WindowsDuplicateString(c->Password, password);
+    if (SUCCEEDED(hr) && c->Properties) {
+        *store = c->Properties;
+        (*store)->lpVtbl->AddRef(*store);
+    }
+    ReleaseSRWLockShared(&c->Lock);
+    return hr;
 }
 
 /* ------------------------------------------------------------------ the factory */

@@ -35,7 +35,63 @@ enum {
     VAULT_CREATE_SET = 1018,
     VAULT_INSERT_FAILED = 1019,
     VAULT_RESTRICTED = 1020,
+    VAULT_OPEN_FAILED = 1006,
+    VAULT_ADD_FAILED = 1007,
+    VAULT_REMOVE_FAILED = 1008,
+    VAULT_INVALID_SEARCH = 1010,
+    VAULT_FIND_FAILED = 1011,
+    VAULT_ENUMERATE_FAILED = 1012,
+    VAULT_LIMIT = 1021,
 };
+
+/* the items of the vault as the interface of the service has them, for the classes of the library. */
+typedef struct VLT_ELEMENT {
+    int Id;
+    struct {
+        int Type;
+        union {
+            BYTE Boolean;
+            INT32 Int;
+            double Double;
+            GUID Guid;
+            WCHAR *String;
+            struct {
+                DWORD Size;
+                BYTE *Data;
+            } Bytes;
+            void *Sid;
+        };
+    } Value;
+} VLT_ELEMENT;
+
+typedef struct VLT_ITEM {
+    GUID SchemaId;
+    WCHAR *Name;
+    VLT_ELEMENT *Resource, *Identity, *Authenticator, *PackageSid;
+    FILETIME LastModified;
+    DWORD Flags, Count;
+    VLT_ELEMENT *Properties;
+} VLT_ITEM;
+
+#define VLT_STRING 7
+#define VLT_BYTES 8
+#define VLT_HIDDEN 0x800
+
+#ifndef VAULT_CLIENT_ONLY
+DWORD WINAPI VaultOpenVault(const GUID *VaultId, DWORD Flags, HANDLE *Vault);
+DWORD WINAPI VaultCloseVault(HANDLE *Vault);
+DWORD WINAPI VaultAddItem(HANDLE Vault, VLT_ITEM *Item, void *Reserved, HWND Parent, DWORD Flags);
+DWORD WINAPI VaultGetItem(HANDLE Vault, const GUID *SchemaId, VLT_ELEMENT *Resource, VLT_ELEMENT *Identity,
+                          VLT_ELEMENT *PackageSid, HWND Owner, DWORD Flags, VLT_ITEM **Item);
+DWORD WINAPI VaultRemoveItem(HANDLE Vault, const GUID *SchemaId, VLT_ELEMENT *Resource, VLT_ELEMENT *Identity,
+                             VLT_ELEMENT *PackageSid, DWORD Flags);
+DWORD WINAPI VaultFindItems(HANDLE Vault, const GUID *SchemaId, VLT_ELEMENT *Value, HWND Parent, DWORD Flags,
+                            DWORD *Count, VLT_ITEM **Items);
+DWORD WINAPI VaultEnumerateItems(HANDLE Vault, DWORD Flags, DWORD *Count, VLT_ITEM **Items);
+void WINAPI VaultFree(void *Memory);
+#endif
+
+extern const GUID VaultDefaultVault, VaultWebPasswordSchema;
 
 extern HINSTANCE VaultModule;
 
@@ -53,6 +109,11 @@ ULONG STDMETHODCALLTYPE VaultFactoryRelease(void *This);
 HRESULT CredentialFactory(IActivationFactory **out);
 HRESULT StoreFactory(IActivationFactory **out);
 HRESULT StoreNew(IInspectable **out);
-HRESULT StoreCreateSet(const GUID *application_id, BOOLEAN hidden, IInspectable **out);
+HRESULT StoreCreateSet(const WCHAR *application, const GUID *application_id, BOOLEAN hidden, IInspectable **out);
+HRESULT StoreRead(IInspectable *store, HSTRING *application, GUID *application_id, BOOLEAN *hidden);
+HRESULT CredentialFromItem(const VLT_ITEM *item, void **out);
+HRESULT CredentialFields(void *credential, HSTRING *resource, HSTRING *user, HSTRING *password, IInspectable **store);
+HRESULT PasswordVaultFactory(IActivationFactory **out);
+HRESULT VaultHresult(DWORD error);
 
 #endif

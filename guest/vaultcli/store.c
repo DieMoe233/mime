@@ -243,10 +243,10 @@ static HRESULT insert(IInspectable *store, const WCHAR *key, IInspectable *value
 }
 
 /*
- * CreatePropertySet: a store with the application, empty, its id, null unless given, and whether it is hidden, all
- * made by the PropertyValue statics of wintypes.
+ * CreatePropertySet: a store with the name of the application, its id, null unless given, and whether it is hidden,
+ * all made by the PropertyValue statics of wintypes.
  */
-HRESULT StoreCreateSet(const GUID *application_id, BOOLEAN hidden, IInspectable **out)
+HRESULT StoreCreateSet(const WCHAR *application, const GUID *application_id, BOOLEAN hidden, IInspectable **out)
 {
     *out = nullptr;
     IInspectable *store;
@@ -263,8 +263,12 @@ HRESULT StoreCreateSet(const GUID *application_id, BOOLEAN hidden, IInspectable 
     if (FAILED(hr))
         VaultOriginate(hr, VAULT_CREATE_SET);
     IInspectable *value = nullptr;
+    HSTRING_HEADER text_header;
+    HSTRING text = nullptr;
+    if (SUCCEEDED(hr) && application && *application)
+        hr = WindowsCreateStringReference(application, (UINT32)wcslen(application), &text_header, &text);
     if (SUCCEEDED(hr))
-        hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, HSTRING, IInspectable **))SLOT(values, 18))(values, nullptr, &value);
+        hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, HSTRING, IInspectable **))SLOT(values, 18))(values, text, &value);
     if (SUCCEEDED(hr)) {
         hr = insert(store, g_properties[0].Name, value);
         release(value);
@@ -292,6 +296,51 @@ HRESULT StoreCreateSet(const GUID *application_id, BOOLEAN hidden, IInspectable 
     }
     *out = store;
     return S_OK;
+}
+
+static HRESULT lookup(STORE *s, const WCHAR *key, IInspectable **value)
+{
+    HSTRING_HEADER header;
+    HSTRING name;
+    WindowsCreateStringReference(key, (UINT32)wcslen(key), &header, &name);
+    *value = nullptr;
+    IInspectable *found = nullptr;
+    HRESULT hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, HSTRING, IInspectable **))SLOT(s->Map, 6))(s->Map, name, &found);
+    if (FAILED(hr) || !found)
+        return hr;
+    hr = found->lpVtbl->QueryInterface(found, &IID_IPropertyValue, (void **)value);
+    found->lpVtbl->Release(found);
+    return hr;
+}
+
+/* GetCredentialProperties: the name, the id and the hidden flag of the application, those the store has. */
+HRESULT StoreRead(IInspectable *store, HSTRING *application, GUID *application_id, BOOLEAN *hidden)
+{
+    *application = nullptr;
+    memset(application_id, 0, sizeof(*application_id));
+    *hidden = FALSE;
+    STORE *s = store_of(store);
+    IInspectable *value;
+    HRESULT hr = lookup(s, g_properties[0].Name, &value);
+    if (SUCCEEDED(hr) && value) {
+        hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, HSTRING *))SLOT(value, 19))(value, application);
+        release(value);
+    }
+    if (SUCCEEDED(hr) || hr == E_BOUNDS) {
+        hr = lookup(s, g_properties[1].Name, &value);
+        if (SUCCEEDED(hr) && value) {
+            hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, GUID *))SLOT(value, 20))(value, application_id);
+            release(value);
+        }
+    }
+    if (SUCCEEDED(hr) || hr == E_BOUNDS) {
+        hr = lookup(s, g_properties[2].Name, &value);
+        if (SUCCEEDED(hr) && value) {
+            hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, BOOLEAN *))SLOT(value, 18))(value, hidden);
+            release(value);
+        }
+    }
+    return hr == E_BOUNDS ? S_OK : hr;
 }
 
 /* ------------------------------------------------------------------ the factory */
