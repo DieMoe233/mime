@@ -515,6 +515,7 @@ typedef struct FONT_INSTANCE {
     float ScaleY;
     LONG CellScale;               /* 16.16 pixels to a unit for the leading and the widths of a cell height, 0 for the size. */
     LONG Scale16;                 /* 16.16 pixels to a unit, of the cell height or else of the size. */
+    LONG KernScale;               /* 16.16 pixels to a unit as a cell height asks, 0 for the size. */
     LONG CellAscent, CellDescent; /* of a cell height the size does not say, -1 for those of the size. */
     TEXTMETRICW Metrics;
     LONG UnderlinePos;

@@ -138,6 +138,8 @@ bool mime_ttf_gasp_any(const MimeTtfFont *font, unsigned mask);
 
 /* kern table adjustment to add to the advance of left, in font units. */
 int mime_ttf_kerning(const MimeTtfFont *font, uint16_t left, uint16_t right);
+/* pair i of the kern table as it is stored, false past the last one. */
+bool mime_ttf_kern_pair(const MimeTtfFont *font, uint32_t i, uint16_t *left, uint16_t *right, int16_t *value);
 
 void mime_ttf_metrics(const MimeTtfFont *font, MimeTtfMetrics *metrics);
 

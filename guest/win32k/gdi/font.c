@@ -1495,6 +1495,7 @@ static UCHAR smooth_of(const LOGFONTW *lf)
 typedef struct CELL_FIT {
     LONG Em;
     LONG Scale;
+    LONG Asked; /* the scale of the height before any whole size, which the kerning amounts keep. */
     LONG Ascent, Descent;
 } CELL_FIT;
 
@@ -1516,6 +1517,7 @@ static BOOLEAN fit_cell(const FONT_FACE *face, LONG height, CELL_FIT *fit)
     LONG em = FontFixMul(scale, m->units_per_em);
     if (em < 2)
         return FALSE;
+    fit->Asked = scale;
     fit->Ascent = FontFixMul(scale, m->win_ascent);
     fit->Descent = FontFixMul(scale, m->win_descent);
     if (!face->Ttf.vdmx.size) {
@@ -1613,7 +1615,7 @@ static FONT_INSTANCE *realize_face(FONT_FACE *face, const LOGFONTW *lf, UINT dpi
     for (PLIST_ENTRY e = g_instances.Flink; e != &g_instances; e = e->Flink) {
         FONT_INSTANCE *fi = CONTAINING_RECORD(e, FONT_INSTANCE, Links);
         if (fi->Face == face && fi->EmPixels == em && fi->Smooth == smooth && fi->Width == lf->lfWidth &&
-            fi->Weight == weight && fi->CellScale == fit.Scale && fi->CellAscent == fit.Ascent &&
+            fi->Weight == weight && fi->CellScale == fit.Scale && fi->KernScale == fit.Asked && fi->CellAscent == fit.Ascent &&
             fi->CellDescent == fit.Descent &&
             fi->Italic == !!lf->lfItalic && fi->Underline == !!lf->lfUnderline && fi->StrikeOut == !!lf->lfStrikeOut && fi->CharSet == charset)
             return fi;
@@ -1637,6 +1639,7 @@ static FONT_INSTANCE *realize_face(FONT_FACE *face, const LOGFONTW *lf, UINT dpi
     fi->ScaleY = (float)em / (float)m->units_per_em;
     fi->ScaleX = fi->ScaleY;
     fi->CellScale = fit.Scale;
+    fi->KernScale = fit.Asked;
     fi->Scale16 = fit.Scale ? fit.Scale
                             : (LONG)((((int64_t)em << 16) + m->units_per_em / 2) / W32Max(1, (LONG)m->units_per_em));
     fi->CellAscent = fit.Ascent;

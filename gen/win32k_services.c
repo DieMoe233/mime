@@ -107,6 +107,7 @@ void NtGdiGetDCPoint(void);
 void NtGdiGetDIBitsInternal(void);
 void NtGdiGetDeviceCaps(void);
 void NtGdiGetFontData(void);
+void NtGdiGetKerningPairs(void);
 void NtGdiGetFontUnicodeRanges(void);
 void NtGdiGetGlyphIndicesW(void);
 void NtGdiGetGlyphOutline(void);
@@ -950,6 +951,11 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtGdiGetDeviceCaps & 0xFFF] = (SERVICE){(void *)NtGdiGetDeviceCaps, STACK_ARGS(2), 1, 0};
 #else
 #warning "NtGdiGetDeviceCaps has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiGetKerningPairs
+    table[MIME_SVC_NtGdiGetKerningPairs & 0xFFF] = (SERVICE){(void *)NtGdiGetKerningPairs, STACK_ARGS(3), 1, 0};
+#else
+#warning "NtGdiGetKerningPairs has no syscall number"
 #endif
 #ifdef MIME_SVC_NtGdiGetFontData
     table[MIME_SVC_NtGdiGetFontData & 0xFFF] = (SERVICE){(void *)NtGdiGetFontData, STACK_ARGS(5), 1, 0};

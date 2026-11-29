@@ -408,6 +408,49 @@ DWORD NTAPI NtGdiGetGlyphIndicesW(HDC hdc, LPCWSTR user_text, int count, LPWORD 
     return result;
 }
 
+/*
+ * measured on windows 11: the pairs of the kern table in its order, as many as fit, and their count with no list.
+ * a glyph is named by the highest character it has, never by a0 or ad. the amount is rounded away from zero.
+ */
+typedef struct {
+    WORD wFirst, wSecond;
+    int iKernAmount;
+} KERNINGPAIR;
+
+ULONG NTAPI NtGdiGetKerningPairs(HDC hdc, ULONG count, KERNINGPAIR *user_pairs)
+{
+    UserEnter();
+    DC *dc = DcLookup(hdc);
+    FONT_INSTANCE *fi = dc ? DcGetFont(dc) : nullptr;
+    ULONG total = fi && !fi->Face->Raster ? fi->Face->Ttf.kern_count : 0;
+    ULONG give = user_pairs && count < total ? count : total;
+    KERNINGPAIR *pairs = user_pairs && give ? W32Alloc(give * sizeof(KERNINGPAIR)) : nullptr;
+    WCHAR *names = pairs ? W32Alloc(65536 * sizeof(WCHAR)) : nullptr;
+    if (names) {
+        memset(names, 0, 65536 * sizeof(WCHAR));
+        for (ULONG c = 0x20; c < 0x10000; c++) {
+            USHORT g = c == 0xA0 || c == 0xAD ? 0 : FontGlyphIndex(fi, c);
+            if (g)
+                names[g] = (WCHAR)c;
+        }
+        for (ULONG i = 0; i < give; i++) {
+            uint16_t left = 0, right = 0;
+            int16_t value = 0;
+            mime_ttf_kern_pair(&fi->Face->Ttf, i, &left, &right, &value);
+            LONGLONG scaled = (LONGLONG)(value < 0 ? -value : value) * (fi->KernScale ? fi->KernScale : fi->Scale16) + 0x8000;
+            pairs[i].wFirst = names[left];
+            pairs[i].wSecond = names[right];
+            pairs[i].iKernAmount = value < 0 ? -(int)(scaled >> 16) : (int)(scaled >> 16);
+        }
+    }
+    UserLeave();
+    if (user_pairs && give && (!names || !NT_SUCCESS(MimeCopyToUser(user_pairs, pairs, give * sizeof(KERNINGPAIR)))))
+        give = 0;
+    W32Free(names);
+    W32Free(pairs);
+    return give;
+}
+
 /* ------------------------------------------------------------------ outlines */
 
 typedef struct OUTLINE {

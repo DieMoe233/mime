@@ -359,6 +359,16 @@ void mime_ttf_hmtx(const MimeTtfFont *font, uint16_t glyph, int *advance, int *l
         *left_bearing = lsb;
 }
 
+bool mime_ttf_kern_pair(const MimeTtfFont *font, uint32_t i, uint16_t *left, uint16_t *right, int16_t *value)
+{
+    if (!font || i >= font->kern_count)
+        return false;
+    *left = u16(font->kern_pairs, 6ull * i);
+    *right = u16(font->kern_pairs, 6ull * i + 2);
+    *value = s16(font->kern_pairs, 6ull * i + 4);
+    return true;
+}
+
 int mime_ttf_kerning(const MimeTtfFont *font, uint16_t left, uint16_t right)
 {
     if (!font || !font->kern_count)
