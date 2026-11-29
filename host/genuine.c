@@ -605,3 +605,23 @@ bool mime_genuine_icon(const MimeRomEntry *rom, int32_t group, void **icon, size
     cache_path((uint32_t)index, path, sizeof(path));
     return mime_pe_icon_read(path, group, icon, icon_size);
 }
+
+/* windows keeps the version strings of a module of the system in the module itself or in its language file. */
+bool mime_genuine_description(const MimeRomEntry *rom, uint16_t *out, size_t out_chars)
+{
+    if (!rom || !rom->genuine || rom->genuine > g_genuine_count)
+        return false;
+    const GenuineEntry *e = &g_genuine[rom->genuine - 1];
+    char path[MIME_PATH_MAX];
+    cache_path(rom->genuine - 1, path, sizeof(path));
+    if (mime_pe_description_read(path, out, out_chars))
+        return true;
+    char mui[sizeof(e->path) + 16];
+    size_t directory = strlen(e->path) - strlen(e->name);
+    snprintf(mui, sizeof(mui), "%.*sen-US/%s.mui", (int)directory, e->path, e->name);
+    int32_t index = find_entry(mui);
+    if (index < 0)
+        return false;
+    cache_path((uint32_t)index, path, sizeof(path));
+    return mime_pe_description_read(path, out, out_chars);
+}

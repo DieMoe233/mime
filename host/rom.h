@@ -30,5 +30,7 @@ const MimeRomEntry *mime_rom_find(const char *path);
  * from its .mun of SystemResources, see host/genuine.c. false for any other entry.
  */
 bool mime_genuine_icon(const MimeRomEntry *rom, int32_t group, void **icon, size_t *icon_size);
+/* the FileDescription of such an entry as UTF-16, from the file or from its en-US .mui. */
+bool mime_genuine_description(const MimeRomEntry *rom, uint16_t *out, size_t out_chars);
 
 #endif
