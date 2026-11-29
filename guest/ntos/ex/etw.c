@@ -115,6 +115,7 @@
 #define TE_RELATED 96
 #define TE_SIZE 0x78
 #define TE_TYPE_EVENT 0x300
+#define TE_TYPE_EVENT_NO_REGISTRATION 0x700
 #define ETW_MAX_DATA_DESCRIPTORS 128
 
 /* the record of an event in a buffer: an EVENT_HEADER whose second word is the header type with the marker flags. */
@@ -2062,39 +2063,66 @@ static void append(ETW_SESSION *s, const UCHAR *record, ULONG size)
  * data. the record is an EVENT_HEADER, a related activity as an extended item, then the data, written to each session
  * that enables the provider for the level and keyword in this process.
  */
+static NTSTATUS write_event(ETW_REGISTRATION *r, PVOID object, const UCHAR *block);
+
+/* the guid entry an event is written under. a write with no registration finds it again under each lock. */
+static ETW_GUID_ENTRY *guid_of(ETW_REGISTRATION *r, PVOID object)
+{
+    return object ? r->Guid : find_guid(&r->Provider, FALSE);
+}
+
 NTSTATUS NTAPI NtTraceEvent(HANDLE handle, ULONG flags, ULONG length, PVOID data)
 {
-    if ((flags & 0xFF00) != TE_TYPE_EVENT)
+    if ((flags & 0xFF00) != TE_TYPE_EVENT && (flags & 0xFF00) != TE_TYPE_EVENT_NO_REGISTRATION)
         return STATUS_SUCCESS;
     UCHAR block[TE_SIZE];
     if (length < TE_SIZE || !NT_SUCCESS(KiCopyFromUser(block, data, TE_SIZE)))
         return STATUS_INVALID_PARAMETER;
+    if ((flags & 0xFF00) == TE_TYPE_EVENT_NO_REGISTRATION) {
+        /* EtwEventWriteNoRegistration: the handle is the address of the provider's guid. */
+        ETW_REGISTRATION r = {};
+        if (!NT_SUCCESS(KiCopyFromUser(&r.Provider, handle, sizeof(GUID))))
+            return STATUS_INVALID_PARAMETER;
+        PEPROCESS process = PsCurrentProcess();
+        r.Wow64 = PspIsWow64Process(process);
+        r.ProcessId = PsGetCurrentProcessId();
+        ULONG chars = process->ImagePath.Length / sizeof(WCHAR), start = chars;
+        while (start && process->ImagePath.Buffer[start - 1] != '\\')
+            start--;
+        for (ULONG i = 0; i + 1 < ETW_IMAGE_CHARS && start + i < chars; i++)
+            r.Image[i] = process->ImagePath.Buffer[start + i];
+        return write_event(&r, nullptr, block);
+    }
     PVOID object;
     NTSTATUS status = ObReferenceObjectByHandle(handle, 0x800, g_registration_type, KeGetPreviousMode(), &object, nullptr);
     if (!NT_SUCCESS(status))
         return status;
-    ETW_REGISTRATION *r = object;
+    status = write_event(object, object, block);
+    ObDereferenceObject(object);
+    return status;
+}
+
+static NTSTATUS write_event(ETW_REGISTRATION *r, PVOID object, const UCHAR *block)
+{
+    NTSTATUS status = STATUS_SUCCESS;
     UCHAR level = block[TE_LEVEL];
     USHORT id = get16(block, TE_DESCRIPTOR);
     ULONG64 keyword = get64(block, TE_KEYWORD);
     lock();
     BOOLEAN any = FALSE;
-    for (LIST_ENTRY *e = r->Guid ? r->Guid->Enables.Flink : nullptr; r->Guid && e != &r->Guid->Enables && !any;
-         e = e->Flink) {
+    ETW_GUID_ENTRY *g = guid_of(r, object);
+    for (LIST_ENTRY *e = g ? g->Enables.Flink : nullptr; g && e != &g->Enables && !any; e = e->Flink) {
         ETW_ENABLE *en = CONTAINING_RECORD(e, ETW_ENABLE, Link);
         any = session_by_id(en->Logger) && enable_covers(en, r) && wants(en, id, level, keyword);
     }
     unlock();
-    if (!any) {
-        ObDereferenceObject(object);
+    if (!any)
         return STATUS_SUCCESS;
-    }
     ULONG count = get32(block, TE_DATA_COUNT);
     ULONG64 descriptors = get64(block, TE_DATA);
     BOOLEAN related = block[TE_HAS_RELATED] != 0;
     ULONG header = EVENT_HEADER_SIZE + (related ? 8 + 16 : 0);
     if (count > ETW_MAX_DATA_DESCRIPTORS) {
-        ObDereferenceObject(object);
         return STATUS_INVALID_PARAMETER;
     }
     struct {
@@ -2103,21 +2131,17 @@ NTSTATUS NTAPI NtTraceEvent(HANDLE handle, ULONG flags, ULONG length, PVOID data
     } desc[ETW_MAX_DATA_DESCRIPTORS];
     ULONG total = header;
     if (count && !NT_SUCCESS(KiCopyFromUser(desc, (PVOID)(ULONG_PTR)descriptors, count * sizeof(desc[0])))) {
-        ObDereferenceObject(object);
         return STATUS_INVALID_PARAMETER;
     }
     for (ULONG i = 0; i < count; i++) {
         total += desc[i].Size;
         if (total > 0xFFFF) {
-            ObDereferenceObject(object);
             return STATUS_INTEGER_OVERFLOW;
         }
     }
     UCHAR *record = ExAllocatePool2(POOL_FLAG_PAGED, total, ETW_TAG);
-    if (!record) {
-        ObDereferenceObject(object);
+    if (!record)
         return STATUS_NO_MEMORY;
-    }
     memset(record, 0, header);
     put16(record, 0, (USHORT)total);
     put16(record, 2, r->Wow64 ? HEADER_TYPE_EVENT32 : HEADER_TYPE_EVENT64);
@@ -2144,8 +2168,8 @@ NTSTATUS NTAPI NtTraceEvent(HANDLE handle, ULONG flags, ULONG length, PVOID data
     }
     if (NT_SUCCESS(status)) {
         lock();
-        for (LIST_ENTRY *e = r->Guid ? r->Guid->Enables.Flink : nullptr; r->Guid && e != &r->Guid->Enables;
-             e = e->Flink) {
+        g = guid_of(r, object);
+        for (LIST_ENTRY *e = g ? g->Enables.Flink : nullptr; g && e != &g->Enables; e = e->Flink) {
             ETW_ENABLE *en = CONTAINING_RECORD(e, ETW_ENABLE, Link);
             ETW_SESSION *s = session_by_id(en->Logger);
             if (s && enable_covers(en, r) && wants(en, id, level, keyword))
@@ -2154,7 +2178,6 @@ NTSTATUS NTAPI NtTraceEvent(HANDLE handle, ULONG flags, ULONG length, PVOID data
         unlock();
     }
     ExFreePool(record);
-    ObDereferenceObject(object);
     return status;
 }
 
