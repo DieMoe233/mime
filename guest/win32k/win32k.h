@@ -1172,12 +1172,14 @@ void FrameAdjustRect(RECT *r, DWORD style, DWORD ex_style, UINT dpi);
 void FrameClientFromWindow(RECT *r, DWORD style, DWORD ex_style, UINT dpi);
 LRESULT FrameHitTest(WND *w, POINT pt);
 void FramePaint(WND *w);
+void FramePrint(WND *w, DC *dc);
 BOOLEAN FrameIsDark(WND *w);
 BOOLEAN FrameThemed(void);
 BOOLEAN FrameDrawScrollPart(SURFACE *s, const REGION *clip, const RECT *r, int part, int state, UINT dpi);
 
 /* scrollbar.c: the scroll bars of a frame, drawn and tracked as DefWindowProc does. */
 void ScrollPaint(WND *w, SURFACE *s, const REGION *clip);
+void ScrollPaintAt(WND *w, SURFACE *s, const REGION *clip, POINT origin);
 void ScrollRedraw(WND *w);
 void ScrollMouse(WND *w, UINT msg, LONG hit, POINT pt);
 void ScrollTrack(WND *w, int bar, POINT pt);

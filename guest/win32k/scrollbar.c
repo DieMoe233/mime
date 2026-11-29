@@ -266,10 +266,16 @@ static void draw_bar(WND *w, int bar, SURFACE *s, const REGION *clip, POINT shif
 /* the bars of a window into the surface of its top level window, with the clip of its frame. */
 void ScrollPaint(WND *w, SURFACE *s, const REGION *clip)
 {
+    WND *top = WndTopLevel(w);
+    ScrollPaintAt(w, s, clip, (POINT){w->WindowRect.left - top->WindowRect.left, w->WindowRect.top - top->WindowRect.top});
+}
+
+/* the bars of w into s, where the window's top left corner is origin. */
+void ScrollPaintAt(WND *w, SURFACE *s, const REGION *clip, POINT origin)
+{
     if (!(w->Style & (WS_VSCROLL | WS_HSCROLL)) || (w->Style & WS_MINIMIZE))
         return;
-    WND *top = WndTopLevel(w);
-    POINT shift = {-top->WindowRect.left, -top->WindowRect.top};
+    POINT shift = {origin.x - w->WindowRect.left, origin.y - w->WindowRect.top};
     draw_bar(w, SB_VERT, s, clip, shift);
     draw_bar(w, SB_HORZ, s, clip, shift);
     RECT v, h;

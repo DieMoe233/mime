@@ -1975,6 +1975,89 @@ static HCURSOR system_cursor_for_hit(LONG hit)
     }
 }
 
+/* the windows a WM_PRINT goes on to: the children of w, or the top level windows it owns. */
+static ULONG print_targets(WND *w, BOOLEAN owned, HWND **out)
+{
+    ULONG count = 0;
+    WND *first = owned ? WndDesktop()->FirstChild : w->FirstChild;
+    for (WND *c = first; c; c = c->Next)
+        count++;
+    *out = count ? W32Alloc(count * sizeof(HWND)) : nullptr;
+    if (!*out)
+        return 0;
+    ULONG n = 0;
+    for (WND *c = first; c && n < count; c = c->Next)
+        if ((c->Style & WS_VISIBLE) && !(c->Flags & WNDF_DESTROYING) && (!owned || c->Owner == w))
+            (*out)[n++] = WndHandle(c);
+    return n;
+}
+
+/* each child or owned window prints at its place in w's window, the children in the order of the list. */
+static void print_others(WND *w, HDC hdc, POINT base, ULONG flags, BOOLEAN owned)
+{
+    HWND *list;
+    ULONG n = print_targets(w, owned, &list);
+    for (ULONG i = 0; i < n; i++) {
+        WND *c = WndLookup(list[i]);
+        if (!c)
+            continue;
+        int saved = NtGdiSaveDC(hdc);
+        if (!saved)
+            break;
+        NtGdiSetWindowOrgEx(hdc, base.x - c->WindowRect.left, base.y - c->WindowRect.top, nullptr);
+        if (!owned && !(c->Class && (c->Class->Style & CS_PARENTDC)))
+            NtGdiIntersectClipRect(hdc, 0, 0, c->WindowRect.right - c->WindowRect.left,
+                                   c->WindowRect.bottom - c->WindowRect.top);
+        UserReference(&c->Header);
+        MsgSend(c, WM_PRINT, (WPARAM)hdc, flags);
+        UserDereference(&c->Header);
+        NtGdiRestoreDC(hdc, saved);
+    }
+    W32Free(list);
+}
+
+/*
+ * as win32kfull's xxxDWPPrint: the frame, then the client area at its place in the window through WM_ERASEBKGND and
+ * WM_PRINTCLIENT, then the children with their frames and backgrounds, then the owned windows. the origin of the
+ * context is the window's top left corner.
+ */
+static LRESULT print_window(WND *w, HDC hdc, ULONG flags)
+{
+    if ((flags & PRF_CHECKVISIBLE) && !WndIsVisible(w))
+        return 0;
+    if (flags & PRF_NONCLIENT) {
+        DC *dc = DcLookup(hdc);
+        if (dc)
+            FramePrint(w, dc);
+    }
+    if (!(flags & PRF_CLIENT))
+        return 1;
+    int saved = NtGdiSaveDC(hdc);
+    if (!saved)
+        return 0;
+    DC *dc = DcLookup(hdc);
+    POINT org = dc ? dc->State.WindowOrg : (POINT){0, 0};
+    if (flags & PRF_NONCLIENT)
+        NtGdiSetWindowOrgEx(hdc, org.x + w->WindowRect.left - w->ClientRect.left,
+                            org.y + w->WindowRect.top - w->ClientRect.top, nullptr);
+    NtGdiIntersectClipRect(hdc, 0, 0, w->ClientRect.right - w->ClientRect.left,
+                           w->ClientRect.bottom - w->ClientRect.top);
+    UserReference(&w->Header);
+    if (flags & PRF_ERASEBKGND)
+        MsgSend(w, WM_ERASEBKGND, (WPARAM)hdc, 0);
+    if (!w->Header.Destroyed)
+        MsgSend(w, WM_PRINTCLIENT, (WPARAM)hdc, flags);
+    NtGdiRestoreDC(hdc, saved);
+    POINT base = {org.x + w->WindowRect.left, org.y + w->WindowRect.top};
+    if ((flags & PRF_CHILDREN) && !w->Header.Destroyed)
+        print_others(w, hdc, base, (flags & ~(PRF_CHECKVISIBLE | PRF_NONCLIENT | PRF_ERASEBKGND)) | PRF_NONCLIENT |
+                     PRF_ERASEBKGND, FALSE);
+    if ((flags & PRF_OWNED) && !w->Header.Destroyed)
+        print_others(w, hdc, base, flags, TRUE);
+    UserDereference(&w->Header);
+    return 1;
+}
+
 static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN user)
 {
     UINT dpi = WndFrameDpi(w);
@@ -2037,6 +2120,9 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
     case WM_NCPAINT:
         FramePaint(w);
         return 0;
+
+    case WM_PRINT:
+        return print_window(w, (HDC)wparam, (ULONG)lparam);
 
     case WM_GETTITLEBARINFOEX: {
         TITLEBARINFOEX info;
