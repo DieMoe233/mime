@@ -109,6 +109,8 @@ MIME_DEFINE_GUID(IID_IHttpClient2, 0xCDD83348, 0xE8B7, 0x4CEC, 0xB1, 0xB0, 0xDC,
 MIME_DEFINE_GUID(IID_IHttpClient3, 0x1172FD01, 0x9899, 0x4194, 0x96, 0x3F, 0x8F, 0x9D, 0x72, 0xA7, 0xEC, 0x15);
 MIME_DEFINE_GUID(IID_IHttpRequestMessage2, 0xC3C60489, 0x62C2, 0x4A3F, 0x95, 0x54, 0x22, 0x6E, 0x7C, 0x60, 0xBD, 0x96);
 MIME_DEFINE_GUID(IID_IOutputStream, 0x905A0FE6, 0xBC53, 0x11DF, 0x8C, 0x49, 0x00, 0x1E, 0x4F, 0xC6, 0x86, 0xDA);
+MIME_DEFINE_GUID(IID_IUriRuntimeClassFactory_, 0x44A9796F, 0x723E, 0x4FDF, 0xA2, 0x18, 0x03, 0x3E, 0x75, 0xB0, 0xC0,
+                 0x84);
 MIME_DEFINE_GUID(IID_IBufferFactory_, 0x71AF914D, 0xC10F, 0x484B, 0xBC, 0x50, 0x14, 0xBC, 0x62, 0x3B, 0x3A, 0x27);
 
 MIME_DEFINE_GUID(IID_IVector_ChainValidationResult, 0xD7828CF7, 0x4301, 0x58D3, 0xAA, 0xB5, 0x06, 0xE5, 0xEE, 0xFC,
@@ -142,6 +144,7 @@ MIME_DEFINE_GUID(IID_IMapView_String_String, 0xAC7F26F2, 0xFEB7, 0x5B2A, 0x8A, 0
                  0x2C, 0xAE, 0xDE);
 
 #define E_BOUNDS_ ((HRESULT)0x8000000BL)
+#define INET_E_SECURITY_PROBLEM ((HRESULT)0x800C000EL)
 /* HTTP_E_STATUS_UNEXPECTED, and the base the status codes of 3xx to 5xx are added to. */
 #define HTTP_E_STATUS_UNEXPECTED ((HRESULT)0x80190001L)
 #define HTTP_E_STATUS_BASE 0x80190000u
@@ -274,8 +277,16 @@ RESPONSE *HttpResponseOf(void *iface);
 void HttpResponseFill(RESPONSE *r, const WCHAR *reason, INT32 version, IInspectable *request, IInspectable *content);
 HEADERS *HttpResponseHeaders(RESPONSE *r);
 HEADERS *HttpRequestHeaders(REQUEST *r);
-/* what the secure connection of the request handle tells about the server, kept on the request message. */
-void HttpTransportFill(REQUEST *r, HINTERNET request);
+/* the HttpTransportInformation of the message, referenced. */
+IUnknown *HttpRequestTransport(REQUEST *r);
+/* the url the message is being sent to now, the request uri replaced when a redirect changed it. */
+void HttpRequestSending(REQUEST *r, const WCHAR *url);
+
+/* ------------------------------------------------------------------ transport.c */
+
+HRESULT HttpTransportNew(IUnknown **out);
+/* what the secure connection of a request being sent to that url tells of the server, or nothing for http. */
+void HttpTransportUpdate(IUnknown *transport, HINTERNET request, const WCHAR *url);
 /* S_OK for a status of 2xx, else the HTTP_E_STATUS windows fails with. */
 HRESULT HttpStatusError(UINT32 status);
 UINT32 HttpResponseStatus(RESPONSE *r);
@@ -333,8 +344,8 @@ HRESULT HttpEnumVectorNew(const ENUM_VECTOR_TYPE *type, BOOL read_only, const IN
 /* a copy of the values of one of our vectors, a heap array. */
 HRESULT HttpEnumVectorItems(void *vector, INT32 **items, UINT32 *count);
 extern const ENUM_VECTOR_TYPE HttpChainValidationResults;
-/* the IVectorView<Certificate> of no certificate, as the vector type of an enumeration that is never filled. */
-extern const ENUM_VECTOR_TYPE HttpNoCertificates;
+/* an IVectorView<Certificate> of the certificates given, each referenced. */
+HRESULT HttpCertificateViewNew(IUnknown *const *items, UINT32 count, void **out);
 
 /* ------------------------------------------------------------------ content.c */
 

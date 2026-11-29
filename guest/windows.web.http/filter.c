@@ -265,10 +265,7 @@ static HRESULT STDMETHODCALLTYPE clear_authentication_cache(void *This)
     return S_OK;
 }
 
-/*
- * the handlers of ServerCustomValidationRequested are kept, and not called: the arguments carry the certificate
- * of the server, a class of certenroll that mime has not.
- */
+/* the handlers of ServerCustomValidationRequested are called while each request over https is being sent. */
 static HRESULT STDMETHODCALLTYPE add_validation(void *This, IUnknown *handler, EventRegistrationToken *token)
 {
     if (!handler)
@@ -295,6 +292,217 @@ static const void *const g_filter3_vtbl[] = {WRT_SLOTS_INSPECTABLE, get_cookie_u
 static const void *const g_filter4_vtbl[] = {WRT_SLOTS_INSPECTABLE, add_validation, remove_validation,
                                              clear_authentication_cache};
 static const void *const g_filter5_vtbl[] = {WRT_SLOTS_INSPECTABLE, get_user};
+
+/* ------------------------------------------------------------------ ServerCustomValidationRequested */
+
+MIME_DEFINE_GUID(IID_IHttpServerCustomValidationRequestedEventArgs, 0x3165FE32, 0xE7DD, 0x48B7, 0xA3, 0x61, 0x93,
+                 0x9C, 0x75, 0x0E, 0x63, 0xCC);
+MIME_DEFINE_GUID(IID_IDeferralFactory, 0x65A1ECC5, 0x3FB5, 0x4832, 0x8C, 0xA9, 0xF0, 0x61, 0xB2, 0x81, 0xD1, 0x3A);
+MIME_DEFINE_GUID(IID_DeferralCompletedHandler, 0xED32A372, 0xF3C8, 0x4FAA, 0x9C, 0xFB, 0x47, 0x01, 0x48, 0xDA, 0x38,
+                 0x88);
+
+/*
+ * the arguments: the request message, whose transport information answers for the certificate, and the deferrals of
+ * DeferrableEventArgs, which the send waits for once every handler returned.
+ */
+typedef struct VALIDATION {
+    WRT_AGILE Object;
+    IInspectable *Request;
+    IUnknown *Transport;
+    volatile LONG Pending;
+    HANDLE Done;
+    volatile LONG Rejected;
+} VALIDATION;
+
+static VALIDATION *validation_of(void *iface)
+{
+    return (VALIDATION *)((WRT_IFACE *)iface)->Owner;
+}
+
+static HRESULT STDMETHODCALLTYPE validation_request(void *This, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = validation_of(This)->Request;
+    HttpAddRef(*out);
+    return S_OK;
+}
+
+/* the members of the transport information, slots 6 to 9 of IHttpTransportInformation. */
+static HRESULT STDMETHODCALLTYPE validation_certificate(void *This, void **out)
+{
+    IUnknown *t = validation_of(This)->Transport;
+    return ((HRESULT(STDMETHODCALLTYPE *)(void *, void **))SLOT(t, 6))(t, out);
+}
+
+static HRESULT STDMETHODCALLTYPE validation_severity(void *This, INT32 *out)
+{
+    IUnknown *t = validation_of(This)->Transport;
+    return ((HRESULT(STDMETHODCALLTYPE *)(void *, INT32 *))SLOT(t, 7))(t, out);
+}
+
+static HRESULT STDMETHODCALLTYPE validation_errors(void *This, void **out)
+{
+    IUnknown *t = validation_of(This)->Transport;
+    return ((HRESULT(STDMETHODCALLTYPE *)(void *, void **))SLOT(t, 8))(t, out);
+}
+
+static HRESULT STDMETHODCALLTYPE validation_intermediates(void *This, void **out)
+{
+    IUnknown *t = validation_of(This)->Transport;
+    return ((HRESULT(STDMETHODCALLTYPE *)(void *, void **))SLOT(t, 9))(t, out);
+}
+
+static HRESULT STDMETHODCALLTYPE validation_reject(void *This)
+{
+    validation_of(This)->Rejected = TRUE;
+    return S_OK;
+}
+
+static void validation_done(VALIDATION *v)
+{
+    if (!InterlockedDecrement(&v->Pending))
+        SetEvent(v->Done);
+}
+
+/* the DeferralCompletedHandler of one deferral, which holds the arguments until it is called. */
+typedef struct COMPLETED {
+    const void *const *Vtbl;
+    volatile LONG Refs;
+    VALIDATION *Validation;
+    volatile LONG Called;
+} COMPLETED;
+
+static HRESULT STDMETHODCALLTYPE completed_query(COMPLETED *c, REFIID riid, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IAgileObject) ||
+        IsEqualIID(riid, &IID_DeferralCompletedHandler)) {
+        InterlockedIncrement(&c->Refs);
+        *out = c;
+        return S_OK;
+    }
+    *out = nullptr;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE completed_add_ref(COMPLETED *c)
+{
+    return (ULONG)InterlockedIncrement(&c->Refs);
+}
+
+/* as with windows, a deferral that is let go without being completed holds the request. */
+static ULONG STDMETHODCALLTYPE completed_release(COMPLETED *c)
+{
+    LONG refs = InterlockedDecrement(&c->Refs);
+    if (!refs) {
+        HttpRelease(WrtAgileIface(&c->Validation->Object));
+        HeapFree(GetProcessHeap(), 0, c);
+    }
+    return (ULONG)refs;
+}
+
+static HRESULT STDMETHODCALLTYPE completed_invoke(COMPLETED *c)
+{
+    if (!InterlockedExchange(&c->Called, TRUE))
+        validation_done(c->Validation);
+    return S_OK;
+}
+
+static const void *const g_completed_vtbl[] = {completed_query, completed_add_ref, completed_release,
+                                               completed_invoke};
+
+/* a Windows.Foundation.Deferral of wintypes, completed through its handler. */
+static HRESULT STDMETHODCALLTYPE validation_deferral(void *This, void **out)
+{
+    static const WCHAR name[] = L"Windows.Foundation.Deferral";
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    VALIDATION *v = validation_of(This);
+    COMPLETED *c = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*c));
+    if (!c)
+        return E_OUTOFMEMORY;
+    c->Vtbl = g_completed_vtbl;
+    c->Refs = 1;
+    c->Validation = v;
+    HttpAddRef(This);
+    InterlockedIncrement(&v->Pending);
+    HSTRING_HEADER header;
+    HSTRING class_id;
+    void *factory = nullptr;
+    HRESULT hr = WindowsCreateStringReference(name, RTL_NUMBER_OF(name) - 1, &header, &class_id);
+    if (SUCCEEDED(hr))
+        hr = RoGetActivationFactory(class_id, &IID_IDeferralFactory, &factory);
+    if (SUCCEEDED(hr))
+        hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, void *, void **))SLOT(factory, 6))(factory, c, out);
+    HttpRelease(factory);
+    if (FAILED(hr))
+        completed_invoke(c);
+    completed_release(c);
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE validation_to_string(void *This, HSTRING *out)
+{
+    IUnknown *string = nullptr;
+    IUnknown *t = validation_of(This)->Transport;
+    HRESULT hr = t->lpVtbl->QueryInterface(t, &IID_IWrtStringable, (void **)&string);
+    if (SUCCEEDED(hr))
+        hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, HSTRING *))SLOT(string, 6))(string, out);
+    HttpRelease(string);
+    return hr;
+}
+
+static const void *const g_validation_vtbl[] = {WRT_SLOTS_INSPECTABLE,    validation_request,
+                                                validation_certificate,   validation_severity,
+                                                validation_errors,        validation_intermediates,
+                                                validation_reject,        validation_deferral};
+static const void *const g_validation_string_vtbl[] = {WRT_SLOTS_INSPECTABLE, validation_to_string};
+
+static void validation_destroy(WRT_OBJECT *object)
+{
+    VALIDATION *v = (VALIDATION *)object;
+    HttpRelease(v->Request);
+    HttpRelease(v->Transport);
+    if (v->Done)
+        CloseHandle(v->Done);
+    HeapFree(GetProcessHeap(), 0, v);
+}
+
+static const WRT_CLASS g_validation_class = {L"Windows.Web.Http.Filters.HttpServerCustomValidationRequestedEventArgs",
+                                             3,
+                                             {&IID_IHttpServerCustomValidationRequestedEventArgs,
+                                              &IID_IWeakReferenceSource, &IID_IWrtStringable},
+                                             0,
+                                             validation_destroy};
+
+/* the handlers of the filter called with the request, then the deferrals waited for: whether it is rejected. */
+static BOOL validate(FILTER *f, REQUEST *request)
+{
+    VALIDATION *v = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*v));
+    if (!v)
+        return FALSE;
+    const void *vtables[] = {g_validation_vtbl, &WrtWeakSourceVtbl, g_validation_string_vtbl};
+    WrtAgileInit(&v->Object, &g_validation_class, vtables);
+    v->Request = HttpRequestIface(request);
+    HttpAddRef(v->Request);
+    v->Transport = HttpRequestTransport(request);
+    v->Pending = 1;
+    v->Done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    IInspectable *args = WrtAgileIface(&v->Object);
+    if (!v->Done) {
+        HttpRelease(args);
+        return FALSE;
+    }
+    WrtEventInvoke(&f->Validation, HttpFilterIface(f), args);
+    validation_done(v);
+    WaitForSingleObject(v->Done, INFINITE);
+    BOOL rejected = v->Rejected != 0;
+    HttpRelease(args);
+    return rejected;
+}
 
 /* ------------------------------------------------------------------ the send */
 
@@ -464,7 +672,50 @@ typedef struct SEND {
     SEND_RESULT Result;
     SRWLOCK Lock;
     TRANSFER *Live;
+    HRESULT Refused;
 } SEND;
+
+/*
+ * HttpRequestContext::InternetStatusCallback and SendRequestOperation::SendingRequestCallback: when a request is being
+ * sent, after the handshake of a secure connection, the message takes the url wininet sends to and the transport
+ * information of the connection, and the filter's handlers may reject the server, which closes the request.
+ */
+static void CALLBACK status_callback(HINTERNET handle, DWORD_PTR context, DWORD status, LPVOID info, DWORD length)
+{
+    if (status != INTERNET_STATUS_SENDING_REQUEST)
+        return;
+    SEND *send = (SEND *)context;
+    WCHAR *url = nullptr;
+    DWORD size = 0;
+    InternetQueryOptionW(handle, INTERNET_OPTION_URL, nullptr, &size);
+    if (size && (url = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size + 2 * sizeof(WCHAR))) &&
+        !InternetQueryOptionW(handle, INTERNET_OPTION_URL, url, &size))
+        url[0] = 0;
+    if (!url || !*url) {
+        HeapFree(GetProcessHeap(), 0, url);
+        return;
+    }
+    HttpRequestSending(send->Request, url);
+    IUnknown *transport = HttpRequestTransport(send->Request);
+    HttpTransportUpdate(transport, handle, url);
+    HttpRelease(transport);
+    BOOL secure = !_wcsnicmp(url, L"https:", 6);
+    HeapFree(GetProcessHeap(), 0, url);
+    if (!secure || !WrtEventCount(&send->Filter->Validation))
+        return;
+    if (!validate(send->Filter, send->Request))
+        return;
+    send->Refused = INET_E_SECURITY_PROBLEM;
+    AcquireSRWLockShared(&send->Lock);
+    TRANSFER *t = send->Live;
+    if (t)
+        InterlockedIncrement(&t->Refs);
+    ReleaseSRWLockShared(&send->Lock);
+    if (t) {
+        HttpTransferAbort(t);
+        HttpTransferRelease(t);
+    }
+}
 
 static void cancel_send(void *context)
 {
@@ -609,9 +860,11 @@ static HRESULT send_request(SEND *send, WRT_ASYNC *operation, HTTP_PROGRESS *pro
         if (f->CookieUsage == 1)
             flags |= INTERNET_FLAG_NO_COOKIES;
         transfer->Request = HttpOpenRequestW(transfer->Connection, method_text, object, nullptr, nullptr, nullptr,
-                                             flags, 0);
+                                             flags, (DWORD_PTR)send);
         if (!transfer->Request)
             hr = last_error();
+        else
+            InternetSetStatusCallbackW(transfer->Request, status_callback);
     }
     if (SUCCEEDED(hr)) {
         AcquireSRWLockExclusive(&send->Lock);
@@ -646,6 +899,13 @@ static HRESULT send_request(SEND *send, WRT_ASYNC *operation, HTTP_PROGRESS *pro
         hr = last_error();
     if (FAILED(hr) && canceled(operation))
         hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+    /* the content is read later, when the send is gone. */
+    HINTERNET sent = transfer ? transfer->Request : nullptr;
+    if (sent)
+        InternetSetStatusCallbackW(sent, nullptr);
+    /* a request a handler rejected fails with INET_E_SECURITY_PROBLEM, whatever wininet made of its closing. */
+    if (send->Refused)
+        hr = send->Refused;
     DWORD status = 0, size = sizeof(status);
     if (SUCCEEDED(hr) &&
         !HttpQueryInfoW(transfer->Request, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status, &size, nullptr))
@@ -661,8 +921,6 @@ static HRESULT send_request(SEND *send, WRT_ASYNC *operation, HTTP_PROGRESS *pro
     CONTENT *content = nullptr;
     if (SUCCEEDED(hr))
         hr = HttpResponseNew(status, &response);
-    if (SUCCEEDED(hr))
-        HttpTransportFill(send->Request, transfer->Request);
     /* the content takes the request handle over, even when it fails. */
     if (SUCCEEDED(hr)) {
         hr = HttpContentNew(transfer, &content);

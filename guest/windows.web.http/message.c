@@ -151,113 +151,6 @@ struct REQUEST {
     HSTRING Annotation;
 };
 
-/* ------------------------------------------------------------------ HttpTransportInformation */
-
-typedef struct TRANSPORT {
-    WRT_AGILE Object;
-    INT32 Severity;
-    IUnknown *Errors;
-} TRANSPORT;
-
-static TRANSPORT *transport_of(void *iface)
-{
-    return (TRANSPORT *)((WRT_IFACE *)iface)->Owner;
-}
-
-/* the certificate of the server is a class of certenroll, which mime has not: there is none to give. */
-static HRESULT STDMETHODCALLTYPE transport_certificate(void *This, void **out)
-{
-    if (!out)
-        return E_POINTER;
-    *out = nullptr;
-    return S_OK;
-}
-
-static HRESULT STDMETHODCALLTYPE transport_severity(void *This, INT32 *out)
-{
-    if (!out)
-        return E_POINTER;
-    *out = transport_of(This)->Severity;
-    return S_OK;
-}
-
-static HRESULT STDMETHODCALLTYPE transport_errors(void *This, void **out)
-{
-    if (!out)
-        return E_POINTER;
-    *out = transport_of(This)->Errors;
-    HttpAddRef(*out);
-    return S_OK;
-}
-
-static HRESULT STDMETHODCALLTYPE transport_intermediates(void *This, void **out)
-{
-    if (!out)
-        return E_POINTER;
-    return HttpEnumVectorNew(&HttpNoCertificates, TRUE, nullptr, 0, out);
-}
-
-static HRESULT STDMETHODCALLTYPE transport_to_string(void *This, HSTRING *out)
-{
-    return HttpString(L"Windows.Web.Http.HttpTransportInformation", 41, out);
-}
-
-static const void *const g_transport_vtbl[] = {WRT_SLOTS_INSPECTABLE, transport_certificate, transport_severity,
-                                               transport_errors, transport_intermediates};
-static const void *const g_transport_string_vtbl[] = {WRT_SLOTS_INSPECTABLE, transport_to_string};
-
-static void transport_destroy(WRT_OBJECT *object)
-{
-    TRANSPORT *t = (TRANSPORT *)object;
-    HttpRelease(t->Errors);
-    HeapFree(GetProcessHeap(), 0, t);
-}
-
-static const WRT_CLASS g_transport_class = {L"Windows.Web.Http.HttpTransportInformation",
-                                            2,
-                                            {&IID_IHttpTransportInformation, &IID_IWrtStringable},
-                                            0,
-                                            transport_destroy};
-
-/*
- * a connection that is not secure has no transport information to tell. a secure one that wininet let through
- * had either no error or errors the filter said to ignore, which show in the flags of the handle.
- */
-void HttpTransportFill(REQUEST *r, HINTERNET request)
-{
-    DWORD flags = 0, size = sizeof(flags);
-    InternetQueryOptionW(request, INTERNET_OPTION_SECURITY_FLAGS, &flags, &size);
-    if (!(flags & SECURITY_FLAG_SECURE))
-        return;
-    INT32 errors[4];
-    UINT32 count = 0;
-    if (flags & SECURITY_FLAG_IGNORE_UNKNOWN_CA)
-        errors[count++] = 1;
-    if (flags & SECURITY_FLAG_IGNORE_CERT_DATE_INVALID)
-        errors[count++] = 3;
-    if (flags & SECURITY_FLAG_IGNORE_WRONG_USAGE)
-        errors[count++] = 6;
-    if (flags & SECURITY_FLAG_IGNORE_CERT_CN_INVALID)
-        errors[count++] = 7;
-    TRANSPORT *t = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*t));
-    if (!t)
-        return;
-    const void *vtables[] = {g_transport_vtbl, g_transport_string_vtbl};
-    WrtAgileInit(&t->Object, &g_transport_class, vtables);
-    /* HttpServerCertificateErrorSeverity: None, Ignorable. */
-    t->Severity = count ? 1 : 0;
-    if (FAILED(HttpEnumVectorNew(&HttpChainValidationResults, TRUE, errors, count, (void **)&t->Errors))) {
-        WrtAgileRelease((WRT_IFACE *)WrtAgileIface(&t->Object));
-        return;
-    }
-    IUnknown *old;
-    AcquireSRWLockExclusive(&r->Lock);
-    old = r->Transport;
-    r->Transport = (IUnknown *)WrtAgileIface(&t->Object);
-    ReleaseSRWLockExclusive(&r->Lock);
-    HttpRelease(old);
-}
-
 static REQUEST *request_of(void *iface)
 {
     return (REQUEST *)((WRT_IFACE *)iface)->Owner;
@@ -486,12 +379,57 @@ HRESULT HttpRequestNew(IUnknown *method, IUnknown *uri, REQUEST **out)
     else
         HttpAddRef(r->Method = method);
     HttpAddRef(r->Uri = uri);
+    /* windows makes the transport information with the message, empty until the message is sent. */
+    if (SUCCEEDED(hr))
+        hr = HttpTransportNew(&r->Transport);
     if (FAILED(hr)) {
         WrtAgileRelease((WRT_IFACE *)WrtAgileIface(&r->Object));
         return hr;
     }
     *out = r;
     return S_OK;
+}
+
+IUnknown *HttpRequestTransport(REQUEST *r)
+{
+    HttpAddRef(r->Transport);
+    return r->Transport;
+}
+
+/*
+ * SendRequestOperation::SendingRequestCallback: the uri of a redirect is the uri of the message from then on. the url
+ * wininet sends to is read through a Uri, so a message keeps its own Uri while the two say the same.
+ */
+void HttpRequestSending(REQUEST *r, const WCHAR *url)
+{
+    static const WCHAR name[] = L"Windows.Foundation.Uri";
+    HSTRING_HEADER header, url_header;
+    HSTRING class_id, url_string, sent = nullptr, current_text = nullptr;
+    void *factory = nullptr;
+    IUnknown *uri = nullptr;
+    HRESULT hr = WindowsCreateStringReference(name, RTL_NUMBER_OF(name) - 1, &header, &class_id);
+    if (SUCCEEDED(hr))
+        hr = RoGetActivationFactory(class_id, &IID_IUriRuntimeClassFactory_, &factory);
+    if (SUCCEEDED(hr))
+        hr = WindowsCreateStringReference(url, (UINT32)wcslen(url), &url_header, &url_string);
+    if (SUCCEEDED(hr))
+        hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, HSTRING, IUnknown **))SLOT(factory, 6))(factory, url_string, &uri);
+    HttpRelease(factory);
+    if (SUCCEEDED(hr))
+        hr = ((GET_STRING)SLOT(uri, 6))(uri, &sent);
+    AcquireSRWLockShared(&r->Lock);
+    IUnknown *current = r->Uri;
+    HttpAddRef(current);
+    ReleaseSRWLockShared(&r->Lock);
+    INT32 order = 1;
+    if (SUCCEEDED(hr) && current && SUCCEEDED(((GET_STRING)SLOT(current, 6))(current, &current_text)))
+        WindowsCompareStringOrdinal(sent, current_text, &order);
+    if (SUCCEEDED(hr) && order)
+        swap(&r->Lock, &r->Uri, uri);
+    WindowsDeleteString(sent);
+    WindowsDeleteString(current_text);
+    HttpRelease(current);
+    HttpRelease(uri);
 }
 
 HEADERS *HttpRequestHeaders(REQUEST *r)

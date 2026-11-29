@@ -365,12 +365,194 @@ const ENUM_VECTOR_TYPE HttpChainValidationResults = {
     L"Windows.Foundation.Collections.IIterator`1<Windows.Security.Cryptography.Certificates.ChainValidationResult>",
     ignorable};
 
-const ENUM_VECTOR_TYPE HttpNoCertificates = {
-    &IID_IVectorView_Certificate,
-    &IID_IVectorView_Certificate,
-    &IID_IIterable_Certificate,
-    &IID_IIterator_Certificate,
-    L"Windows.Foundation.Collections.IVectorView`1<Windows.Security.Cryptography.Certificates.Certificate>",
-    L"Windows.Foundation.Collections.IVectorView`1<Windows.Security.Cryptography.Certificates.Certificate>",
+/* ------------------------------------------------------------------ IVectorView<Certificate> */
+
+typedef struct CERTIFICATES {
+    WRT_AGILE Object;
+    IUnknown **Items;
+    UINT32 Count;
+} CERTIFICATES;
+
+typedef struct CERTIFICATE_ITERATOR {
+    WRT_AGILE Object;
+    CERTIFICATES *View;
+    UINT32 Index;
+} CERTIFICATE_ITERATOR;
+
+static CERTIFICATES *certificates_of(void *iface)
+{
+    return (CERTIFICATES *)((WRT_IFACE *)iface)->Owner;
+}
+
+static HRESULT STDMETHODCALLTYPE certificates_get_at(void *This, UINT32 index, IUnknown **out)
+{
+    if (!out)
+        return E_POINTER;
+    CERTIFICATES *v = certificates_of(This);
+    *out = index < v->Count ? v->Items[index] : nullptr;
+    HttpAddRef(*out);
+    return index < v->Count ? S_OK : E_BOUNDS_;
+}
+
+static HRESULT STDMETHODCALLTYPE certificates_get_size(void *This, UINT32 *out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = certificates_of(This)->Count;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE certificates_index_of(void *This, IUnknown *value, UINT32 *index, BOOLEAN *found)
+{
+    if (!index || !found)
+        return E_POINTER;
+    CERTIFICATES *v = certificates_of(This);
+    *index = 0;
+    *found = FALSE;
+    IUnknown *identity = nullptr;
+    if (value)
+        value->lpVtbl->QueryInterface(value, &IID_IUnknown, (void **)&identity);
+    for (UINT32 i = 0; identity && i < v->Count && !*found; i++) {
+        IUnknown *other = nullptr;
+        v->Items[i]->lpVtbl->QueryInterface(v->Items[i], &IID_IUnknown, (void **)&other);
+        if (other == identity) {
+            *index = i;
+            *found = TRUE;
+        }
+        HttpRelease(other);
+    }
+    HttpRelease(identity);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE certificates_get_many(void *This, UINT32 start, UINT32 capacity, IUnknown **items,
+                                                       UINT32 *actual)
+{
+    if (!actual || (capacity && !items))
+        return E_POINTER;
+    CERTIFICATES *v = certificates_of(This);
+    *actual = 0;
+    if (start > v->Count)
+        return E_BOUNDS_;
+    for (UINT32 i = start; i < v->Count && *actual < capacity; i++) {
+        HttpAddRef(v->Items[i]);
+        items[(*actual)++] = v->Items[i];
+    }
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE certificate_iterator_current(void *This, IUnknown **out)
+{
+    if (!out)
+        return E_POINTER;
+    CERTIFICATE_ITERATOR *it = (CERTIFICATE_ITERATOR *)((WRT_IFACE *)This)->Owner;
+    return certificates_get_at(WrtAgileIface(&it->View->Object), it->Index, out);
+}
+
+static HRESULT STDMETHODCALLTYPE certificate_iterator_has(void *This, BOOLEAN *out)
+{
+    if (!out)
+        return E_POINTER;
+    CERTIFICATE_ITERATOR *it = (CERTIFICATE_ITERATOR *)((WRT_IFACE *)This)->Owner;
+    *out = it->Index < it->View->Count;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE certificate_iterator_next(void *This, BOOLEAN *out)
+{
+    if (!out)
+        return E_POINTER;
+    CERTIFICATE_ITERATOR *it = (CERTIFICATE_ITERATOR *)((WRT_IFACE *)This)->Owner;
+    if (it->Index < it->View->Count)
+        it->Index++;
+    *out = it->Index < it->View->Count;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE certificate_iterator_many(void *This, UINT32 capacity, IUnknown **items,
+                                                           UINT32 *actual)
+{
+    if (!actual || (capacity && !items))
+        return E_POINTER;
+    CERTIFICATE_ITERATOR *it = (CERTIFICATE_ITERATOR *)((WRT_IFACE *)This)->Owner;
+    UINT32 n = 0;
+    while (n < capacity && it->Index < it->View->Count) {
+        items[n] = it->View->Items[it->Index++];
+        HttpAddRef(items[n++]);
+    }
+    *actual = n;
+    return S_OK;
+}
+
+static const void *const g_certificate_iterator_vtbl[] = {WRT_SLOTS_INSPECTABLE, certificate_iterator_current,
+                                                          certificate_iterator_has, certificate_iterator_next,
+                                                          certificate_iterator_many};
+
+static void certificate_iterator_destroy(WRT_OBJECT *object)
+{
+    CERTIFICATE_ITERATOR *it = (CERTIFICATE_ITERATOR *)object;
+    HttpRelease(WrtAgileIface(&it->View->Object));
+    HeapFree(GetProcessHeap(), 0, it);
+}
+
+static const WRT_CLASS g_certificate_iterator_class = {
     L"Windows.Foundation.Collections.IIterator`1<Windows.Security.Cryptography.Certificates.Certificate>",
-    nullptr};
+    1,
+    {&IID_IIterator_Certificate},
+    0,
+    certificate_iterator_destroy};
+
+static HRESULT STDMETHODCALLTYPE certificates_first(void *This, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    CERTIFICATE_ITERATOR *it = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*it));
+    if (!it)
+        return E_OUTOFMEMORY;
+    const void *vtables[] = {g_certificate_iterator_vtbl};
+    WrtAgileInit(&it->Object, &g_certificate_iterator_class, vtables);
+    it->View = certificates_of(This);
+    HttpAddRef(This);
+    *out = WrtAgileIface(&it->Object);
+    return S_OK;
+}
+
+static const void *const g_certificates_vtbl[] = {WRT_SLOTS_INSPECTABLE, certificates_get_at, certificates_get_size,
+                                                  certificates_index_of, certificates_get_many};
+static const void *const g_certificates_iterable_vtbl[] = {WRT_SLOTS_INSPECTABLE, certificates_first};
+
+static void certificates_destroy(WRT_OBJECT *object)
+{
+    CERTIFICATES *v = (CERTIFICATES *)object;
+    for (UINT32 i = 0; i < v->Count; i++)
+        HttpRelease(v->Items[i]);
+    HeapFree(GetProcessHeap(), 0, v->Items);
+    HeapFree(GetProcessHeap(), 0, v);
+}
+
+static const WRT_CLASS g_certificates_class = {
+    L"Windows.Foundation.Collections.IVectorView`1<Windows.Security.Cryptography.Certificates.Certificate>",
+    2,
+    {&IID_IVectorView_Certificate, &IID_IIterable_Certificate},
+    0,
+    certificates_destroy};
+
+HRESULT HttpCertificateViewNew(IUnknown *const *items, UINT32 count, void **out)
+{
+    *out = nullptr;
+    CERTIFICATES *v = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*v));
+    if (!v)
+        return E_OUTOFMEMORY;
+    if (count && !(v->Items = HeapAlloc(GetProcessHeap(), 0, count * sizeof(IUnknown *)))) {
+        HeapFree(GetProcessHeap(), 0, v);
+        return E_OUTOFMEMORY;
+    }
+    for (UINT32 i = 0; i < count; i++)
+        HttpAddRef(v->Items[i] = items[i]);
+    v->Count = count;
+    const void *vtables[] = {g_certificates_vtbl, g_certificates_iterable_vtbl};
+    WrtAgileInit(&v->Object, &g_certificates_class, vtables);
+    *out = WrtAgileIface(&v->Object);
+    return S_OK;
+}

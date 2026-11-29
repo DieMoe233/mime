@@ -585,9 +585,6 @@ static HRESULT STDMETHODCALLTYPE content_get_range(void *This, void **out)
 
 /* ------------------------------------------------------------------ typed properties */
 
-MIME_DEFINE_GUID(IID_IUriRuntimeClassFactory_, 0x44A9796F, 0x723E, 0x4FDF, 0xA2, 0x18, 0x03, 0x3E, 0x75, 0xB0, 0xC0,
-                 0x84);
-
 static HRESULT bound(void *This, const WCHAR *name, VALUE_KIND kind, BOOL cache, void **out)
 {
     if (!out)
