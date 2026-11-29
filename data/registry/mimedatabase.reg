@@ -969,3 +969,572 @@
 "480A"="es-hn;@%SystemRoot%\\system32\\mlang.dll,-4458"
 "4C0A"="es-ni;@%SystemRoot%\\system32\\mlang.dll,-4459"
 "500A"="es-pr;@%SystemRoot%\\system32\\mlang.dll,-4460"
+
+; the content types urlmon and iertutil read, with their extensions, classes and signatures, as windows 11 has them.
+
+[HKCR\MIME\Database\Content Type]
+
+[HKCR\MIME\Database\Content Type\application/atom+xml]
+"CLSID"="{528d46b3-3a4b-4b13-bf74-d9cbd7306e07}"
+
+[HKCR\MIME\Database\Content Type\application/fractals]
+"Extension"=".fif"
+
+[HKCR\MIME\Database\Content Type\application/hta]
+"CLSID"="{3050f4d8-98B5-11CF-BB82-00AA00BDCE0B}"
+"Extension"=".hta"
+
+[HKCR\MIME\Database\Content Type\application/json]
+"Extension"=".json"
+
+[HKCR\MIME\Database\Content Type\application/mac-binhex40]
+"Extension"=".hqx"
+
+[HKCR\MIME\Database\Content Type\application/opensearchdescription+xml]
+"Extension"=".osdx"
+
+[HKCR\MIME\Database\Content Type\application/pdf]
+"Extension"=".pdf"
+
+[HKCR\MIME\Database\Content Type\application/pkcs10]
+"Extension"=".p10"
+
+[HKCR\MIME\Database\Content Type\application/pkcs7-mime]
+"Extension"=".p7c"
+
+[HKCR\MIME\Database\Content Type\application/pkcs7-signature]
+"Extension"=".p7s"
+
+[HKCR\MIME\Database\Content Type\application/pkix-cert]
+"Extension"=".cer"
+
+[HKCR\MIME\Database\Content Type\application/pkix-crl]
+"Extension"=".crl"
+
+[HKCR\MIME\Database\Content Type\application/postscript]
+"Extension"=".ps"
+
+[HKCR\MIME\Database\Content Type\application/rss+xml]
+"CLSID"="{528d46b3-3a4b-4b13-bf74-d9cbd7306e07}"
+
+[HKCR\MIME\Database\Content Type\application/vnd.ms-pki.certstore]
+"Extension"=".sst"
+
+[HKCR\MIME\Database\Content Type\application/vnd.ms-pki.pko]
+"Extension"=".pko"
+
+[HKCR\MIME\Database\Content Type\application/vnd.ms-pki.seccat]
+"Extension"=".cat"
+
+[HKCR\MIME\Database\Content Type\application/vnd.ms-wpl]
+"CLSID"="{cd3afa95-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wpl"
+
+[HKCR\MIME\Database\Content Type\application/windows-appcontent+xml]
+"Extension"=".appcontent-ms"
+
+[HKCR\MIME\Database\Content Type\application/x-compress]
+"Extension"=".z"
+
+[HKCR\MIME\Database\Content Type\application/x-compressed]
+"Extension"=".tgz"
+
+[HKCR\MIME\Database\Content Type\application/x-dtcp1]
+"Extension"=".dtcp-ip"
+
+[HKCR\MIME\Database\Content Type\application/x-gzip]
+"Extension"=".gz"
+
+[HKCR\MIME\Database\Content Type\application/x-latex]
+"Extension"=".latex"
+
+[HKCR\MIME\Database\Content Type\application/x-mix-transfer]
+"CLSID"="{10000000-0000-0000-0000-000000000001}"
+"Extension"=".nix"
+
+[HKCR\MIME\Database\Content Type\application/x-mplayer2]
+"CLSID"="{cd3afa8f-b84f-48f0-9393-7edc34128127}"
+"Extension"=".asx"
+
+[HKCR\MIME\Database\Content Type\application/x-ms-application]
+"Extension"=".application"
+
+[HKCR\MIME\Database\Content Type\application/x-ms-wmd]
+"CLSID"="{ee4da6a4-8c52-4a63-bbb8-97c93d7e1b6c}"
+"Extension"=".wmd"
+
+[HKCR\MIME\Database\Content Type\application/x-ms-wmz]
+"CLSID"="{cd3afa71-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wmz"
+
+[HKCR\MIME\Database\Content Type\application/x-ms-xbap]
+"CLSID"="{ADBE6DEC-9B04-4A3D-A09C-4BB38EF1351C}"
+"Extension"=".xbap"
+
+[HKCR\MIME\Database\Content Type\application/x-mswebsite]
+"Extension"=".website"
+
+[HKCR\MIME\Database\Content Type\application/x-pkcs12]
+"Extension"=".p12"
+
+[HKCR\MIME\Database\Content Type\application/x-pkcs7-certificates]
+"Extension"=".p7b"
+
+[HKCR\MIME\Database\Content Type\application/x-pkcs7-certreqresp]
+"Extension"=".p7r"
+
+[HKCR\MIME\Database\Content Type\application/x-stuffit]
+"Extension"=".sit"
+
+[HKCR\MIME\Database\Content Type\application/x-tar]
+"Extension"=".tar"
+
+[HKCR\MIME\Database\Content Type\application/x-troff-man]
+"Extension"=".man"
+
+[HKCR\MIME\Database\Content Type\application/x-wmplayer]
+"CLSID"="{cd3afa8f-b84f-48f0-9393-7edc34128127}"
+"Extension"=".asx"
+
+[HKCR\MIME\Database\Content Type\application/x-x509-ca-cert]
+"Extension"=".cer"
+
+[HKCR\MIME\Database\Content Type\application/x-zip-compressed]
+"Extension"=".zip"
+
+[HKCR\MIME\Database\Content Type\application/xaml+xml]
+"CLSID"="{CF1BF3B6-7AD0-4410-996B-C78EAFCD3269}"
+"Extension"=".xaml"
+
+[HKCR\MIME\Database\Content Type\application/xhtml+xml]
+"CLSID"="{30590067-98b5-11cf-bb82-00aa00bdce0b}"
+"Extension"=".xht"
+
+[HKCR\MIME\Database\Content Type\application/xml]
+"CLSID"="{48123BC4-99D9-11D1-A6B3-00C04FD91555}"
+"Encoding"=hex:08,00,00,00
+"Extension"=".xml"
+
+[HKCR\MIME\Database\Content Type\audio/3gpp]
+"CLSID"="{cd3afa97-b84f-48f0-9393-7edc34128127}"
+"Extension"=".3gp"
+
+[HKCR\MIME\Database\Content Type\audio/3gpp2]
+"CLSID"="{cd3afa98-b84f-48f0-9393-7edc34128127}"
+"Extension"=".3g2"
+
+[HKCR\MIME\Database\Content Type\audio/aiff]
+"CLSID"="{cd3afa72-b84f-48f0-9393-7edc34128127}"
+"Extension"=".aiff"
+
+[HKCR\MIME\Database\Content Type\audio/basic]
+"CLSID"="{cd3afa73-b84f-48f0-9393-7edc34128127}"
+"Extension"=".au"
+
+[HKCR\MIME\Database\Content Type\audio/ec3]
+"Extension"=".ec3"
+
+[HKCR\MIME\Database\Content Type\audio/l16]
+"Extension"=".lpcm"
+
+[HKCR\MIME\Database\Content Type\audio/mid]
+"CLSID"="{cd3afa74-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mid"
+
+[HKCR\MIME\Database\Content Type\audio/midi]
+"CLSID"="{cd3afa74-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mid"
+
+[HKCR\MIME\Database\Content Type\audio/mp3]
+"AutoplayContentTypeHandler"="MusicFilesContentHandler"
+"CLSID"="{cd3afa76-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mp3"
+
+[HKCR\MIME\Database\Content Type\audio/mp4]
+"CLSID"="{cd3afa7c-b84f-48f0-9393-7edc34128127}"
+"Extension"=".m4a"
+
+[HKCR\MIME\Database\Content Type\audio/MP4A-LATM]
+"Extension"=".m4a"
+
+[HKCR\MIME\Database\Content Type\audio/mpeg]
+"CLSID"="{cd3afa76-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mp3"
+
+[HKCR\MIME\Database\Content Type\audio/mpegurl]
+"CLSID"="{cd3afa78-b84f-48f0-9393-7edc34128127}"
+"Extension"=".m3u"
+
+[HKCR\MIME\Database\Content Type\audio/mpg]
+"CLSID"="{cd3afa76-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mp3"
+
+[HKCR\MIME\Database\Content Type\audio/ogg]
+"Extension"=".ogg"
+
+[HKCR\MIME\Database\Content Type\audio/vnd.dlna.adts]
+"CLSID"="{cd3afa7d-b84f-48f0-9393-7edc34128127}"
+"Extension"=".adts"
+
+[HKCR\MIME\Database\Content Type\audio/vnd.dolby.dd-raw]
+"Extension"=".ac3"
+
+[HKCR\MIME\Database\Content Type\audio/wav]
+"CLSID"="{cd3afa7b-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wav"
+
+[HKCR\MIME\Database\Content Type\audio/webm]
+"Extension"=".weba"
+
+[HKCR\MIME\Database\Content Type\audio/x-aiff]
+"CLSID"="{cd3afa72-b84f-48f0-9393-7edc34128127}"
+"Extension"=".aiff"
+
+[HKCR\MIME\Database\Content Type\audio/x-flac]
+"CLSID"="{cd3afa7f-b84f-48f0-9393-7edc34128127}"
+"Extension"=".flac"
+
+[HKCR\MIME\Database\Content Type\audio/x-matroska]
+"CLSID"="{cd3afa7e-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mka"
+
+[HKCR\MIME\Database\Content Type\audio/x-mid]
+"CLSID"="{cd3afa74-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mid"
+
+[HKCR\MIME\Database\Content Type\audio/x-midi]
+"CLSID"="{cd3afa74-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mid"
+
+[HKCR\MIME\Database\Content Type\audio/x-mp3]
+"CLSID"="{cd3afa76-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mp3"
+
+[HKCR\MIME\Database\Content Type\audio/x-mpeg]
+"CLSID"="{cd3afa76-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mp3"
+
+[HKCR\MIME\Database\Content Type\audio/x-mpegurl]
+"CLSID"="{cd3afa78-b84f-48f0-9393-7edc34128127}"
+"Extension"=".m3u"
+
+[HKCR\MIME\Database\Content Type\audio/x-mpg]
+"CLSID"="{cd3afa76-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mp3"
+
+[HKCR\MIME\Database\Content Type\audio/x-ms-wax]
+"CLSID"="{cd3afa83-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wax"
+
+[HKCR\MIME\Database\Content Type\audio/x-ms-wma]
+"AutoplayContentTypeHandler"="MusicFilesContentHandler"
+"CLSID"="{cd3afa84-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wma"
+
+[HKCR\MIME\Database\Content Type\audio/x-wav]
+"CLSID"="{cd3afa7b-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wav"
+
+[HKCR\MIME\Database\Content Type\image/avci]
+"Extension"=".avci"
+
+[HKCR\MIME\Database\Content Type\image/avcs]
+"Extension"=".avcs"
+
+[HKCR\MIME\Database\Content Type\image/avif]
+"Extension"=".avif"
+
+[HKCR\MIME\Database\Content Type\image/avif-sequence]
+"Extension"=".avifs"
+
+[HKCR\MIME\Database\Content Type\image/bmp]
+"AutoplayContentTypeHandler"="PicturesContentHandler"
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Extension"=".bmp"
+"Image Filter CLSID"="{607fd4e8-0a03-11d1-ab1d-00c04fc9b304}"
+
+[HKCR\MIME\Database\Content Type\image/bmp\Bits]
+"0"=hex:02,00,00,00,ff,ff,42,4d
+
+[HKCR\MIME\Database\Content Type\image/gif]
+"AutoplayContentTypeHandler"="PicturesContentHandler"
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Extension"=".gif"
+"Image Filter CLSID"="{607fd4e8-0a03-11d1-ab1d-00c04fc9b304}"
+
+[HKCR\MIME\Database\Content Type\image/gif\Bits]
+"0"=hex:04,00,00,00,ff,ff,ff,ff,47,49,46,38
+
+[HKCR\MIME\Database\Content Type\image/heic]
+"Extension"=".heic"
+
+[HKCR\MIME\Database\Content Type\image/heic-sequence]
+"Extension"=".heics"
+
+[HKCR\MIME\Database\Content Type\image/heif]
+"Extension"=".heif"
+
+[HKCR\MIME\Database\Content Type\image/heif-sequence]
+"Extension"=".heifs"
+
+[HKCR\MIME\Database\Content Type\image/jpeg]
+"AutoplayContentTypeHandler"="PicturesContentHandler"
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Extension"=".jpg"
+"Image Filter CLSID"="{607fd4e8-0a03-11d1-ab1d-00c04fc9b304}"
+
+[HKCR\MIME\Database\Content Type\image/jpeg\Bits]
+"0"=hex:02,00,00,00,ff,ff,ff,d8
+
+[HKCR\MIME\Database\Content Type\image/pjpeg]
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Extension"=".jpg"
+"Image Filter CLSID"="{607fd4e8-0a03-11d1-ab1d-00c04fc9b304}"
+
+[HKCR\MIME\Database\Content Type\image/pjpeg\Bits]
+"0"=hex:02,00,00,00,ff,ff,ff,d8
+
+[HKCR\MIME\Database\Content Type\image/png]
+"Extension"=".png"
+"Image Filter CLSID"="{A3CCEDF7-2DE2-11D0-86F4-00A0C913F750}"
+
+[HKCR\MIME\Database\Content Type\image/png\Bits]
+"0"=hex:08,00,00,00,ff,ff,ff,ff,ff,ff,ff,ff,89,50,4e,47,0d,0a,1a,0a
+
+[HKCR\MIME\Database\Content Type\image/svg+xml]
+"CLSID"="{30590066-98b5-11cf-bb82-00aa00bdce0b}"
+"Extension"=".svg"
+
+[HKCR\MIME\Database\Content Type\image/tiff]
+"AutoplayContentTypeHandler"="PicturesContentHandler"
+"Extension"=".tiff"
+
+[HKCR\MIME\Database\Content Type\image/vnd.ms-dds]
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Extension"=".dds"
+"Image Filter CLSID"="{607fd4e8-0a03-11d1-ab1d-00c04fc9b304}"
+
+[HKCR\MIME\Database\Content Type\image/vnd.ms-dds\Bits]
+"0"=hex:04,00,00,00,ff,ff,ff,ff,44,44,53,20
+
+[HKCR\MIME\Database\Content Type\image/vnd.ms-photo]
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Extension"=".wdp"
+
+[HKCR\MIME\Database\Content Type\image/webp]
+"Extension"=".webp"
+
+[HKCR\MIME\Database\Content Type\image/x-emf]
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Extension"=".emf"
+
+[HKCR\MIME\Database\Content Type\image/x-icon]
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Extension"=".ico"
+"Image Filter CLSID"="{607fd4e8-0a03-11d1-ab1d-00c04fc9b304}"
+
+[HKCR\MIME\Database\Content Type\image/x-icon\Bits]
+"0"=hex:04,00,00,00,ff,ff,ff,ff,00,00,01,00
+
+[HKCR\MIME\Database\Content Type\image/x-jg]
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+
+[HKCR\MIME\Database\Content Type\image/x-png]
+"Extension"=".png"
+"Image Filter CLSID"="{A3CCEDF7-2DE2-11D0-86F4-00A0C913F750}"
+
+[HKCR\MIME\Database\Content Type\image/x-png\Bits]
+"0"=hex:08,00,00,00,ff,ff,ff,ff,ff,ff,ff,ff,89,50,4e,47,0d,0a,1a,0a
+
+[HKCR\MIME\Database\Content Type\image/x-wmf]
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Extension"=".wmf"
+"Image Filter CLSID"="{607fd4e8-0a03-11d1-ab1d-00c04fc9b304}"
+
+[HKCR\MIME\Database\Content Type\image/x-wmf\Bits]
+"0"=hex:04,00,00,00,ff,ff,ff,ff,d7,cd,c6,9a
+
+[HKCR\MIME\Database\Content Type\message/rfc822]
+"CLSID"="{3050F3D9-98B5-11CF-BB82-00AA00BDCE0B}"
+
+[HKCR\MIME\Database\Content Type\midi/mid]
+"CLSID"="{cd3afa74-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mid"
+
+[HKCR\MIME\Database\Content Type\pkcs10]
+"Extension"=".p10"
+
+[HKCR\MIME\Database\Content Type\pkcs7-mime]
+"Extension"=".p7m"
+
+[HKCR\MIME\Database\Content Type\pkcs7-signature]
+"Extension"=".p7s"
+
+[HKCR\MIME\Database\Content Type\pkix-cert]
+"Extension"=".cer"
+
+[HKCR\MIME\Database\Content Type\pkix-crl]
+"Extension"=".crl"
+
+[HKCR\MIME\Database\Content Type\text/css]
+"Extension"=".css"
+
+[HKCR\MIME\Database\Content Type\text/directory]
+"Extension"=".vcf"
+
+[HKCR\MIME\Database\Content Type\text/directory;profile=vCard]
+"Extension"=".vcf"
+
+[HKCR\MIME\Database\Content Type\text/html]
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Encoding"=hex:08,00,00,00
+"Extension"=".htm"
+
+[HKCR\MIME\Database\Content Type\text/plain]
+"CLSID"="{25336920-03F9-11cf-8FD0-00AA00686F13}"
+"Encoding"=hex:07,00,00,00
+"Extension"=".txt"
+
+[HKCR\MIME\Database\Content Type\text/scriptlet]
+"CLSID"="{06290BD2-48AA-11D2-8432-006008C3FBFC}"
+"Extension"=".wsc"
+
+[HKCR\MIME\Database\Content Type\text/vcard]
+"Extension"=".vcf"
+
+[HKCR\MIME\Database\Content Type\text/x-component]
+"CLSID"="{3050f4f8-98b5-11cf-bb82-00aa00bdce0b}"
+"Extension"=".htc"
+
+[HKCR\MIME\Database\Content Type\text/x-ms-contact]
+"Extension"=".contact"
+
+[HKCR\MIME\Database\Content Type\text/x-scriptlet]
+"CLSID"="{AE24FDAE-03C6-11D1-8B76-0080C744F389}"
+
+[HKCR\MIME\Database\Content Type\text/x-vcard]
+"Extension"=".vcf"
+
+[HKCR\MIME\Database\Content Type\text/xml]
+"CLSID"="{48123BC4-99D9-11D1-A6B3-00C04FD91555}"
+"Encoding"=hex:08,00,00,00
+"Extension"=".xml"
+
+[HKCR\MIME\Database\Content Type\video/3gpp]
+"CLSID"="{cd3afa97-b84f-48f0-9393-7edc34128127}"
+"Extension"=".3gp"
+
+[HKCR\MIME\Database\Content Type\video/3gpp2]
+"CLSID"="{cd3afa98-b84f-48f0-9393-7edc34128127}"
+"Extension"=".3g2"
+
+[HKCR\MIME\Database\Content Type\video/avi]
+"CLSID"="{cd3afa88-b84f-48f0-9393-7edc34128127}"
+"Extension"=".avi"
+
+[HKCR\MIME\Database\Content Type\video/mp4]
+"CLSID"="{cd3afa99-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mp4"
+
+[HKCR\MIME\Database\Content Type\video/mpeg]
+"AutoplayContentTypeHandler"="VideoFilesContentHandler"
+"CLSID"="{cd3afa89-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mpeg"
+
+[HKCR\MIME\Database\Content Type\video/mpg]
+"CLSID"="{cd3afa89-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mpeg"
+
+[HKCR\MIME\Database\Content Type\video/msvideo]
+"CLSID"="{cd3afa88-b84f-48f0-9393-7edc34128127}"
+"Extension"=".avi"
+
+[HKCR\MIME\Database\Content Type\video/ogg]
+"Extension"=".ogv"
+
+[HKCR\MIME\Database\Content Type\video/quicktime]
+"CLSID"="{cd3afa9A-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mov"
+
+[HKCR\MIME\Database\Content Type\video/vnd.dece.mp4]
+"Extension"=".uvu"
+
+[HKCR\MIME\Database\Content Type\video/vnd.dlna.mpeg-tts]
+"CLSID"="{cd3afa9b-b84f-48f0-9393-7edc34128127}"
+"Extension"=".tts"
+
+[HKCR\MIME\Database\Content Type\video/webm]
+"Extension"=".webm"
+
+[HKCR\MIME\Database\Content Type\video/wtv]
+"Extension"=".wtv"
+
+[HKCR\MIME\Database\Content Type\video/x-matroska]
+"CLSID"="{cd3afa9c-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mkv"
+
+[HKCR\MIME\Database\Content Type\video/x-matroska-3d]
+"CLSID"="{cd3afa9d-b84f-48f0-9393-7edc34128127}"
+
+[HKCR\MIME\Database\Content Type\video/x-mpeg]
+"AutoplayContentTypeHandler"="VideoFilesContentHandler"
+"CLSID"="{cd3afa89-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mpeg"
+
+[HKCR\MIME\Database\Content Type\video/x-mpeg2a]
+"CLSID"="{cd3afa89-b84f-48f0-9393-7edc34128127}"
+"Extension"=".mpeg"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-asf]
+"AutoplayContentTypeHandler"="VideoFilesContentHandler"
+"CLSID"="{cd3afa8f-b84f-48f0-9393-7edc34128127}"
+"Extension"=".asx"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-asf-plugin]
+"CLSID"="{cd3afa8f-b84f-48f0-9393-7edc34128127}"
+"Extension"=".asx"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-dvr]
+"Extension"=".dvr-ms"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-wm]
+"CLSID"="{cd3afa92-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wm"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-wmv]
+"CLSID"="{cd3afa94-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wmv"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-wmx]
+"CLSID"="{cd3afa93-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wmx"
+
+[HKCR\MIME\Database\Content Type\video/x-ms-wvx]
+"CLSID"="{cd3afa95-b84f-48f0-9393-7edc34128127}"
+"Extension"=".wvx"
+
+[HKCR\MIME\Database\Content Type\video/x-msvideo]
+"AutoplayContentTypeHandler"="VideoFilesContentHandler"
+"CLSID"="{cd3afa88-b84f-48f0-9393-7edc34128127}"
+"Extension"=".avi"
+
+[HKCR\MIME\Database\Content Type\vnd.ms-pki.certstore]
+"Extension"=".sst"
+
+[HKCR\MIME\Database\Content Type\vnd.ms-pki.pko]
+"Extension"=".pko"
+
+[HKCR\MIME\Database\Content Type\vnd.ms-pki.seccat]
+"Extension"=".cat"
+
+[HKCR\MIME\Database\Content Type\x-pkcs12]
+"Extension"=".p12"
+
+[HKCR\MIME\Database\Content Type\x-pkcs7-certificates]
+"Extension"=".p7b"
+
+[HKCR\MIME\Database\Content Type\x-pkcs7-certreqresp]
+"Extension"=".p7r"
+
+[HKCR\MIME\Database\Content Type\x-x509-ca-cert]
+"Extension"=".cer"
