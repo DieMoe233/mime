@@ -1577,28 +1577,6 @@ foreach(entry IN LISTS MIME_X86_DLLS)
         INCLUDES ${includes_${name}} IMPORTS ${${imports}} DEPENDS ${depends_${name}} ${def_${name}})
 endforeach()
 
-mime_sources(sources d3d8 x86)
-mime_dll(d3d8 x86 BASE 0x32000000 SOURCES ${sources} OBJECTS x86-chkstk x86-lib-privdata
-    DEF ${CMAKE_SOURCE_DIR}/guest/d3d8/d3d8.def IMPORTS_DEF ${CMAKE_SOURCE_DIR}/guest/d3d8/d3d8.imports.def
-    IMPORTS ntdll kernel32 user32 gdi32 d3d9)
-
-foreach(entry riched20:0x18000000 msftedit:0x17000000)
-    string(REPLACE ":" ";" entry ${entry})
-    list(GET entry 0 name)
-    list(GET entry 1 base)
-    mime_sources(sources ${name} x86)
-    mime_dll(${name} x86 BASE ${base} SOURCES ${sources} OBJECTS x86-chkstk x86-lib-richedit INCLUDES guest/lib
-        DEF ${CMAKE_SOURCE_DIR}/guest/${name}/x86/${name}.def
-        IMPORTS_DEF ${CMAKE_SOURCE_DIR}/guest/${name}/x86/${name}.imports.def IMPORTS ntdll kernel32 user32 gdi32 win32u)
-endforeach()
-mime_sources(sources riched32 x86)
-mime_dll(riched32 x86 BASE 0x16000000 SOURCES ${sources} OBJECTS x86-chkstk IMPORTS ntdll kernel32 user32 riched20)
-
-mime_glob(sources guest/winspool/*.c)
-mime_dll(winspool x86 BASE 0x55000000 FILE winspool.drv SOURCES ${sources}
-    OBJECTS x86-chkstk x86-lib-png:guest/lib/png/deflate.c x86-lib-png:guest/lib/png/inflate.c INCLUDES guest/lib
-    IMPORTS ntdll kernel32 user32 gdi32)
-
 # the keyboard layout files: tables the window manager reads, with no code but in the two that name the file of the
 # keyboard that is plugged. the 32-bit files hold the same tables, with pointers of 64 bits.
 # every layout is its tables alone, but the files of the japanese and korean keyboards, which have the table of a maker.
@@ -1651,6 +1629,28 @@ foreach(source IN LISTS keyboard_sources)
         endif()
     endforeach()
 endforeach()
+
+mime_sources(sources d3d8 x86)
+mime_dll(d3d8 x86 BASE 0x32000000 SOURCES ${sources} OBJECTS x86-chkstk x86-lib-privdata
+    DEF ${CMAKE_SOURCE_DIR}/guest/d3d8/d3d8.def IMPORTS_DEF ${CMAKE_SOURCE_DIR}/guest/d3d8/d3d8.imports.def
+    IMPORTS ntdll kernel32 user32 gdi32 d3d9)
+
+foreach(entry riched20:0x18000000 msftedit:0x17000000)
+    string(REPLACE ":" ";" entry ${entry})
+    list(GET entry 0 name)
+    list(GET entry 1 base)
+    mime_sources(sources ${name} x86)
+    mime_dll(${name} x86 BASE ${base} SOURCES ${sources} OBJECTS x86-chkstk x86-lib-richedit INCLUDES guest/lib
+        DEF ${CMAKE_SOURCE_DIR}/guest/${name}/x86/${name}.def
+        IMPORTS_DEF ${CMAKE_SOURCE_DIR}/guest/${name}/x86/${name}.imports.def IMPORTS ntdll kernel32 user32 gdi32 win32u)
+endforeach()
+mime_sources(sources riched32 x86)
+mime_dll(riched32 x86 BASE 0x16000000 SOURCES ${sources} OBJECTS x86-chkstk IMPORTS ntdll kernel32 user32 riched20)
+
+mime_glob(sources guest/winspool/*.c)
+mime_dll(winspool x86 BASE 0x55000000 FILE winspool.drv SOURCES ${sources}
+    OBJECTS x86-chkstk x86-lib-png:guest/lib/png/deflate.c x86-lib-png:guest/lib/png/inflate.c INCLUDES guest/lib
+    IMPORTS ntdll kernel32 user32 gdi32)
 
 mime_sources(sources bthprops x86)
 mime_dll(bthprops x86 BASE 0x1F000000 FILE bthprops.cpl SOURCES ${sources} OBJECTS x86-chkstk IMPORTS ${all_five} rpcrt4 ole32)
