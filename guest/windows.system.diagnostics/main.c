@@ -21,6 +21,8 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING class_id, IActivationFactory **fa
     *factory = nullptr;
     if (is(class_id, L"Windows.System.Diagnostics.ProcessDiagnosticInfo"))
         return ProcessFactory(factory);
+    if (is(class_id, L"Windows.System.Diagnostics.SystemDiagnosticInfo"))
+        return SystemFactory(factory);
     RoOriginateError(CLASS_E_CLASSNOTAVAILABLE, class_id);
     return CLASS_E_CLASSNOTAVAILABLE;
 }
