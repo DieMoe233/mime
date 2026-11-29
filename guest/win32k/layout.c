@@ -20,6 +20,7 @@
 #define DEAD_LIMIT 4096
 #define NAMES_LIMIT 256
 #define LIGATURES_LIMIT 256
+#define FUNCTIONS_LIMIT 64
 
 struct KEYBOARD_LAYOUT {
     LIST_ENTRY Links;
@@ -133,6 +134,7 @@ static void tables_free(LAYOUT_TABLES *tables)
     W32Free(tables->Names);
     W32Free(tables->Extended);
     W32Free(tables->DeadNames);
+    W32Free(tables->Functions);
     W32Free(tables);
 }
 
@@ -298,6 +300,24 @@ static LAYOUT_TABLES *tables_read(HANDLE file, ULONG table_offset, ULONG maker_o
         tables->Maker = TRUE;
         tables->MakerId = maker->OEMIdentifier;
         tables->MakerInformation = maker->LayoutInformation;
+        ULONG functions = min(maker->NumOfVkToF, FUNCTIONS_LIMIT);
+        const VK_F *keys = functions && maker->pVkToF ? image_at(&view, maker->pVkToF, functions * sizeof(VK_F))
+                                                      : nullptr;
+        if (keys)
+            tables->Functions = W32Alloc(functions * sizeof(LAYOUT_FUNCTION));
+        for (ULONG i = 0; tables->Functions && i < functions; i++) {
+            LAYOUT_FUNCTION *function = &tables->Functions[tables->FunctionCount++];
+            function->Vk = keys[i].Vk;
+            function->Type = keys[i].NLSFEProcType;
+            function->Current = keys[i].NLSFEProcCurrent;
+            function->Switch = keys[i].NLSFEProcSwitch;
+            for (ULONG j = 0; j < 8; j++) {
+                function->Procedures[j].Index = keys[i].NLSFEProc[j].NLSFEProcIndex;
+                function->Procedures[j].Parameter = keys[i].NLSFEProc[j].NLSFEProcParam;
+                function->Alternate[j].Index = keys[i].NLSFEProcAlt[j].NLSFEProcIndex;
+                function->Alternate[j].Parameter = keys[i].NLSFEProcAlt[j].NLSFEProcParam;
+            }
+        }
     }
     ok = TRUE;
 done:
@@ -736,13 +756,15 @@ static UINT scan_entry(const LAYOUT_TABLES *tables, UINT scan, UINT prefix)
 }
 
 /*
- * the virtual key a typing key has under the layout, 0 for the keys the layout leaves alone: the ones with the E0
- * prefix, the number pad and the keys whose virtual key depends on more than the layout.
+ * the virtual key a key has under the layout, 0 for the keys the layout leaves to the keyboard: the number pad and
+ * the keys with two virtual keys, which depend on more than the layout. a key with the E0 prefix is looked up in
+ * its own table.
  */
-UINT LayoutTypingKey(const LAYOUT_TABLES *tables, UINT scan)
+UINT LayoutKey(const LAYOUT_TABLES *tables, UINT scan, BOOLEAN extended)
 {
-    UINT entry = scan_entry(tables, scan, 0);
-    if (!entry || (entry & 0xFF) == 0xFF || (entry & (KBDEXT | KBDMULTIVK | KBDSPECIAL | KBDNUMPAD)))
+    UINT entry = scan_entry(tables, scan, extended ? 0xE0 : 0);
+    if (!entry || (entry & 0xFF) == 0xFF || (entry & (KBDMULTIVK | KBDNUMPAD)) ||
+        (!extended && (entry & KBDEXT)))
         return 0;
     return entry & 0xFF;
 }
@@ -982,6 +1004,157 @@ int LayoutToUnicode(const LAYOUT_TABLES *tables, UINT vk, const UCHAR *state, WC
             *pending = ch;
         return -1;
     }
+    return 1;
+}
+
+/* ------------------------------------------------------------------ the keys a maker's table gives procedures */
+
+#define VK_DBE_ALPHANUMERIC 0xF0
+#define VK_DBE_KATAKANA 0xF1
+#define VK_DBE_HIRAGANA 0xF2
+#define VK_DBE_SBCSCHAR 0xF3
+#define VK_DBE_DBCSCHAR 0xF4
+#define VK_DBE_ROMAN 0xF5
+#define VK_DBE_NOROMAN 0xF6
+#define VK_DBE_CODEINPUT 0xFA
+#define VK_DBE_NOCODEINPUT 0xFB
+
+typedef struct FUNCTION_KEY {
+    UCHAR *State;  /* the keys of the thread, whose toggles hold the modes. */
+    BOOLEAN Commit;
+    UINT Vk;
+    BOOLEAN Up;
+    UINT Before; /* the mode key whose release goes out first, or 0. */
+} FUNCTION_KEY;
+
+/* the mode that is on among the keys of a list: the first whose toggle is set, the first of the list when none is. */
+static UINT mode_now(const FUNCTION_KEY *key, const UCHAR *modes)
+{
+    for (const UCHAR *mode = modes; *mode; mode++)
+        if (key->State[*mode] & 1)
+            return *mode;
+    return modes[0];
+}
+
+static void mode_ends(FUNCTION_KEY *key, UINT mode)
+{
+    if (key->Commit)
+        key->State[mode] &= ~1;
+    key->Before = mode;
+}
+
+/* a key that sets one mode of three: the mode before is let go first, unless this one is on already. */
+static BOOLEAN mode_key(FUNCTION_KEY *key, UINT mode)
+{
+    static const UCHAR modes[] = {VK_DBE_ALPHANUMERIC, VK_DBE_HIRAGANA, VK_DBE_KATAKANA, 0};
+    if (key->Up)
+        return FALSE;
+    if (!(key->State[mode] & 1))
+        mode_ends(key, mode_now(key, modes));
+    key->Vk = mode;
+    return TRUE;
+}
+
+/* a key that goes between two modes: the one that is on is let go, and the other one is pressed. */
+static BOOLEAN mode_toggle(FUNCTION_KEY *key, UINT off, UINT on)
+{
+    const UCHAR modes[] = {(UCHAR)off, (UCHAR)on, 0};
+    if (key->Up)
+        return FALSE;
+    UINT now = mode_now(key, modes);
+    mode_ends(key, now);
+    key->Vk = now == on ? off : on;
+    return TRUE;
+}
+
+/*
+ * the procedures of fekbd, by their index in a table: false drops the key. the ones that tell an input method of a
+ * mode do not here, the input methods are the host's.
+ */
+static BOOLEAN function_procedure(FUNCTION_KEY *key, UINT index, ULONG parameter)
+{
+    switch (index) {
+    case 1: /* no event. */
+        return FALSE;
+    case 3: /* the key of the parameter instead. */
+    case 14:
+        key->Vk = parameter & 0xFF;
+        return TRUE;
+    case 4: /* the kana lock: a press lets VK_KANA go when it is on and presses it when it is not. */
+        if (key->Up)
+            return FALSE;
+        key->Up = (key->State[VK_KANA] & 1) != 0;
+        key->Vk = VK_KANA;
+        return TRUE;
+    case 5:
+        return mode_key(key, VK_DBE_ALPHANUMERIC);
+    case 6:
+        return mode_key(key, VK_DBE_HIRAGANA);
+    case 7:
+        return mode_key(key, VK_DBE_KATAKANA);
+    case 8:
+        return mode_toggle(key, VK_DBE_SBCSCHAR, VK_DBE_DBCSCHAR);
+    case 9:
+        return mode_toggle(key, VK_DBE_NOROMAN, VK_DBE_ROMAN);
+    case 10:
+        return mode_toggle(key, VK_DBE_NOCODEINPUT, VK_DBE_CODEINPUT);
+    case 11: /* help or end, by a setting of the NEC keyboards that is off here. */
+        key->Vk = VK_HELP;
+        return TRUE;
+    case 12: /* home or clear, by the same setting. */
+        key->Vk = VK_CLEAR;
+        return TRUE;
+    case 13: { /* the number pad of the NEC keyboards without num lock: its keys move the caret. */
+        static const UCHAR moves[] = {VK_INSERT, VK_END, VK_DOWN, VK_NEXT, VK_LEFT, VK_CLEAR, VK_RIGHT, VK_HOME,
+                                      VK_UP, VK_PRIOR};
+        if (key->State[VK_NUMLOCK] & 1)
+            return TRUE;
+        if (key->Vk >= VK_NUMPAD0 && key->Vk <= VK_NUMPAD9)
+            key->Vk = moves[key->Vk - VK_NUMPAD0];
+        else if (key->Vk == VK_DECIMAL)
+            key->Vk = VK_DELETE;
+        return TRUE;
+    }
+    default: /* 0 and 2 send the key as it is, 15 tells the input method alone. */
+        return TRUE;
+    }
+}
+
+/*
+ * xxxKENLSProcs: a key the table of the maker lists runs the procedure of the modifiers that are down, shift 1,
+ * control 2 and alt 4. the answer is 0 when the key is dropped. else *vk and *up are the key to send, and *before a
+ * mode key to let go first. nothing is kept unless commit is set: the toggles of the modes and the set a key of two
+ * sets is on.
+ */
+int LayoutFunctionKey(const LAYOUT_TABLES *tables, UCHAR *state, UINT modifiers, UINT *vk, BOOLEAN *up, UINT *before,
+                      BOOLEAN commit)
+{
+    *before = 0;
+    LAYOUT_FUNCTION *function = nullptr;
+    for (ULONG i = tables->FunctionCount; i-- > 0 && !function;)
+        if (tables->Functions[i].Vk == *vk)
+            function = &tables->Functions[i];
+    if (!function || !function->Type || function->Type > 2)
+        return function && function->Type > 2 ? 0 : 1;
+    modifiers &= 7;
+    FUNCTION_KEY key = {state, commit, *vk, *up, 0};
+    BOOLEAN alternate = function->Type == 2 && function->Current == 2;
+    BOOLEAN sent = alternate ? function_procedure(&key, function->Alternate[modifiers].Index,
+                                                  function->Alternate[modifiers].Parameter)
+                             : function_procedure(&key, function->Procedures[modifiers].Index,
+                                                  function->Procedures[modifiers].Parameter);
+    /* a key of two sets goes to the second after a press under the modifiers that say so, until it is let go. */
+    if (function->Type == 2 && commit) {
+        if (*up)
+            function->Current = 1;
+        else if (function->Switch & (1 << modifiers))
+            function->Current = 2;
+    }
+    if (!sent)
+        return 0;
+    *vk = key.Vk;
+    *up = key.Up;
+    *before = key.Before;
     return 1;
 }
 

@@ -33,10 +33,8 @@ void InputSetForeground(WND *w)
     InputForeground = w;
     UserSharedForeground(w ? WndHandle(w) : nullptr);
     InputKeysChanged();
-    if (old != w) {
+    if (old != w)
         InputForegroundChanged();
-        ShellForeground(w);
-    }
 }
 
 /* the host pointer left the windows of the guest, and is not over what the window under the cursor shows. */
@@ -505,6 +503,7 @@ static BOOLEAN low_level_mouse(const MimeInputEvent *ev, BOOLEAN injected, ULONG
 #define WHEEL_TO_FOCUS 32 /* a flag of a wheel event that goes to the focus window, kept inside the guest. */
 #define KEY_INJECTED 64   /* a flag of a key event SendInput made, which the host types no characters for. */
 #define ALTGR_KEY 128     /* a flag of a right alt event whose control key was given already, kept inside the guest. */
+#define FUNCTION_KEY 256  /* a flag of a key event the procedures of the layout have seen, kept inside the guest. */
 
 /*
  * where a turn of the wheel goes, as ComputeAndDeliverMouseWheel and ProcessMouseWheel of win32kbase 26300 decide
@@ -1394,10 +1393,56 @@ static BOOLEAN translate_key(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND fi
         *consumed = remove;
         return FALSE;
     }
-    if (tables && ev->type != MIME_INPUT_CHAR && !(ev->flags & KEY_INJECTED) && !(ev->scancode & 0x100)) {
-        UINT vk = LayoutTypingKey(tables, ev->scancode & 0xFF);
+    if (tables && ev->type != MIME_INPUT_CHAR && !(ev->flags & KEY_INJECTED)) {
+        /* a key the procedures of the layout made already keeps what they made of it. */
+        UINT vk = (ev->flags & FUNCTION_KEY) ? 0 : LayoutKey(tables, ev->scancode & 0xFF, (ev->scancode & 0x100) != 0);
         if (vk)
             event.vk = vk;
+        /*
+         * a layout may make another key of the right alt or the right control, the korean ones do: while such a
+         * key is held the host has its modifier on, and the layout has not.
+         */
+        const UCHAR *held = W32InputOwner(owner ? owner : t)->KeyState;
+        UINT right_alt = LayoutKey(tables, 0x38, TRUE), right_control = LayoutKey(tables, 0x1D, TRUE);
+        if (right_alt && right_alt != VK_RMENU && !(held[VK_LMENU] & 0x80) &&
+            ((held[right_alt] & 0x80) || (ev->scancode & 0x1FF) == 0x138))
+            event.modifiers &= ~MIME_MOD_ALT;
+        if (right_control && right_control != VK_RCONTROL && !(held[VK_LCONTROL] & 0x80) &&
+            ((held[right_control] & 0x80) || (ev->scancode & 0x1FF) == 0x11D))
+            event.modifiers &= ~MIME_MOD_CONTROL;
+    }
+    /*
+     * the japanese and korean keyboard files give some keys procedures: a key may come out as another one, or not at
+     * all, and a mode key that ends is let go first. the event is then that release, and the key follows it.
+     */
+    if (tables && tables->FunctionCount && ev->type != MIME_INPUT_CHAR && !(ev->flags & (KEY_INJECTED | FUNCTION_KEY))) {
+        UINT vk = ev->vk, before = 0;
+        BOOLEAN up = ev->type == MIME_INPUT_KEY_UP;
+        UINT modifiers = ((ev->modifiers & MIME_MOD_SHIFT) ? 1 : 0) | ((ev->modifiers & MIME_MOD_CONTROL) ? 2 : 0) |
+                         ((ev->modifiers & MIME_MOD_ALT) ? 4 : 0);
+        if (!LayoutFunctionKey(tables, W32InputOwner(owner ? owner : t)->KeyState, modifiers, &vk, &up, &before,
+                               remove)) {
+            *consumed = remove;
+            return FALSE;
+        }
+        event.vk = vk;
+        event.type = up ? MIME_INPUT_KEY_UP : MIME_INPUT_KEY_DOWN;
+        event.flags |= FUNCTION_KEY;
+        if (remove) {
+            /* kept in the queue as what the procedures made of it, so that they run once. */
+            qm->Input = event;
+            QUEUED_MESSAGE *key = before ? W32Alloc(sizeof(*key)) : nullptr;
+            if (key) {
+                *key = *qm;
+                InsertHeadList(&qm->Links, &key->Links);
+            }
+        }
+        if (before) {
+            event.vk = before;
+            event.type = MIME_INPUT_KEY_UP;
+            if (remove)
+                qm->Input = event;
+        }
     }
     /*
      * under a layout whose right alt is AltGr, KLLF_ALTGR, windows presses the left control key with it: control

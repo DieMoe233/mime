@@ -360,6 +360,8 @@ W32THREAD *W32GetThread(void)
     t = W32Alloc(sizeof(W32THREAD));
     if (!t)
         return nullptr;
+    /* the modes of the far east keyboards windows starts every thread in: alphanumeric, single byte, no roman, no code. */
+    t->KeyState[0xF0] = t->KeyState[0xF3] = t->KeyState[0xF6] = t->KeyState[0xFB] = 1;
     t->Thread = PsGetCurrentThread();
     t->Tid = PsGetCurrentThreadId();
     t->Process = p;

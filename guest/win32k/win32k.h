@@ -723,10 +723,24 @@ typedef struct LAYOUT_DEAD {
     USHORT Flags;
 } LAYOUT_DEAD;
 
+/* a key the table of a maker gives procedures, VK_F: one by the modifiers that are down, and a second set. */
+typedef struct LAYOUT_FUNCTION {
+    UCHAR Vk;
+    UCHAR Type;    /* 0 leaves the key, 1 has the one set, 2 switches between the two. */
+    UCHAR Current; /* the set in use, 1 or 2. */
+    UCHAR Switch;  /* the modifiers after which the second set serves, a bit each. */
+    struct {
+        UCHAR Index;
+        ULONG Parameter;
+    } Procedures[8], Alternate[8];
+} LAYOUT_FUNCTION;
+
 typedef struct LAYOUT_TABLES {
     ULONG Type, Subtype, LocaleFlags;
     BOOLEAN Maker; /* the file has the table of a maker, KBDNLSTABLES. */
     USHORT MakerId, MakerInformation;
+    LAYOUT_FUNCTION *Functions;
+    ULONG FunctionCount;
     struct {
         UCHAR Vk;
         UCHAR ModBits;
@@ -1588,12 +1602,14 @@ const LAYOUT_TABLES *LayoutThreadTables(const W32THREAD *t);
 const LAYOUT_TABLES *LayoutForegroundTables(void);
 HKL LayoutForegroundHandle(void);
 BOOLEAN LayoutTablesOf(W32THREAD *t, HKL handle, BOOL named, const LAYOUT_TABLES **tables);
-UINT LayoutTypingKey(const LAYOUT_TABLES *tables, UINT scan);
+UINT LayoutKey(const LAYOUT_TABLES *tables, UINT scan, BOOLEAN extended);
 UINT LayoutMapVirtualKey(const LAYOUT_TABLES *tables, UINT code, UINT type);
 SHORT LayoutVkKeyScan(const LAYOUT_TABLES *tables, WCHAR ch);
 const WCHAR *LayoutKeyName(const LAYOUT_TABLES *tables, UINT scan, BOOLEAN extended, WCHAR *single);
 int LayoutToUnicode(const LAYOUT_TABLES *tables, UINT vk, const UCHAR *state, WCHAR *pending, WCHAR *out, int room,
                     BOOLEAN keep);
+int LayoutFunctionKey(const LAYOUT_TABLES *tables, UCHAR *state, UINT modifiers, UINT *vk, BOOLEAN *up, UINT *before,
+                      BOOLEAN commit);
 void LayoutForegroundChanged(void);
 void LayoutThreadDestroyed(W32THREAD *t);
 /* the character a virtual key types with a key state, as ToUnicode of the layout gives it. */
