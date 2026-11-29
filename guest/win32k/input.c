@@ -1404,8 +1404,48 @@ static BOOLEAN translate_key(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND fi
         *consumed = TRUE;
         return FALSE;
     }
+    /*
+     * the modifiers the host gives are the ones before the key of the event. windows has them once the key is taken:
+     * a modifier key counts itself, down when it is pressed, and up when it is let go unless its other side holds.
+     */
+    W32THREAD *keys = W32InputOwner(owner ? owner : t);
+    BOOLEAN alt_key = FALSE;
+    if (ev->type != MIME_INPUT_CHAR) {
+        static const struct {
+            UINT Left, Right, Generic;
+            ULONG Bit;
+        } sides[] = {{VK_LSHIFT, VK_RSHIFT, VK_SHIFT, MIME_MOD_SHIFT},
+                     {VK_LCONTROL, VK_RCONTROL, VK_CONTROL, MIME_MOD_CONTROL},
+                     {VK_LMENU, VK_RMENU, VK_MENU, MIME_MOD_ALT}};
+        for (ULONG i = 0; i < RTL_NUMBER_OF(sides); i++) {
+            if (ev->vk != sides[i].Left && ev->vk != sides[i].Right && ev->vk != sides[i].Generic)
+                continue;
+            UINT other = ev->vk == sides[i].Right ? sides[i].Left : sides[i].Right;
+            BOOLEAN on = ev->type == MIME_INPUT_KEY_DOWN ||
+                         (ev->vk != sides[i].Generic && (keys->KeyState[other] & 0x80));
+            event.modifiers = on ? event.modifiers | sides[i].Bit : event.modifiers & ~sides[i].Bit;
+            alt_key = sides[i].Bit == MIME_MOD_ALT;
+        }
+    }
     BOOLEAN alt = (ev->modifiers & MIME_MOD_ALT) != 0;
-    BOOLEAN sys = (alt && !(ev->modifiers & MIME_MOD_CONTROL)) || to_active || ev->vk == VK_F10;
+    /*
+     * a key is a system key while alt is down and control is not. the release of alt itself is one unless a system
+     * key went by since alt last came down as a system key: alt alone ends with WM_SYSKEYUP, alt with a letter with
+     * WM_KEYUP.
+     */
+    BOOLEAN sys = alt && !(ev->modifiers & MIME_MOD_CONTROL);
+    if (alt_key && ev->type == MIME_INPUT_KEY_UP)
+        sys = !keys->AltSystemKey;
+    sys = sys || to_active || ev->vk == VK_F10;
+    if (remove && ev->type != MIME_INPUT_CHAR) {
+        if (alt_key && ev->type == MIME_INPUT_KEY_DOWN) {
+            /* only an alt that comes down as a system key starts over: one pressed under control leaves it. */
+            if (sys && !(ev->flags & 2))
+                keys->AltSystemKey = FALSE;
+        } else if (sys && !alt_key) {
+            keys->AltSystemKey = TRUE;
+        }
+    }
     if (ev->type == MIME_INPUT_CHAR) {
         WCHAR ch = ev->ch <= 0xFFFF ? (WCHAR)ev->ch : L'?';
         UINT msg = sys && alt ? WM_SYSCHAR : WM_CHAR;

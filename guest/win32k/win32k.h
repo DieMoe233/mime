@@ -813,6 +813,7 @@ typedef struct W32THREAD {
     HANDLE DesktopHandle;
     HWND TsfSink;          /* text services window for host input methods, ime.c. */
     BOOLEAN AltAlone;      /* Alt or F10 went down and no other key or button has since, for the menu bar. */
+    BOOLEAN AltSystemKey;  /* a system key message went by since Alt came down: its release is a plain WM_KEYUP. */
     /* the last key presses the thread took, with the characters the host typed for them, which TranslateMessage posts. */
     struct KEY_CHARS {
         ULONG Scan;
