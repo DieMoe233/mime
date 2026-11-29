@@ -1104,6 +1104,9 @@ BOOL WINAPI CryptQueryObject(DWORD object_type, const void *object, DWORD conten
         else {
             memcpy(message->bytes, bytes + offset, length);
             error = parse_message(message, length);
+            /* bytes that are no message are no match of the type, as windows tells. */
+            if (error && error != ERROR_OUTOFMEMORY && type == CERT_QUERY_CONTENT_PKCS7_SIGNED)
+                error = CRYPT_E_NO_MATCH;
         }
     }
     if (mapped)

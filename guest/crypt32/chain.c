@@ -510,6 +510,9 @@ static DWORD build(cr_engine *engine, PCCERT_CONTEXT cert, const FILETIME *time,
         int score = 0;
         DWORD status = 0;
         PCCERT_CONTEXT issuer = find_issuer(additional, engine, cur, certs, count, time, &score, nullptr, &status);
+        /* measured on windows 11: a valid issuer of the additional store wins over a root, a cross certificate too. */
+        if ((score & 10) == 10)
+            score = 31;
         if (score < 31)
             issuer = find_issuer(cur->hCertStore, engine, cur, certs, count, time, &score, issuer, &status);
         if (score < 31 && engine)
