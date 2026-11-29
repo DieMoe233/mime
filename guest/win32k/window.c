@@ -1137,6 +1137,103 @@ static void sync_paint(WND *w)
 }
 
 /* the window DestroyWindow hides, whose activation and focus leave it after it is hidden. */
+/* the windows zorder_top_level moves with w, top first. */
+static ULONG zorder_members(WND *w, HWND after, WND **list, ULONG max)
+{
+    if (after == HWND_NOTOPMOST)
+        return 0;
+    if (after == HWND_BOTTOM)
+        return owner_tree(w, list, max, FALSE);
+    WND *target = after && after != HWND_TOPMOST ? WndLookup(after) : nullptr;
+    if (target && (target->Parent != g_desktop || is_message_window(target)))
+        target = nullptr;
+    if (!target)
+        return owner_tree(w, list, max, TRUE);
+    if (target == w)
+        return 0;
+    ULONG n = owned_group(w, list, 0, max, 0);
+    if (w->Prev == target || listed(list, n, target))
+        return 0;
+    return tree_root(w) != tree_root(target) ? owner_tree(w, list, max, FALSE) : n;
+}
+
+/*
+ * ZOrderByOwner puts the windows that move with w in the same SetWindowPos, so each of them hears of it, in the order
+ * they end in, measured on windows 11. only the windows of the thread of w are told here.
+ */
+typedef struct {
+    WND **list, **prev;
+    ULONG count, self;
+} ZGROUP;
+
+static void zgroup_begin(ZGROUP *g, WND *w, HWND after, UINT flags)
+{
+    *g = (ZGROUP){0};
+    if ((flags & (SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING)) || !WndIsTopLevel(w) || is_message_window(w))
+        return;
+    ULONG max = 0;
+    for (WND *c = g_desktop->FirstChild; c; c = c->Next)
+        max++;
+    WND **list = W32Alloc(2 * max * sizeof(WND *));
+    if (!list)
+        return;
+    ULONG n = zorder_members(w, after, list, max), kept = 0;
+    for (ULONG i = 0; i < n; i++)
+        if (list[i] == w || list[i]->Thread == w->Thread)
+            list[kept++] = list[i];
+    if (kept < 2) {
+        W32Free(list);
+        return;
+    }
+    g->list = list;
+    g->prev = list + max;
+    g->count = kept;
+    for (ULONG i = 0; i < kept; i++) {
+        UserReference(&list[i]->Header);
+        g->prev[i] = list[i]->Prev;
+        if (list[i] == w)
+            g->self = i;
+    }
+}
+
+static void zgroup_changing(ZGROUP *g, BOOLEAN above, HWND after)
+{
+    ULONG from = above ? 0 : g->self + 1, to = above ? g->self : g->count;
+    for (ULONG i = from; i < to; i++) {
+        WND *m = g->list[i];
+        if (!alive(m))
+            continue;
+        WINDOWPOS pos = {WndHandle(m), i ? WndHandle(g->list[i - 1]) : after, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE};
+        send_kernel(m, WM_WINDOWPOSCHANGING, 0, &pos, MIME_LPARAM_INOUT, sizeof(pos));
+    }
+}
+
+/* a window that kept its place is not told again. */
+static void zgroup_changed(ZGROUP *g, BOOLEAN above)
+{
+    ULONG from = above ? 0 : g->self + 1, to = above ? g->self : g->count;
+    for (ULONG i = from; i < to; i++) {
+        WND *m = g->list[i];
+        if (!alive(m) || m->Prev == g->prev[i])
+            continue;
+        RECT r = m->WindowRect;
+        screen_to_parent(m, &r);
+        WINDOWPOS pos = {WndHandle(m), m->Prev ? WndHandle(m->Prev) : HWND_TOP, r.left, r.top, r.right - r.left,
+                         r.bottom - r.top,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOCLIENTMOVE | SWP_NOCLIENTSIZE |
+                             (WndIsVisible(m) ? 0 : SWP_NOREDRAW)};
+        send_kernel(m, WM_WINDOWPOSCHANGED, 0, &pos, MIME_LPARAM_IN, sizeof(pos));
+    }
+}
+
+static void zgroup_end(ZGROUP *g)
+{
+    for (ULONG i = 0; i < g->count; i++)
+        UserDereference(&g->list[i]->Header);
+    W32Free(g->list);
+}
+
 static WND *g_hiding_destroyed;
 static void WndDeactivate(void);
 
@@ -1156,8 +1253,14 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
      */
     if ((pos.flags & SWP_HIDEWINDOW) && !(w->Style & WS_VISIBLE))
         pos.flags &= ~SWP_HIDEWINDOW;
+    ZGROUP group;
+    zgroup_begin(&group, w, after, flags);
+    zgroup_changing(&group, TRUE, after);
+    if (!alive(w))
+        goto done;
     if (!(pos.flags & SWP_NOSENDCHANGING)) {
         send_kernel(w, WM_WINDOWPOSCHANGING, 0, &pos, MIME_LPARAM_INOUT, sizeof(pos));
+        zgroup_changing(&group, FALSE, after);
         if (!alive(w))
             goto done;
         /*
@@ -1381,10 +1484,11 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
         ((pos.flags & SWP_SHOWWINDOW) || w->Thread == W32GetThread()))
         WndActivate(w, FALSE);
     /*
-     * a window that is hidden gives the focus it or a child holds to its parent. one that was hidden already keeps
+     * a child that is hidden gives the focus it or a child holds to its parent. one that was hidden already keeps
      * it: a dialog page sets the focus to one of its controls, is moved in place and only then shown.
      */
-    if (((was_visible && !visible) || (w->Style & WS_MINIMIZE)) && w->Thread && w != g_hiding_destroyed) {
+    if (((was_visible && !visible && !WndIsTopLevel(w)) || (w->Style & WS_MINIMIZE)) && w->Thread &&
+        w != g_hiding_destroyed) {
         W32THREAD *t = w->Thread;
         WND *focus = WndLookup(t->Focus);
         if (focus && (focus == w || WndIsChildOf(focus, w)))
@@ -1426,8 +1530,10 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
     } else if (WndIsTopLevel(w) && (pos.flags & SWP_HIDEWINDOW) && tray_window(w) && (pos.flags & 0x1F) != 0x1F) {
         pos.flags |= 0x20000000;
     }
+    zgroup_changed(&group, TRUE);
     if (!same && (!(pos.flags & SWP_NOSENDCHANGING) || moved || sized || (pos.flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))))
         send_kernel(w, WM_WINDOWPOSCHANGED, 0, &pos, MIME_LPARAM_IN, sizeof(pos));
+    zgroup_changed(&group, FALSE);
     W32THREAD *self = W32GetThread();
     if (!same && (visible || was_visible) && !(self && self->MovingOrSizing))
         InputMouseRefresh();
@@ -1436,6 +1542,7 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
     if (alive(w))
         ScreenLayersChanged(w);
 done:
+    zgroup_end(&group);
     UserDereference(&w->Header);
 }
 
@@ -2177,6 +2284,16 @@ void WndShow(WND *w, int cmd)
         WndActivate(w, FALSE);
     else if (!show && was_visible && WndIsTopLevel(w) && InputForeground == w)
         activate_next(w);
+    /*
+     * xxxShowWindowEx activates the next window first, which takes the focus from the hidden one, and only then moves
+     * a focus that is left away. SetWindowPos alone leaves it to a hidden top level window, as windows does.
+     */
+    if (!show && was_visible && WndIsTopLevel(w)) {
+        W32THREAD *t = alive(w) ? w->Thread : nullptr;
+        WND *focus = t ? WndLookup(t->Focus) : nullptr;
+        if (focus && (focus == w || WndIsChildOf(focus, w)))
+            WndSetFocus(nullptr);
+    }
     /* xxxMinMaximizeEx: a window restored from an icon takes the focus, and a top level one is told it is active. */
     if (restored && !noactivate && alive(w)) {
         WndSetFocus(w);
