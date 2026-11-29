@@ -13,6 +13,9 @@ typedef struct GDI_ENTRY {
     UCHAR Unique;
 } GDI_ENTRY;
 
+/* the bit of a stock object in its handle, by which gdi32 records it in a metafile as a stock one. */
+#define GDI_HANDLE_STOCK 0x800000u
+
 static GDI_ENTRY *g_table;
 static ULONG g_next_free = 1;
 static GDI_OBJECT *g_stock[STOCK_LAST + 1];
@@ -81,7 +84,7 @@ GDI_OBJECT *GdiLookup(HANDLE handle, UCHAR type)
         return nullptr;
     GDI_OBJECT *o = g_table[i].Object;
     /* a 32-bit program hands its handles back zero extended, windows makes them sign extended. */
-    if (!o || (ULONG)(ULONG_PTR)o->Handle != (ULONG)v)
+    if (!o || ((ULONG)(ULONG_PTR)o->Handle & ~GDI_HANDLE_STOCK) != ((ULONG)v & ~GDI_HANDLE_STOCK))
         return nullptr;
     if (type && o->Type != type)
         return nullptr;
@@ -299,6 +302,7 @@ static GDI_OBJECT *publish(GDI_OBJECT *o, int slot)
     if (!o)
         return nullptr;
     o->Flags |= GDI_FLAG_STOCK;
+    o->Handle = (HANDLE)((ULONG_PTR)o->Handle | GDI_HANDLE_STOCK);
     GdiSharedSet(o);
     GdiSharedStock(slot, o->Handle);
     return o;
@@ -440,6 +444,7 @@ void GdiInitializeStockObjects(void)
     SURFACE *bitmap = SurfaceCreate(1, 1, 1, 0);
     if (bitmap && GdiCreateHandle(&bitmap->Header, GDI_TYPE_BITMAP)) {
         bitmap->Header.Flags |= GDI_FLAG_STOCK;
+        bitmap->Header.Handle = (HANDLE)((ULONG_PTR)bitmap->Header.Handle | GDI_HANDLE_STOCK);
         GdiSharedSet(&bitmap->Header);
         GdiSharedStock(21, bitmap->Header.Handle);
     }
