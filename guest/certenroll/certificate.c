@@ -17,12 +17,12 @@ static HRESULT last_error(void)
     return error ? HRESULT_FROM_WIN32(error) : E_FAIL;
 }
 
-/* chains are built by the Certificate of windows on the thread pool; programs that call BuildChainAsync are rare. */
-static HRESULT STDMETHODCALLTYPE build_chain(void *This, void *certificates, void **operation)
+static HRESULT STDMETHODCALLTYPE build_chain(void *This, IUnknown *certificates, void **operation)
 {
-    if (operation)
-        *operation = nullptr;
-    return E_NOTIMPL;
+    if (!operation)
+        return E_INVALIDARG;
+    *operation = nullptr;
+    return CeBuildChain(certificate_of(This)->Context, certificates, operation);
 }
 
 static HRESULT STDMETHODCALLTYPE build_chain_with(void *This, void *certificates, void *parameters, void **operation)
@@ -365,6 +365,42 @@ static const void *const g_certificate2_vtbl[] = {WRT_SLOTS_INSPECTABLE, get_dev
                                                   get_alt_names};
 static const void *const g_certificate3_vtbl[] = {WRT_SLOTS_INSPECTABLE, get_per_user, get_store_name, get_provider};
 
+/* ICertificateInternal: the context, a reference of its own. */
+static HRESULT STDMETHODCALLTYPE get_context(void *This, PCCERT_CONTEXT *value)
+{
+    if (!value)
+        return E_INVALIDARG;
+    PCCERT_CONTEXT context = certificate_of(This)->Context;
+    *value = context ? CertDuplicateCertificateContext(context) : nullptr;
+    return context ? S_OK : CRYPT_E_NOT_FOUND;
+}
+
+/* ICertificateInternal2: the context with its properties, serialized as a store element, CoTaskMemAlloc'd. */
+static HRESULT STDMETHODCALLTYPE get_serialized(void *This, UINT32 *length, BYTE **value)
+{
+    if (!value)
+        return E_INVALIDARG;
+    *value = nullptr;
+    PCCERT_CONTEXT context = certificate_of(This)->Context;
+    DWORD size = 0;
+    if (!CertSerializeCertificateStoreElement(context, 0, nullptr, &size))
+        return last_error();
+    BYTE *data = CoTaskMemAlloc(size);
+    if (!data)
+        return E_OUTOFMEMORY;
+    if (!CertSerializeCertificateStoreElement(context, 0, data, &size)) {
+        HRESULT hr = last_error();
+        CoTaskMemFree(data);
+        return hr;
+    }
+    *length = size;
+    *value = data;
+    return S_OK;
+}
+
+static const void *const g_internal_vtbl[] = {WRT_SLOTS_INSPECTABLE, get_context};
+static const void *const g_internal2_vtbl[] = {WRT_SLOTS_INSPECTABLE, get_serialized};
+
 static void certificate_destroy(WRT_OBJECT *object)
 {
     CERTIFICATE *c = (CERTIFICATE *)object;
@@ -372,14 +408,11 @@ static void certificate_destroy(WRT_OBJECT *object)
     HeapFree(GetProcessHeap(), 0, c);
 }
 
-/*
- * measured on windows 11: GetIids gives ICertificate, IWeakReferenceSource, ICertificate2, ICertificate3, two private
- * interfaces of windows' certenroll that are left out here, and IInspectable.
- */
 static const WRT_CLASS g_certificate_class = {L"Windows.Security.Cryptography.Certificates.Certificate",
-                                              5,
+                                              7,
                                               {&IID_ICertificate, &IID_IWeakReferenceSource, &IID_ICertificate2,
-                                               &IID_ICertificate3, &IID_IInspectable},
+                                               &IID_ICertificate3, &IID_ICertificateInternal,
+                                               &IID_ICertificateInternal2, &IID_IInspectable},
                                               0,
                                               certificate_destroy};
 
@@ -390,7 +423,7 @@ HRESULT CeCertificateNew(PCCERT_CONTEXT context, IInspectable **out)
     if (!c)
         return E_OUTOFMEMORY;
     const void *vtables[] = {g_certificate_vtbl, &WrtWeakSourceVtbl, g_certificate2_vtbl, g_certificate3_vtbl,
-                             g_certificate_vtbl};
+                             g_internal_vtbl,    g_internal2_vtbl,   g_certificate_vtbl};
     WrtAgileInit(&c->Object, &g_certificate_class, vtables);
     c->Context = context;
     *out = WrtAgileIface(&c->Object);

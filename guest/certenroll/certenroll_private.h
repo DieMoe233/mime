@@ -11,6 +11,9 @@
 MIME_DEFINE_GUID(IID_ICertificate, 0x333F740C, 0x04D8, 0x43B3, 0xB2, 0x78, 0x8C, 0x5F, 0xCC, 0x9B, 0xE5, 0xA0);
 MIME_DEFINE_GUID(IID_ICertificate2, 0x17B8374C, 0x8A25, 0x4D96, 0xA4, 0x92, 0x8F, 0xC2, 0x9A, 0xC4, 0xFD, 0xA6);
 MIME_DEFINE_GUID(IID_ICertificate3, 0xBE51A966, 0xAE5F, 0x4652, 0xAC, 0xE7, 0xC6, 0xD7, 0xE7, 0x72, 0x4C, 0xF3);
+MIME_DEFINE_GUID(IID_ICertificateInternal, 0x221B8E36, 0x927F, 0x4F68, 0xB5, 0x9D, 0xBD, 0x0A, 0xD9, 0x70, 0x82, 0xF7);
+MIME_DEFINE_GUID(IID_ICertificateInternal2, 0x0D1D910F, 0xD275, 0x472A, 0x81, 0x98, 0xAA, 0x2B, 0x3A, 0x8A, 0x23,
+                 0xAA);
 MIME_DEFINE_GUID(IID_ICertificateFactory, 0x17B4221C, 0x4BAF, 0x44A2, 0x96, 0x08, 0x04, 0xFB, 0x62, 0xB1, 0x69, 0x42);
 MIME_DEFINE_GUID(IID_ICertificateKeyUsages, 0x6AC6206F, 0xE1CF, 0x486A, 0xB4, 0x85, 0xA6, 0x9C, 0x83, 0xE4, 0x6F,
                  0xD1);
@@ -55,6 +58,8 @@ HRESULT CeStringViewNew(const WCHAR *const *items, UINT32 count, void **out);
 HRESULT CeCertificateFactory(IActivationFactory **out);
 /* a Certificate over its own copy of the context. */
 HRESULT CeCertificateNew(PCCERT_CONTEXT context, IInspectable **out);
+/* BuildChainAsync of the certificate, helped by an IIterable<Certificate> when given. */
+HRESULT CeBuildChain(PCCERT_CONTEXT context, IUnknown *certificates, void **operation);
 
 /* ------------------------------------------------------------------ parts.c */
 
@@ -68,5 +73,7 @@ HRESULT CeAltNamesFactory(IActivationFactory **out);
 /* the names of a CERT_ALT_NAME_INFO, or none. */
 HRESULT CeAltNamesNew(const CERT_ALT_NAME_INFO *info, void **out);
 HRESULT CeExtensionFactory(IActivationFactory **out);
+/* the value of an extension of the object identifier from the string certreq would take. */
+HRESULT CeEncodeExtension(const char *oid, const WCHAR *text, BOOLEAN *critical, BYTE **out, DWORD *size);
 
 #endif

@@ -176,10 +176,37 @@ static HRESULT set_value(EXTENSION *e, const BYTE *data, UINT32 size)
     return S_OK;
 }
 
-/* the value of an extension of a known kind written from a string, the alternative names only. */
+BOOL WINAPI RoOriginateError(HRESULT error, HSTRING message);
+
+/* CCertificateExtension::EncodeValue: the value written from a string, critical when the string says so. */
 static HRESULT STDMETHODCALLTYPE extension_encode(void *This, HSTRING value)
 {
-    return E_NOTIMPL;
+    EXTENSION *e = extension_of(This);
+    if (!e->Oid) {
+        RoOriginateError((HRESULT)0x80040007L, nullptr);
+        return (HRESULT)0x80040007L;
+    }
+    UINT32 length = 0;
+    const WCHAR *oid_text = WindowsGetStringRawBuffer(e->Oid, &length);
+    char oid[128];
+    if (length >= sizeof(oid))
+        return E_INVALIDARG;
+    for (UINT32 i = 0; i <= length; i++)
+        oid[i] = (char)oid_text[i];
+    BOOLEAN critical = FALSE;
+    BYTE *data = nullptr;
+    DWORD size = 0;
+    HRESULT hr = CeEncodeExtension(oid, WindowsGetStringRawBuffer(value, nullptr), &critical, &data, &size);
+    if (SUCCEEDED(hr))
+        hr = set_value(e, data, size);
+    LocalFree(data);
+    if (FAILED(hr)) {
+        RoOriginateError(hr, nullptr);
+        return hr;
+    }
+    if (critical)
+        e->Critical = TRUE;
+    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE extension_get_value(void *This, UINT32 *length, BYTE **value)
