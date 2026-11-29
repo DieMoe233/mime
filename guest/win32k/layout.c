@@ -1,0 +1,676 @@
+/*
+ * the keyboard layouts a session has loaded: the one of the host, which is always there, and the ones programs load
+ * from layout files. each thread has one of them active, and the layout of the foreground thread is the one whose
+ * tables answer for the keyboard. LoadKeyboardLayout of user32 opens the file and names the place of its tables, and
+ * the tables are read here out of the file, as win32kbase 26300 does.
+ */
+#define KBD_FILE_VIEW
+#include "win32k.h"
+#include <mime/kbd.h>
+
+#define KL_UNLOADED 0x20000000
+
+#define KLF_ACTIVATE 0x00000001
+#define KLF_REORDER 0x00000008
+#define KLF_SETFORPROCESS 0x00000100
+#define KLF_LOAD_INVALID 0x1F00FC60
+
+#define FILE_LIMIT (1u << 20)
+#define CHARS_LIMIT 1024
+#define DEAD_LIMIT 4096
+#define NAMES_LIMIT 256
+#define LIGATURES_LIMIT 256
+
+struct KEYBOARD_LAYOUT {
+    LIST_ENTRY Links;
+    HKL Handle;
+    ULONG Flags;
+    ULONG Id; /* the number its name spells, 0x00000411. */
+    LAYOUT_TABLES *Tables;
+};
+
+/* the layout of the host: its handle and its keys follow the host, keyboard.c, and it has no tables. */
+static KEYBOARD_LAYOUT g_host;
+static LIST_ENTRY g_layouts;
+static KEYBOARD_LAYOUT *g_foreground;
+
+static void layouts_ready(void)
+{
+    if (g_layouts.Flink)
+        return;
+    InitializeListHead(&g_layouts);
+    InsertTailList(&g_layouts, &g_host.Links);
+    g_foreground = &g_host;
+}
+
+static HKL layout_handle(const KEYBOARD_LAYOUT *layout)
+{
+    return layout == &g_host ? KeyboardHostLayout() : layout->Handle;
+}
+
+static KEYBOARD_LAYOUT *thread_layout(const W32THREAD *t)
+{
+    return t && t->Layout ? t->Layout : &g_host;
+}
+
+static KEYBOARD_LAYOUT *layout_next(KEYBOARD_LAYOUT *layout, BOOLEAN forward)
+{
+    PLIST_ENTRY e = forward ? layout->Links.Flink : layout->Links.Blink;
+    if (e == &g_layouts)
+        e = forward ? e->Flink : e->Blink;
+    return CONTAINING_RECORD(e, KEYBOARD_LAYOUT, Links);
+}
+
+/* ------------------------------------------------------------------ the tables of a file */
+
+typedef struct IMAGE_VIEW {
+    PUCHAR Image;
+    ULONG Size;
+    ULONG64 Base;
+} IMAGE_VIEW;
+
+static const void *image_at(const IMAGE_VIEW *view, ULONG64 address, ULONG size)
+{
+    if (address < view->Base || address - view->Base > view->Size || size > view->Size - (address - view->Base))
+        return nullptr;
+    return view->Image + (address - view->Base);
+}
+
+/* the file as the loader would lay it out, sections at their addresses, so that the pointers of the tables resolve. */
+static BOOLEAN image_map(HANDLE file, IMAGE_VIEW *view)
+{
+    IO_STATUS_BLOCK iosb;
+    FILE_STANDARD_INFORMATION info;
+    if (!NT_SUCCESS(ZwQueryInformationFile(file, &iosb, &info, sizeof(info), FileStandardInformation)) ||
+        info.EndOfFile.QuadPart < 0x200 || info.EndOfFile.QuadPart > FILE_LIMIT)
+        return FALSE;
+    ULONG length = (ULONG)info.EndOfFile.QuadPart;
+    PUCHAR data = W32Alloc(length);
+    if (!data)
+        return FALSE;
+    LARGE_INTEGER offset = {};
+    BOOLEAN ok = FALSE;
+    if (!NT_SUCCESS(ZwReadFile(file, nullptr, nullptr, nullptr, &iosb, data, length, &offset, nullptr)) ||
+        iosb.Information != length)
+        goto done;
+    ULONG pe = *(ULONG *)(data + 0x3C);
+    if (data[0] != 'M' || data[1] != 'Z' || pe > length - 0x108 || *(ULONG *)(data + pe) != 0x4550)
+        goto done;
+    USHORT sections = *(USHORT *)(data + pe + 6), optional_size = *(USHORT *)(data + pe + 20);
+    USHORT magic = *(USHORT *)(data + pe + 24);
+    if (magic != 0x10B && magic != 0x20B)
+        goto done;
+    view->Base = magic == 0x20B ? *(ULONG64 *)(data + pe + 24 + 24) : *(ULONG *)(data + pe + 24 + 28);
+    view->Size = *(ULONG *)(data + pe + 24 + 56);
+    ULONG headers = pe + 24 + optional_size;
+    if (!view->Size || view->Size > FILE_LIMIT || sections > 32 || headers > length ||
+        sections * 40u > length - headers)
+        goto done;
+    view->Image = W32Alloc(view->Size);
+    if (!view->Image)
+        goto done;
+    ok = TRUE;
+    for (ULONG i = 0; i < sections; i++) {
+        const UCHAR *section = data + headers + 40 * i;
+        ULONG address = *(ULONG *)(section + 12), raw_size = *(ULONG *)(section + 16), raw = *(ULONG *)(section + 20);
+        if (address > view->Size || raw > length)
+            continue;
+        ULONG count = min(raw_size, min(view->Size - address, length - raw));
+        memcpy(view->Image + address, data + raw, count);
+    }
+done:
+    W32Free(data);
+    return ok;
+}
+
+static void tables_free(LAYOUT_TABLES *tables)
+{
+    if (!tables)
+        return;
+    W32Free(tables->Chars);
+    W32Free(tables->Dead);
+    W32Free(tables->Ligatures);
+    W32Free(tables->Names);
+    W32Free(tables->Extended);
+    W32Free(tables);
+}
+
+static ULONG read_names(const IMAGE_VIEW *view, ULONG64 address, LAYOUT_NAME **out)
+{
+    if (!address)
+        return 0;
+    LAYOUT_NAME *names = W32Alloc(NAMES_LIMIT * sizeof(LAYOUT_NAME));
+    if (!names)
+        return 0;
+    ULONG count = 0;
+    for (; count < NAMES_LIMIT; count++) {
+        const VSC_LPWSTR *entry = image_at(view, address + count * sizeof(VSC_LPWSTR), sizeof(VSC_LPWSTR));
+        if (!entry || !entry->vsc)
+            break;
+        names[count].Scan = entry->vsc;
+        for (ULONG i = 0; i + 1 < RTL_NUMBER_OF(names[count].Text); i++) {
+            const WCHAR *c = image_at(view, entry->pwsz + i * sizeof(WCHAR), sizeof(WCHAR));
+            if (!c || !*c)
+                break;
+            names[count].Text[i] = *c;
+        }
+    }
+    *out = names;
+    return count;
+}
+
+static ULONG read_scans(const IMAGE_VIEW *view, ULONG64 address, LAYOUT_SCAN *out, ULONG limit)
+{
+    ULONG count = 0;
+    for (; address && count < limit; count++) {
+        const VSC_VK *entry = image_at(view, address + count * sizeof(VSC_VK), sizeof(VSC_VK));
+        if (!entry || !entry->Vsc)
+            break;
+        out[count] = (LAYOUT_SCAN){entry->Vsc, entry->Vk};
+    }
+    return count;
+}
+
+/* the tables at an offset of the file, copied out and checked: every pointer and every count is the file's word. */
+static LAYOUT_TABLES *tables_read(HANDLE file, ULONG table_offset, ULONG maker_offset)
+{
+    IMAGE_VIEW view = {};
+    if (!image_map(file, &view))
+        return nullptr;
+    LAYOUT_TABLES *tables = W32Alloc(sizeof(*tables));
+    const KBDTABLES *layer = image_at(&view, view.Base + table_offset, sizeof(KBDTABLES));
+    BOOLEAN ok = FALSE;
+    if (!tables || !layer)
+        goto done;
+    tables->Type = layer->dwType;
+    tables->Subtype = layer->dwSubType;
+    tables->LocaleFlags = layer->fLocaleFlags;
+
+    const MODIFIERS *modifiers = image_at(&view, layer->pCharModifiers, FIELD_OFFSET(MODIFIERS, ModNumber));
+    if (!modifiers || modifiers->wMaxModBits >= RTL_NUMBER_OF(tables->ModNumber))
+        goto done;
+    tables->MaxBits = modifiers->wMaxModBits;
+    const UCHAR *numbers = image_at(&view, layer->pCharModifiers + FIELD_OFFSET(MODIFIERS, ModNumber),
+                                    tables->MaxBits + 1u);
+    if (!numbers)
+        goto done;
+    memcpy(tables->ModNumber, numbers, tables->MaxBits + 1u);
+    for (; tables->BitCount < RTL_NUMBER_OF(tables->Bits); tables->BitCount++) {
+        const VK_TO_BIT *bit = image_at(&view, modifiers->pVkToBit + tables->BitCount * sizeof(VK_TO_BIT),
+                                        sizeof(VK_TO_BIT));
+        if (!bit || !bit->Vk)
+            break;
+        tables->Bits[tables->BitCount].Vk = bit->Vk;
+        tables->Bits[tables->BitCount].ModBits = bit->ModBits;
+    }
+
+    tables->Chars = W32Alloc(CHARS_LIMIT * sizeof(LAYOUT_CHARS));
+    if (!tables->Chars)
+        goto done;
+    for (ULONG t = 0; t < 32; t++) {
+        const VK_TO_WCHAR_TABLE *table = image_at(&view, layer->pVkToWcharTable + t * sizeof(VK_TO_WCHAR_TABLE),
+                                                  sizeof(VK_TO_WCHAR_TABLE));
+        if (!table || !table->pVkToWchars)
+            break;
+        ULONG columns = table->nModifications, size = table->cbSize;
+        if (columns > RTL_NUMBER_OF(tables->Chars[0].Chars) || size < 2 + columns * sizeof(WCHAR))
+            goto done;
+        for (ULONG row = 0; tables->CharCount < CHARS_LIMIT; row++) {
+            const UCHAR *entry = image_at(&view, table->pVkToWchars + row * size, size);
+            if (!entry || !entry[0])
+                break;
+            LAYOUT_CHARS *chars = &tables->Chars[tables->CharCount++];
+            chars->Vk = entry[0];
+            chars->Attributes = entry[1];
+            chars->Count = (UCHAR)columns;
+            memcpy(chars->Chars, entry + 2, columns * sizeof(WCHAR));
+        }
+    }
+
+    if (layer->pDeadKey) {
+        tables->Dead = W32Alloc(DEAD_LIMIT * sizeof(LAYOUT_DEAD));
+        for (; tables->Dead && tables->DeadCount < DEAD_LIMIT; tables->DeadCount++) {
+            const DEADKEY *dead = image_at(&view, layer->pDeadKey + tables->DeadCount * sizeof(DEADKEY),
+                                           sizeof(DEADKEY));
+            if (!dead || !dead->dwBoth)
+                break;
+            tables->Dead[tables->DeadCount] = (LAYOUT_DEAD){dead->dwBoth, dead->wchComposed, dead->uFlags};
+        }
+    }
+    if (layer->pLigature && layer->nLgMax && layer->nLgMax <= RTL_NUMBER_OF(tables->Ligatures[0].Chars) &&
+        layer->cbLgEntry >= 4 + layer->nLgMax * sizeof(WCHAR)) {
+        tables->Ligatures = W32Alloc(LIGATURES_LIMIT * sizeof(LAYOUT_LIGATURE));
+        for (; tables->Ligatures && tables->LigatureCount < LIGATURES_LIMIT; tables->LigatureCount++) {
+            const UCHAR *entry = image_at(&view, layer->pLigature + tables->LigatureCount * layer->cbLgEntry,
+                                          layer->cbLgEntry);
+            if (!entry || !entry[0])
+                break;
+            LAYOUT_LIGATURE *ligature = &tables->Ligatures[tables->LigatureCount];
+            ligature->Vk = entry[0];
+            ligature->Modification = *(const USHORT *)(entry + 2);
+            memcpy(ligature->Chars, entry + 4, layer->nLgMax * sizeof(WCHAR));
+        }
+    }
+    tables->NameCount = read_names(&view, layer->pKeyNames, &tables->Names);
+    tables->ExtendedCount = read_names(&view, layer->pKeyNamesExt, &tables->Extended);
+
+    tables->ScanCount = layer->bMaxVSCtoVK;
+    const USHORT *scans = image_at(&view, layer->pusVSCtoVK, tables->ScanCount * sizeof(USHORT));
+    if (!scans)
+        goto done;
+    memcpy(tables->ScanToVk, scans, tables->ScanCount * sizeof(USHORT));
+    tables->E0Count = read_scans(&view, layer->pVSCtoVK_E0, tables->E0, RTL_NUMBER_OF(tables->E0));
+    tables->E1Count = read_scans(&view, layer->pVSCtoVK_E1, tables->E1, RTL_NUMBER_OF(tables->E1));
+
+    if (maker_offset) {
+        const KBDNLSTABLES *maker = image_at(&view, view.Base + maker_offset, sizeof(KBDNLSTABLES));
+        if (!maker)
+            goto done;
+        tables->Maker = TRUE;
+        tables->MakerId = maker->OEMIdentifier;
+        tables->MakerInformation = maker->LayoutInformation;
+    }
+    ok = TRUE;
+done:
+    W32Free(view.Image);
+    if (!ok) {
+        tables_free(tables);
+        tables = nullptr;
+    }
+    return tables;
+}
+
+/* ------------------------------------------------------------------ the list */
+
+/*
+ * the layout of a handle, as HKLtoPKL finds it: 0 and 1 are the ones before and after the layout of the thread that
+ * are still loaded, a handle with a high word is that very layout and one without is the first of its language.
+ */
+static KEYBOARD_LAYOUT *layout_find(W32THREAD *t, HKL handle)
+{
+    KEYBOARD_LAYOUT *active = thread_layout(t);
+    ULONG_PTR value = (ULONG_PTR)handle;
+    if (value <= 1) {
+        for (KEYBOARD_LAYOUT *l = layout_next(active, value == 1);; l = layout_next(l, value == 1)) {
+            if (!(l->Flags & KL_UNLOADED))
+                return l;
+            if (l == active)
+                return nullptr;
+        }
+    }
+    for (PLIST_ENTRY e = g_layouts.Flink; e != &g_layouts; e = e->Flink) {
+        KEYBOARD_LAYOUT *l = CONTAINING_RECORD(e, KEYBOARD_LAYOUT, Links);
+        ULONG found = (ULONG)(ULONG_PTR)layout_handle(l);
+        if ((value & 0xFFFF0000) ? found == (ULONG)value : LOWORD(found) == LOWORD(value))
+            return l;
+    }
+    return nullptr;
+}
+
+/* an unloaded layout goes once no thread has it. */
+static void layout_release(KEYBOARD_LAYOUT *layout)
+{
+    if (layout == &g_host || !(layout->Flags & KL_UNLOADED))
+        return;
+    for (W32THREAD *t = W32NextThread(nullptr); t; t = W32NextThread(t))
+        if (t->Layout == layout)
+            return;
+    if (g_foreground == layout)
+        g_foreground = &g_host;
+    RemoveEntryList(&layout->Links);
+    tables_free(layout->Tables);
+    W32Free(layout);
+}
+
+static void thread_set(W32THREAD *t, KEYBOARD_LAYOUT *layout)
+{
+    KEYBOARD_LAYOUT *old = thread_layout(t);
+    t->Layout = layout == &g_host ? nullptr : layout;
+    t->DeadChar = 0;
+    if (old != layout)
+        layout_release(old);
+}
+
+static BOOLEAN thread_is_foreground(const W32THREAD *t)
+{
+    return InputForeground && InputForeground->Thread == t;
+}
+
+/* the character set windows names with WM_INPUTLANGCHANGE: the one of the ansi code page of the language. */
+static UINT language_charset(USHORT language)
+{
+    switch (language & 0x3FF) {
+    case 0x11:
+        return SHIFTJIS_CHARSET;
+    case 0x12:
+        return HANGUL_CHARSET;
+    case 0x04:
+        return (language >> 10) == 2 || (language >> 10) == 4 ? GB2312_CHARSET : CHINESEBIG5_CHARSET;
+    case 0x08:
+        return GREEK_CHARSET;
+    case 0x1F:
+    case 0x2C:
+        return TURKISH_CHARSET;
+    case 0x0D:
+        return HEBREW_CHARSET;
+    case 0x01:
+    case 0x20:
+    case 0x29:
+        return ARABIC_CHARSET;
+    case 0x25:
+    case 0x26:
+    case 0x27:
+        return BALTIC_CHARSET;
+    case 0x02:
+    case 0x19:
+    case 0x22:
+    case 0x23:
+    case 0x2F:
+        return RUSSIAN_CHARSET;
+    case 0x1E:
+        return THAI_CHARSET;
+    case 0x2A:
+        return VIETNAMESE_CHARSET;
+    case 0x05:
+    case 0x0E:
+    case 0x15:
+    case 0x18:
+    case 0x1A:
+    case 0x1B:
+    case 0x1C:
+    case 0x24:
+        return EASTEUROPE_CHARSET;
+    default:
+        return ANSI_CHARSET;
+    }
+}
+
+/*
+ * xxxInternalActivateKeyboardLayout: the layout becomes the one of the thread, or of every thread of its process.
+ * when the thread is in the foreground the tables of the keyboard change with it, and the window with the focus, or
+ * else the active one, is told with WM_INPUTLANGCHANGE. the handle of the layout before is the answer.
+ */
+static HKL layout_activate(W32THREAD *t, KEYBOARD_LAYOUT *layout, ULONG flags)
+{
+    KEYBOARD_LAYOUT *old = thread_layout(t);
+    HKL before = layout_handle(old);
+    if (!(flags & KLF_SETFORPROCESS) && old == layout)
+        return before;
+    if (flags & KLF_SETFORPROCESS) {
+        BOOLEAN changed = FALSE;
+        for (W32THREAD *other = W32NextThread(nullptr); other; other = W32NextThread(other))
+            if (other->Process == t->Process && !other->Destroying && thread_layout(other) != layout) {
+                other->Layout = layout == &g_host ? nullptr : layout;
+                other->DeadChar = 0;
+                changed = TRUE;
+            }
+        if (!changed)
+            return before;
+        layout_release(old);
+    } else {
+        thread_set(t, layout);
+    }
+    if (thread_is_foreground(t))
+        g_foreground = layout;
+    HKL handle = layout_handle(layout);
+    WND *w = WndLookup(t->Focus);
+    if (!w)
+        w = WndLookup(t->Active);
+    if (w)
+        MsgSend(w, WM_INPUTLANGCHANGE, language_charset(LOWORD((ULONG_PTR)handle)), (LPARAM)handle);
+    return before;
+}
+
+static void layout_reorder(KEYBOARD_LAYOUT *layout)
+{
+    RemoveEntryList(&layout->Links);
+    InsertHeadList(&g_layouts, &layout->Links);
+}
+
+static ULONG hex_number(const WCHAR *text)
+{
+    ULONG value = 0;
+    for (; *text; text++) {
+        WCHAR c = *text;
+        ULONG digit = c >= L'0' && c <= L'9' ? c - L'0' : (c | 0x20) >= L'a' && (c | 0x20) <= L'f' ? (c | 0x20) - L'a' + 10 : 16;
+        if (digit == 16)
+            break;
+        value = value * 16 + digit;
+    }
+    return value;
+}
+
+/*
+ * LoadKeyboardLayout, the part of the window manager. user32 gives the layout file open, the offsets in it of the
+ * tables KbdLayerDescriptor and KbdNlsLayerDescriptor answer, the handle the layout is to have and its name. a
+ * layout of that handle that is there already is the one, a new one is read from the file and goes last in the list.
+ */
+HKL NTAPI NtUserLoadKeyboardLayoutEx(HANDLE file, ULONG table_offset, ULONG maker_offset, PVOID user_tables,
+                                     HKL replace, PUNICODE_STRING user_name, HKL handle, ULONG flags)
+{
+    (void)user_tables;
+    if (flags & KLF_LOAD_INVALID) {
+        W32SetLastError(ERROR_INVALID_FLAGS);
+        return nullptr;
+    }
+    UNICODE_STRING name;
+    WCHAR text[9] = {};
+    if (!NT_SUCCESS(MimeCopyFromUser(&name, user_name, sizeof(name))) || (name.Length & 1) ||
+        name.Length > name.MaximumLength)
+        return nullptr;
+    ULONG chars = min(name.Length / sizeof(WCHAR), RTL_NUMBER_OF(text) - 1u);
+    if (chars && !NT_SUCCESS(MimeCopyFromUser(text, name.Buffer, chars * sizeof(WCHAR))))
+        return nullptr;
+    /* user32 gives the handle as 32 bits: a handle is those, sign extended. */
+    handle = (HKL)(LONG_PTR)(LONG)(ULONG_PTR)handle;
+    if (!handle)
+        return nullptr;
+    /* read before the lock is taken: the file is the caller's and reading it may wait. */
+    LAYOUT_TABLES *tables = file ? tables_read(file, table_offset, maker_offset) : nullptr;
+    HKL result = nullptr;
+    UserEnter();
+    layouts_ready();
+    W32THREAD *t = W32GetThread();
+    KEYBOARD_LAYOUT *replaced = nullptr;
+    if (!t)
+        goto done;
+    if (replace) {
+        replaced = layout_find(t, replace);
+        if (!replaced)
+            goto done;
+        if ((ULONG)(ULONG_PTR)replace == (ULONG)(ULONG_PTR)handle) {
+            result = layout_handle(replaced);
+            goto done;
+        }
+    }
+    KEYBOARD_LAYOUT *layout = nullptr;
+    for (PLIST_ENTRY e = g_layouts.Flink; e != &g_layouts && !layout; e = e->Flink) {
+        KEYBOARD_LAYOUT *l = CONTAINING_RECORD(e, KEYBOARD_LAYOUT, Links);
+        if ((ULONG)(ULONG_PTR)layout_handle(l) == (ULONG)(ULONG_PTR)handle)
+            layout = l;
+    }
+    if (layout) {
+        layout->Flags &= ~KL_UNLOADED;
+    } else {
+        if (!tables)
+            goto done;
+        layout = W32Alloc(sizeof(*layout));
+        if (!layout)
+            goto done;
+        layout->Handle = handle;
+        layout->Id = hex_number(text);
+        layout->Tables = tables;
+        tables = nullptr;
+        InsertTailList(&g_layouts, &layout->Links);
+    }
+    if (replaced && replaced != layout && replaced != &g_host) {
+        for (W32THREAD *other = W32NextThread(nullptr); other; other = W32NextThread(other))
+            if (other->Layout == replaced) {
+                other->Layout = layout == &g_host ? nullptr : layout;
+                other->DeadChar = 0;
+            }
+        if (g_foreground == replaced)
+            g_foreground = layout;
+        replaced->Flags |= KL_UNLOADED;
+        layout_release(replaced);
+    }
+    if (flags & KLF_REORDER)
+        layout_reorder(layout);
+    if (flags & KLF_ACTIVATE)
+        layout_activate(t, layout, flags);
+    result = layout_handle(layout);
+done:
+    UserLeave();
+    tables_free(tables);
+    return result;
+}
+
+HKL NTAPI NtUserActivateKeyboardLayout(HKL handle, ULONG flags)
+{
+    HKL result = nullptr;
+    UserEnter();
+    layouts_ready();
+    W32THREAD *t = W32GetThread();
+    KEYBOARD_LAYOUT *layout = t ? layout_find(t, handle) : nullptr;
+    if (layout) {
+        if (flags & KLF_REORDER)
+            layout_reorder(layout);
+        result = layout_activate(t, layout, flags);
+    }
+    UserLeave();
+    return result;
+}
+
+/*
+ * UnloadKeyboardLayout. the layout the session started with stays. the thread that unloads its own layout goes on to
+ * the next one, and other threads keep the layout until they change.
+ */
+BOOL NTAPI NtUserUnloadKeyboardLayout(HKL handle)
+{
+    BOOL result = FALSE;
+    UserEnter();
+    layouts_ready();
+    W32THREAD *t = W32GetThread();
+    KEYBOARD_LAYOUT *layout = t ? layout_find(t, handle) : nullptr;
+    if (layout && layout != &g_host) {
+        layout->Flags |= KL_UNLOADED;
+        if (thread_layout(t) == layout) {
+            KEYBOARD_LAYOUT *next = layout_find(t, (HKL)1);
+            if (next)
+                layout_activate(t, next, 0);
+        }
+        layout_release(layout);
+        result = TRUE;
+    }
+    UserLeave();
+    return result;
+}
+
+HKL NTAPI NtUserGetKeyboardLayout(DWORD thread)
+{
+    HKL result = nullptr;
+    UserEnter();
+    layouts_ready();
+    W32THREAD *t = thread ? W32LookupThread((HANDLE)(ULONG_PTR)thread) : W32GetThread();
+    if (t)
+        result = layout_handle(thread_layout(t));
+    UserLeave();
+    return result;
+}
+
+/* the loaded layouts in the order of the list: their count when no room is given, else as many as fit. */
+UINT NTAPI NtUserGetKeyboardLayoutList(int count, HKL *user_list)
+{
+    HKL handles[64];
+    UINT found = 0;
+    UserEnter();
+    layouts_ready();
+    for (PLIST_ENTRY e = g_layouts.Flink; e != &g_layouts && found < RTL_NUMBER_OF(handles); e = e->Flink) {
+        KEYBOARD_LAYOUT *l = CONTAINING_RECORD(e, KEYBOARD_LAYOUT, Links);
+        if (!(l->Flags & KL_UNLOADED))
+            handles[found++] = layout_handle(l);
+    }
+    UserLeave();
+    if (count <= 0 || !user_list)
+        return found;
+    found = min(found, (UINT)count);
+    return NT_SUCCESS(MimeCopyToUser(user_list, handles, found * sizeof(HKL))) ? found : 0;
+}
+
+/* ------------------------------------------------------------------ for the rest of the window manager */
+
+/* the layout a session starts with, which SPI_GETDEFAULTINPUTLANG names. */
+HKL LayoutDefaultHandle(void)
+{
+    UserEnter();
+    HKL handle = KeyboardHostLayout();
+    UserLeave();
+    return handle;
+}
+
+HKL KeyboardCurrentLayout(void)
+{
+    UserEnter();
+    layouts_ready();
+    HKL handle = layout_handle(thread_layout(W32GetThread()));
+    UserLeave();
+    return handle;
+}
+
+/* the number the name of the layout of the calling thread spells, for GetKeyboardLayoutName. */
+ULONG LayoutCurrentId(void)
+{
+    UserEnter();
+    layouts_ready();
+    KEYBOARD_LAYOUT *layout = thread_layout(W32GetThread());
+    ULONG id = layout == &g_host ? LOWORD((ULONG_PTR)KeyboardHostLayout()) : layout->Id;
+    UserLeave();
+    return id;
+}
+
+/* the tables of the layout of a thread, null for the layout of the host. the lock is held. */
+const LAYOUT_TABLES *LayoutThreadTables(const W32THREAD *t)
+{
+    return thread_layout(t)->Tables;
+}
+
+/* the tables that answer for the keyboard, the ones of the foreground thread. the lock is held. */
+const LAYOUT_TABLES *LayoutForegroundTables(void)
+{
+    layouts_ready();
+    return g_foreground->Tables;
+}
+
+HKL LayoutForegroundHandle(void)
+{
+    layouts_ready();
+    return layout_handle(g_foreground);
+}
+
+/* the tables of a handle a program names, or of the layout of the thread. false when there is no such layout. */
+BOOLEAN LayoutTablesOf(W32THREAD *t, HKL handle, BOOL named, const LAYOUT_TABLES **tables)
+{
+    layouts_ready();
+    KEYBOARD_LAYOUT *layout = named ? layout_find(t, handle) : thread_layout(t);
+    if (!layout)
+        return FALSE;
+    *tables = layout->Tables;
+    return TRUE;
+}
+
+/* the foreground went to another window: the tables of the keyboard are the ones of its thread. */
+void LayoutForegroundChanged(void)
+{
+    layouts_ready();
+    if (InputForeground && InputForeground->Thread)
+        g_foreground = thread_layout(InputForeground->Thread);
+}
+
+void LayoutThreadDestroyed(W32THREAD *t)
+{
+    if (!g_layouts.Flink)
+        return;
+    KEYBOARD_LAYOUT *old = thread_layout(t);
+    t->Layout = nullptr;
+    layout_release(old);
+}

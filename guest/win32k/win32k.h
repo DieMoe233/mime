@@ -672,6 +672,63 @@ typedef struct SENT_MESSAGE {
     KEVENT Done;
 } SENT_MESSAGE;
 
+/* the tables of a keyboard layout file, copied out of it, layout.c. */
+typedef struct LAYOUT_CHARS {
+    UCHAR Vk;
+    UCHAR Attributes;
+    UCHAR Count;
+    WCHAR Chars[10];
+} LAYOUT_CHARS;
+
+typedef struct LAYOUT_NAME {
+    UCHAR Scan;
+    WCHAR Text[32];
+} LAYOUT_NAME;
+
+typedef struct LAYOUT_LIGATURE {
+    UCHAR Vk;
+    USHORT Modification;
+    WCHAR Chars[5];
+} LAYOUT_LIGATURE;
+
+typedef struct LAYOUT_SCAN {
+    UCHAR Vsc;
+    USHORT Vk;
+} LAYOUT_SCAN;
+
+typedef struct LAYOUT_DEAD {
+    ULONG Both; /* the character in the low word and the accent in the high one. */
+    WCHAR Composed;
+    USHORT Flags;
+} LAYOUT_DEAD;
+
+typedef struct LAYOUT_TABLES {
+    ULONG Type, Subtype, LocaleFlags;
+    BOOLEAN Maker; /* the file has the table of a maker, KBDNLSTABLES. */
+    USHORT MakerId, MakerInformation;
+    struct {
+        UCHAR Vk;
+        UCHAR ModBits;
+    } Bits[16];
+    ULONG BitCount;
+    USHORT MaxBits;
+    UCHAR ModNumber[64];
+    LAYOUT_CHARS *Chars;
+    ULONG CharCount;
+    LAYOUT_DEAD *Dead;
+    ULONG DeadCount;
+    LAYOUT_LIGATURE *Ligatures;
+    ULONG LigatureCount;
+    LAYOUT_NAME *Names, *Extended;
+    ULONG NameCount, ExtendedCount;
+    USHORT ScanToVk[256];
+    ULONG ScanCount;
+    LAYOUT_SCAN E0[128], E1[16];
+    ULONG E0Count, E1Count;
+} LAYOUT_TABLES;
+
+typedef struct KEYBOARD_LAYOUT KEYBOARD_LAYOUT;
+
 typedef struct W32THREAD {
     PETHREAD Thread;
     HANDLE Tid;
@@ -751,6 +808,8 @@ typedef struct W32THREAD {
     ULONG KeyCharsNext;
     ULONG DpiOverride;     /* the awareness set for the thread plus one, 0 to follow the process. */
     ULONG DpiHosting;      /* the DPI hosting behavior of the thread, 0 default and 1 mixed. */
+    KEYBOARD_LAYOUT *Layout; /* the keyboard layout that is active in the thread, null for the one of the host. */
+    WCHAR DeadChar;          /* the dead key typed last under a layout with tables, which waits for its letter. */
 } W32THREAD;
 
 /* caller job restrictions, JOB_OBJECT_UILIMIT_*. */
@@ -1484,8 +1543,18 @@ ULONG MonitorGeneration(void);
 
 /* what the keyboard device told of itself. */
 const KEYBOARD_ATTRIBUTES *KeyboardAttributes(void);
-/* the handle of the host's layout, the one layout every thread has. */
+/* the handle of the layout of the host. the lock is held. */
+HKL KeyboardHostLayout(void);
+/* the handle of the layout of the calling thread. */
 HKL KeyboardCurrentLayout(void);
+ULONG LayoutCurrentId(void);
+HKL LayoutDefaultHandle(void);
+const LAYOUT_TABLES *LayoutThreadTables(const W32THREAD *t);
+const LAYOUT_TABLES *LayoutForegroundTables(void);
+HKL LayoutForegroundHandle(void);
+BOOLEAN LayoutTablesOf(W32THREAD *t, HKL handle, BOOL named, const LAYOUT_TABLES **tables);
+void LayoutForegroundChanged(void);
+void LayoutThreadDestroyed(W32THREAD *t);
 /* the character a virtual key types with a key state, as ToUnicode of the layout gives it. */
 WCHAR KeyboardChar(UINT vk, const BYTE *state);
 RECT MonitorVirtualScreen(void);

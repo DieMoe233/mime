@@ -120,10 +120,11 @@ const KEYBOARD_ATTRIBUTES *KeyboardAttributes(void)
 }
 
 /*
- * the type fields of the tables of a layout, dwType and dwSubType of KBDTABLES, and the table of the maker its file
- * may have, KBDNLSTABLES. the layout files of windows hold zero in both and no such table, but the japanese and
- * korean ones: these two languages name the file of the keyboard in the parameters of the port driver, and each such
- * file has its own fields, listed here as the files of windows 26300 carry them.
+ * the type fields of the tables of the layout of the host, dwType and dwSubType of KBDTABLES, and the table of the
+ * maker its file would have, KBDNLSTABLES. the host gives the keys of its layout and no file. the layout files of
+ * windows hold zero in both fields and no such table, but the japanese and korean ones: these two languages name the
+ * file of the keyboard in the parameters of the port driver, and each such file has its own fields, listed here as
+ * the files of windows 26300 carry them. a layout a program loads answers with the fields of its own file, layout.c.
  */
 typedef struct LAYOUT_FIELDS {
     PCWSTR File;
@@ -206,7 +207,8 @@ static LAYOUT_FIELDS layout_fields(HKL layout)
 }
 
 /*
- * GetKeyboardType, as win32kbase 26300 does it. 0 is the type of the keyboard: the one of the active layout, or the
+ * GetKeyboardType, as win32kbase 26300 does it. the layout is the one of the foreground thread, whatever thread
+ * asks. 0 is the type of the keyboard: the one of that layout, or the
  * device's when the layout has none or has 81. 1 is the subtype of the layout in its low four bits under the
  * identifier of the maker, unless the table of the maker says 0 or 2 outright. 2 is the count of function keys of
  * the device. 0x7FFFFFFE and 0x7FFFFFFF are the type and subtype of the layout alone. anything else is 0.
@@ -214,7 +216,16 @@ static LAYOUT_FIELDS layout_fields(HKL layout)
 int NTAPI NtUserGetKeyboardType(int kind)
 {
     const KEYBOARD_ATTRIBUTES *device = KeyboardAttributes();
-    LAYOUT_FIELDS layout = layout_fields(KeyboardCurrentLayout());
+    UserEnter();
+    const LAYOUT_TABLES *tables = LayoutForegroundTables();
+    HKL handle = LayoutForegroundHandle();
+    LAYOUT_FIELDS layout = {};
+    if (tables)
+        layout = (LAYOUT_FIELDS){nullptr, tables->Type, tables->Subtype, tables->Maker, tables->MakerId,
+                                 tables->MakerInformation};
+    UserLeave();
+    if (!tables)
+        layout = layout_fields(handle);
     switch ((ULONG)kind) {
     case 0:
         return layout.Type && layout.Type != 81 ? (int)layout.Type : device->KeyboardIdentifier.Type;
@@ -536,21 +547,7 @@ DWORD NTAPI NtUserGetKeyNameText(LONG lparam, LPWSTR user_buffer, int size)
     return (DWORD)n;
 }
 
-HKL KeyboardCurrentLayout(void)
+HKL KeyboardHostLayout(void)
 {
-    UserEnter();
-    HKL r = current_layout();
-    UserLeave();
-    return r;
-}
-
-/* one layout is loaded, the host's: activating any names it as the one that was active. */
-HKL NTAPI NtUserActivateKeyboardLayout(HKL layout, ULONG flags)
-{
-    (void)layout;
-    (void)flags;
-    UserEnter();
-    HKL current = current_layout();
-    UserLeave();
-    return current;
+    return current_layout();
 }

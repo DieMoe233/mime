@@ -671,7 +671,7 @@ BOOL MetricsParametersInfo(UINT action, UINT param, PVOID data, UINT ini, UINT d
         return NT_SUCCESS(MimeCopyToUser(data, &a, sizeof(a)));
     }
     case SPI_GETDEFAULTINPUTLANG: {
-        HKL hkl = KeyboardCurrentLayout();
+        HKL hkl = LayoutDefaultHandle();
         return NT_SUCCESS(MimeCopyToUser(data, &hkl, sizeof(hkl)));
     }
     case SPI_GETDESKWALLPAPER:

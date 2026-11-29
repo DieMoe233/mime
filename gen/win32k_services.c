@@ -486,6 +486,8 @@ void NtUserChildWindowFromPointEx(void);
 void NtUserGetKeyboardLayoutName(void);
 void NtUserGetKeyboardType(void);
 void NtUserGetPointerDevices(void);
+void NtUserLoadKeyboardLayoutEx(void);
+void NtUserUnloadKeyboardLayout(void);
 void NtUserGetWindowDisplayAffinity(void);
 void NtUserPostQuitMessage(void);
 void NtUserRegisterPointerDeviceNotifications(void);
@@ -2815,6 +2817,16 @@ void Win32kInitializeServices(SERVICE *table)
 #warning "NtUserGetKeyboardType has no syscall number"
 #endif
 #ifdef MIME_SVC_NtUserGetPointerDevices
+#ifdef MIME_SVC_NtUserLoadKeyboardLayoutEx
+    table[MIME_SVC_NtUserLoadKeyboardLayoutEx & 0xFFF] = (SERVICE){(void *)NtUserLoadKeyboardLayoutEx, STACK_ARGS(8), 1, 0};
+#else
+#warning "NtUserLoadKeyboardLayoutEx has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserUnloadKeyboardLayout
+    table[MIME_SVC_NtUserUnloadKeyboardLayout & 0xFFF] = (SERVICE){(void *)NtUserUnloadKeyboardLayout, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserUnloadKeyboardLayout has no syscall number"
+#endif
     table[MIME_SVC_NtUserGetPointerDevices & 0xFFF] = (SERVICE){(void *)NtUserGetPointerDevices, STACK_ARGS(2), 1, 0};
 #else
 #warning "NtUserGetPointerDevices has no syscall number"

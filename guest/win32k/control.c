@@ -487,21 +487,6 @@ int NTAPI NtUserTranslateAccelerator(HWND hwnd, HACCEL h, const MSG *user_msg)
 
 /* ------------------------------------------------------------------ keyboard layouts */
 
-/* every thread has the one layout, the host's. */
-HKL NTAPI NtUserGetKeyboardLayout(DWORD thread)
-{
-    (void)thread;
-    return KeyboardCurrentLayout();
-}
-
-UINT NTAPI NtUserGetKeyboardLayoutList(int count, HKL *user_list)
-{
-    if (count <= 0 || !user_list)
-        return 1;
-    HKL one = KeyboardCurrentLayout();
-    return NT_SUCCESS(MimeCopyToUser(user_list, &one, sizeof(one))) ? 1 : 0;
-}
-
 /*
  * GetKeyboardLayoutNameW, as win32kfull 26300 does it: the identifier of the active layout, eight hexadecimal digits
  * and a null, written in the buffer of the string the caller gives. the length the caller has stays as it was. a
@@ -518,8 +503,8 @@ BOOL NTAPI NtUserGetKeyboardLayoutName(PUNICODE_STRING user_name)
     static const char HEX[] = "0123456789ABCDEF";
     ULONG layout = (ULONG)(ULONG_PTR)KeyboardCurrentLayout();
     BOOLEAN ime = (HIWORD(layout) & 0xF000) == 0xE000;
-    /* the identifier of a layout of the language, as the one layout here is loaded. */
-    ULONG id = ime ? layout : LOWORD(layout);
+    /* the number the name of the layout spelled when it was loaded. */
+    ULONG id = ime ? layout : LayoutCurrentId();
     WCHAR text[9];
     for (int i = 0; i < 8; i++)
         text[i] = HEX[(id >> (28 - 4 * i)) & 0xF];
