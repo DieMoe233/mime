@@ -743,6 +743,7 @@ HDC PaintBegin(WND *w, PAINTSTRUCT *ps)
 {
     memset(ps, 0, sizeof(*ps));
     UserReference(&w->Header);
+    w->SyncPaint = FALSE;
     if (w->Flags & WNDF_FRAME_DIRTY) {
         *WndEdit(w, Flags) &= ~WNDF_FRAME_DIRTY;
         MsgSend(w, WM_NCPAINT, 1, 0);

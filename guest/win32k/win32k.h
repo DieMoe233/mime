@@ -992,6 +992,7 @@ typedef struct WND {
     const ULONG Flags;
     DWORD CreateStyle; /* the style CreateWindowEx was asked for. */
     BOOLEAN ShownInactive; /* shown without activation: the focus the host gives it next is not the program's. */
+    BOOLEAN SyncPaint;     /* SetWindowPos invalidated it: its frame and background are drawn before the call returns. */
     const USHORT Fnid; /* FNID_* of the procedure user32 runs it with, from its class or NtUserSetWindowFNID. */
     const RECT WindowRect; /* screen coordinates of the window's DPI awareness. */
     const RECT ClientRect; /* screen coordinates of the window's DPI awareness. */
