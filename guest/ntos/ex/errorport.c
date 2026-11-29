@@ -81,6 +81,17 @@ void DbgkReportError(PEXCEPTION_RECORD record)
     PEPROCESS process = PsCurrentProcess();
     if (!g_ready || process->SystemProcess)
         return;
+    /* as DbgkpStartSystemErrorHandler: WNF_WER_SERVICE_START is updated when it has subscribers, then the event. */
+    static const WNF_STATE_NAME wer_start = {{0xA3BC0875, 0x41940B3A}};
+    PKTHREAD t = KiCurrentThread();
+    KPROCESSOR_MODE old = t->PreviousMode;
+    t->PreviousMode = KernelMode;
+    ULONG subscribers = 0;
+    if (NT_SUCCESS(NtQueryWnfStateNameInformation(&wer_start, WnfInfoSubscribersPresent, nullptr, &subscribers,
+                                                  sizeof(subscribers))) &&
+        subscribers)
+        NtUpdateWnfStateData(&wer_start, nullptr, 0, nullptr, nullptr, 0, 0);
+    t->PreviousMode = old;
     EtwWriteProviderEvent(&wer_trigger);
     /* the start timeout of SystemErrorPortTimeouts. */
     LARGE_INTEGER wait = {.QuadPart = -15000ll * 10000};
@@ -93,8 +104,6 @@ void DbgkReportError(PEXCEPTION_RECORD record)
     ExReleaseFastMutex(&g_lock);
     if (!port[0] || own)
         return;
-    PKTHREAD t = KiCurrentThread();
-    KPROCESSOR_MODE old = t->PreviousMode;
     t->PreviousMode = KernelMode;
     UNICODE_STRING name;
     RtlInitUnicodeString(&name, port);
