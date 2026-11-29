@@ -270,6 +270,24 @@ static PFILE_OBJECT file_of_view(PVOID base)
     return file;
 }
 
+/* where the kernel mapped the 32-bit ntdll, the view of its section. */
+static PVOID wow64_ntdll(PEPROCESS process)
+{
+    if (!PspWow64NtdllSection)
+        return nullptr;
+    ULONG_PTR bases[2] = {PspWow64NtdllSection->RelocBase, PspWow64NtdllSection->BasedAddress};
+    PMMADDRESS_SPACE as = &process->AddressSpace;
+    PVOID found = nullptr;
+    MiLockAddressSpace(as);
+    for (ULONG i = 0; i < 2 && !found; i++) {
+        PMMVAD vad = bases[i] ? MiFindVad(as, bases[i]) : nullptr;
+        if (vad && vad->Section == PspWow64NtdllSection)
+            found = (PVOID)vad->StartVa;
+    }
+    MiUnlockAddressSpace(as);
+    return found;
+}
+
 /*
  * DbgkCreateThread: the first thread of a debugged process tells its creation and the view of ntdll the kernel made,
  * the others their start.
@@ -289,6 +307,13 @@ void DbgkCreateThread(void)
         if (process->NtdllBase && (e = new_entry(DbgLoadDllStateChange, process, thread, 0))) {
             e->File = file_of_view(process->NtdllBase);
             load_dll_info(e, process->NtdllBase, &((PNT_TIB)thread->Tcb.Teb)->ArbitraryUserPointer);
+            send_event(e, TRUE);
+        }
+        /* a 32-bit program also has the 32-bit ntdll the kernel mapped, as DbgkCreateThread tells it. */
+        PVOID ntdll32 = PspIsWow64Process(process) ? wow64_ntdll(process) : nullptr;
+        if (ntdll32 && (e = new_entry(DbgLoadDllStateChange, process, thread, 0))) {
+            e->File = file_of_view(ntdll32);
+            load_dll_info(e, ntdll32, &((PNT_TIB)thread->Tcb.Teb)->ArbitraryUserPointer);
             send_event(e, TRUE);
         }
         return;
@@ -346,6 +371,7 @@ BOOLEAN DbgkForwardException(PEXCEPTION_RECORD record, BOOLEAN second_chance)
 {
     if (!reported())
         return FALSE;
+    /* DbgkpConvertKernelToUserStateChange: the wx86 codes of 32-bit code stay exceptions, wow64 tells them apart. */
     ULONG state = record->ExceptionCode == STATUS_BREAKPOINT     ? DbgBreakpointStateChange
                   : record->ExceptionCode == STATUS_SINGLE_STEP_ ? DbgSingleStepStateChange
                                                                  : DbgExceptionStateChange;
@@ -485,6 +511,21 @@ static void post_attach_events(DEBUG_OBJECT *debug, PEPROCESS process)
             if (base && base != (ULONG_PTR)process->SectionBaseAddress)
                 list[modules++].Base = (PVOID)base;
             if (!NT_SUCCESS(KiCopyFromUser(&link, (PVOID)link, sizeof(link))))
+                break;
+        }
+    }
+    /* and those of the 32-bit loader of a 32-bit program, as DbgkpPostFakeModuleMessages walks both. */
+    ULONG ldr32 = 0;
+    if (process->Wow64Peb && NT_SUCCESS(KiCopyFromUser(&ldr32, (PUCHAR)process->Wow64Peb + 0xC, sizeof(ldr32))) && ldr32) {
+        ULONG head = ldr32 + 0xC, link = 0;
+        KiCopyFromUser(&link, (PVOID)(ULONG_PTR)head, sizeof(link));
+        for (ULONG n = 0; link && link != head && modules < MODULES && n < MODULES; n++) {
+            ULONG base = 0;
+            if (!NT_SUCCESS(KiCopyFromUser(&base, (PVOID)(ULONG_PTR)(link + 0x18), sizeof(base))))
+                break;
+            if (base && base != (ULONG_PTR)process->SectionBaseAddress)
+                list[modules++].Base = (PVOID)(ULONG_PTR)base;
+            if (!NT_SUCCESS(KiCopyFromUser(&link, (PVOID)(ULONG_PTR)link, sizeof(link))))
                 break;
         }
     }
