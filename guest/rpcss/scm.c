@@ -741,19 +741,22 @@ static BOOL find_server(handle_t binding, const GUID *clsid, ULONG clsctx, DWORD
 /* the class registered by the server that was started, or none once it ended and the time ran out. */
 static BOOL wait_registered(const GUID *id, BOOL surrogate, HANDLE process, RS_CLASS *out)
 {
-    ULONG limit = LAUNCH_WAIT_MS;
+    /* the time is read from the clock: a wait of 25 ms lasts a whole number of ticks, more than 25 ms. */
+    ULONGLONG now = GetTickCount64(), deadline = now + LAUNCH_WAIT_MS;
     BOOL found = FALSE, ended = FALSE;
-    for (ULONG waited = 0; waited < limit && !found; waited += 25) {
+    while (!found && now < deadline) {
         found = surrogate ? find_surrogate(id, out) : RsScmFindClass(id, out);
         if (found)
             break;
         if (process && !ended && !WaitForSingleObject(process, 25)) {
             ended = TRUE;
-            if (waited + ENDED_WAIT_MS < limit)
-                limit = waited + ENDED_WAIT_MS;
+            ULONGLONG after = GetTickCount64() + ENDED_WAIT_MS;
+            if (after < deadline)
+                deadline = after;
         } else if (!process || ended) {
             Sleep(25);
         }
+        now = GetTickCount64();
     }
     if (process)
         CloseHandle(process);
