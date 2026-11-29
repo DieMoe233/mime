@@ -2143,14 +2143,39 @@ BOOL NTAPI NtGdiMirrorWindowOrg(HDC hdc)
 }
 
 /*
- * NtGdiSetIcmMode: gdi32 keeps the mode of the dc and builds the color transforms itself with mscms. the kernel only
- * has to agree for a dc it knows, it converts no colors on its own.
+ * NtGdiSetIcmMode, GrepSetICMMode of win32kfull: the color management state of a dc, which gdi32 reads at 240 of the
+ * attributes it shares with the kernel. kind 1 turns it on by the host with 256, by the device with 512, which no
+ * device here does so the host stands in, or outside with 1024, and off with 0. kind 2 is the proofing bit. gdi32
+ * builds the transforms itself with mscms, the kernel converts no colors.
  */
 BOOL NTAPI NtGdiSetIcmMode(HDC hdc, ULONG kind, ULONG mode)
 {
+    enum { ATTR_ICM = 240 };
     UserEnter();
-    BOOL ok = DcLookup(hdc) != nullptr;
+    DC *dc = DcLookup(hdc);
+    ULONG now = 0;
+    BOOL ok = dc && dc->Attr && NT_SUCCESS(MimeCopyFromUser(&now, dc->Attr + ATTR_ICM, sizeof(now)));
+    if (ok) {
+        ULONG high = now & 0xF0000000u, low = now & 0xFF, by = now & 0xF00;
+        if (kind == 1 && !mode) {
+            by = 0;
+            low &= 0xF0;
+        } else if (kind == 1 && (mode == 256 || mode == 512 || mode == 1024)) {
+            by = mode;
+            low = (low & 0xF0) | (mode == 512 ? 1 : (mode >> 8) & 0xF);
+        } else if (kind == 2) {
+            low = mode ? low | 0x20 : low & 0xDF;
+        } else if ((kind == 3 || kind == 4) && (mode == 8 || mode == 16)) {
+            high = 0x20000000u;
+        } else {
+            ok = FALSE;
+        }
+        if (ok && kind != 4) {
+            ULONG next = by | low | high | (now & 0xF000);
+            if (next != now)
+                MimeCopyToUser(dc->Attr + ATTR_ICM, &next, sizeof(next));
+        }
+    }
     UserLeave();
-    (void)kind, (void)mode;
     return ok;
 }

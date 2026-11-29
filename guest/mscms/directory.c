@@ -700,6 +700,10 @@ static BOOL default_profile_of(DWORD scope, const WCHAR *device, DWORD type, DWO
             HeapFree(GetProcessHeap(), 0, list);
             return fits;
         }
+    } else if (subtype < 5) {
+        /* measured on windows 11: a rendering intent has a default only for a device. */
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
     } else {
         WCHAR key[512];
         wcscpy(key, icm_key);
@@ -710,8 +714,10 @@ static BOOL default_profile_of(DWORD scope, const WCHAR *device, DWORD type, DWO
         if (!RegGetValueW(scope_root(scope), key, value, RRF_RT_REG_SZ, nullptr, name, &size))
             return TRUE;
     }
-    wcscpy(name, default_profile);
-    return TRUE;
+    /* measured on windows 11: with no profile associated there is no default, the sRGB one does not stand in. */
+    (void)name;
+    SetLastError(ERROR_FILE_NOT_FOUND);
+    return FALSE;
 }
 
 BOOL WINAPI WcsGetDefaultColorProfileSize(DWORD scope, const WCHAR *device, DWORD type, DWORD subtype, DWORD id, DWORD *size)
