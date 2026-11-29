@@ -1595,14 +1595,21 @@ mime_dll(winspool x86 BASE 0x55000000 FILE winspool.drv SOURCES ${sources}
 
 # the keyboard layout files: tables the window manager reads, with no code but in the two that name the file of the
 # keyboard that is plugged. the 32-bit files hold the same tables, with pointers of 64 bits.
-set(MIME_KEYBOARD_LAYOUTS kbdus:layout kbdjpn:selector kbd101:nls kbd106:nls kbd106n:nls kbdax2:nls kbdibm02:nls
-    kbdnec:nls kbdnec95:nls kbdnecat:nls kbdnecnt:nls kbdlk41a:nls f3ahvoas:oyayubi kbdkor:selector kbd101a:nls
-    kbd101b:nls kbd101c:nls kbd103:nls)
+# every layout is its tables alone, but the files of the japanese and korean keyboards, which have the table of a maker.
+set(keyboard_makers kbd101 kbd106 kbd106n kbdax2 kbdibm02 kbdnec kbdnec95 kbdnecat kbdnecnt kbdlk41a kbd101a kbd101b
+    kbd101c kbd103)
+mime_glob(keyboard_sources guest/kbd/*.c)
 set(keyboard_base 0x5F000000)
-foreach(entry IN LISTS MIME_KEYBOARD_LAYOUTS)
-    string(REPLACE ":" ";" entry ${entry})
-    list(GET entry 0 name)
-    list(GET entry 1 kind)
+foreach(source IN LISTS keyboard_sources)
+    get_filename_component(name ${source} NAME_WE)
+    set(kind layout)
+    if(name IN_LIST keyboard_makers)
+        set(kind nls)
+    elseif(name STREQUAL "kbdjpn" OR name STREQUAL "kbdkor")
+        set(kind selector)
+    elseif(name STREQUAL "f3ahvoas")
+        set(kind oyayubi)
+    endif()
     math(EXPR keyboard_base "${keyboard_base} + 0x10000" OUTPUT_FORMAT HEXADECIMAL)
     math(EXPR keyboard_base_wide "0x7FE900000000 + ${keyboard_base}" OUTPUT_FORMAT HEXADECIMAL)
     set(sources guest/kbd/${name}.c guest/kbd/common/descriptor.c)

@@ -1,8 +1,79 @@
-; the keyboard layouts whose files mime has, as windows 11 names them.
+; the keyboard layouts of windows 11, each with its file.
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000401]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5084"
+"Layout File"="KBDA1.DLL"
+"Layout Text"="Arabic (101)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000402]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5053"
+"Layout File"="KBDBU.DLL"
+"Layout Text"="Bulgarian (Typewriter)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000404]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5065"
+"Layout File"="KBDUS.DLL"
+"Layout Text"="Chinese (Traditional) - US Keyboard"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000405]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5031"
+"Layout File"="KBDCZ.DLL"
+"Layout Text"="Czech"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000406]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5007"
+"Layout File"="KBDDA.DLL"
+"Layout Text"="Danish"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000407]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5011"
+"Layout File"="KBDGR.DLL"
+"Layout Text"="German"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000408]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5046"
+"Layout File"="KBDHE.DLL"
+"Layout Text"="Greek"
+
 [HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000409]
 "Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5000"
 "Layout File"="KBDUS.DLL"
 "Layout Text"="US"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000040a]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5020"
+"Layout File"="KBDSP.DLL"
+"Layout Text"="Spanish"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000040b]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5009"
+"Layout File"="KBDFI.DLL"
+"Layout Text"="Finnish"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000040c]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5266"
+"Layout File"="KBDFR.DLL"
+"Layout Text"="French (Legacy, AZERTY)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000040d]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5083"
+"Layout File"="KBDHEB.DLL"
+"Layout Text"="Hebrew"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000040e]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5033"
+"Layout File"="KBDHU.DLL"
+"Layout Text"="Hungarian"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000040f]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5013"
+"Layout File"="KBDIC.DLL"
+"Layout Text"="Icelandic"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000410]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5015"
+"Layout File"="KBDIT.DLL"
+"Layout Text"="Italian"
 
 [HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000411]
 "Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5061"
@@ -13,6 +84,1114 @@
 "Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5063"
 "Layout File"="KBDKOR.DLL"
 "Layout Text"="Korean"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000413]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5008"
+"Layout File"="KBDNE.DLL"
+"Layout Text"="Dutch"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000414]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5018"
+"Layout File"="KBDNO.DLL"
+"Layout Text"="Norwegian"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000415]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5035"
+"Layout File"="KBDPL1.DLL"
+"Layout Text"="Polish (Programmers)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000416]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5003"
+"Layout File"="KBDBR.DLL"
+"Layout Text"="Portuguese (Brazilian ABNT)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000418]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5037"
+"Layout File"="KBDRO.DLL"
+"Layout Text"="Romanian (Legacy)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000419]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5055"
+"Layout File"="KBDRU.DLL"
+"Layout Text"="Russian"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000041a]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5030"
+"Layout File"="KBDCR.DLL"
+"Layout Text"="Standard"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000041b]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5039"
+"Layout File"="KBDSL.DLL"
+"Layout Text"="Slovak"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000041c]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5029"
+"Layout File"="KBDAL.DLL"
+"Layout Text"="Albanian"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000041d]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5022"
+"Layout File"="KBDSW.DLL"
+"Layout Text"="Swedish"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000041e]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5079"
+"Layout File"="KBDTH0.DLL"
+"Layout Text"="Thai Kedmanee"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000041f]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5060"
+"Layout File"="KBDTUQ.DLL"
+"Layout Text"="Turkish Q"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000420]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5129"
+"Layout File"="KBDURDU.DLL"
+"Layout Text"="Urdu"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000422]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5058"
+"Layout File"="KBDUR.DLL"
+"Layout Text"="Ukrainian"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000423]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5052"
+"Layout File"="KBDBLR.DLL"
+"Layout Text"="Belarusian"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000424]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5041"
+"Layout File"="KBDCR.DLL"
+"Layout Text"="Slovenian"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000425]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5042"
+"Layout File"="KBDEST.DLL"
+"Layout Text"="Estonian"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000426]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5043"
+"Layout File"="KBDLV.DLL"
+"Layout Text"="Latvian"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000427]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5045"
+"Layout File"="KBDLT.DLL"
+"Layout Text"="Lithuanian IBM"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000428]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5151"
+"Layout File"="KBDTAJIK.DLL"
+"Layout Text"="Tajik"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000429]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5124"
+"Layout File"="KBDFA.DLL"
+"Layout Text"="Persian"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042a]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5118"
+"Layout File"="KBDVNTC.DLL"
+"Layout Text"="Vietnamese"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042b]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5120"
+"Layout File"="kbdarme.dll"
+"Layout Text"="Armenian Eastern"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042c]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5117"
+"Layout File"="KBDAZEL.DLL"
+"Layout Text"="Azeri Latin"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042e]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5163"
+"Layout File"="KBDSORST.DLL"
+"Layout Text"="Sorbian Standard (Legacy)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042f]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5109"
+"Layout File"="KBDMAC.DLL"
+"Layout Text"="Macedonian (North Macedonia)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000432]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5191"
+"Layout File"="KBDNSO.DLL"
+"Layout Text"="Setswana"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000437]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5119"
+"Layout File"="kbdgeo.dll"
+"Layout Text"="Georgian"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000438]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5108"
+"Layout File"="KBDFO.DLL"
+"Layout Text"="Faeroese"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000439]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5096"
+"Layout File"="KBDINDEV.DLL"
+"Layout Text"="Devanagari - INSCRIPT"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000043a]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5140"
+"Layout File"="KBDMLT47.DLL"
+"Layout Text"="Maltese 47-Key"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000043b]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5138"
+"Layout File"="KBDNO1.DLL"
+"Layout Text"="Norwegian with Sami"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000043f]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5113"
+"Layout File"="KBDKAZ.DLL"
+"Layout Text"="Kazakh"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000440]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5128"
+"Layout File"="KBDKYR.DLL"
+"Layout Text"="Kyrgyz Cyrillic"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000442]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5150"
+"Layout File"="KBDTURME.DLL"
+"Layout Text"="Turkmen"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000444]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5116"
+"Layout File"="KBDTAT.DLL"
+"Layout Text"="Tatar (Legacy)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000445]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5135"
+"Layout File"="KBDINBEN.DLL"
+"Layout Text"="Bengali"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000446]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5101"
+"Layout File"="KBDINPUN.DLL"
+"Layout Text"="Punjabi"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000447]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5097"
+"Layout File"="KBDINGUJ.DLL"
+"Layout Text"="Gujarati"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000448]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5100"
+"Layout File"="KBDINORI.DLL"
+"Layout Text"="Oriya"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000449]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5102"
+"Layout File"="KBDINTAM.DLL"
+"Layout Text"="Tamil"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000044a]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5103"
+"Layout File"="KBDINTEL.DLL"
+"Layout Text"="Telugu"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000044b]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5098"
+"Layout File"="KBDINKAN.DLL"
+"Layout Text"="Kannada"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000044c]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5139"
+"Layout File"="KBDINMAL.DLL"
+"Layout Text"="Malayalam"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000044d]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5177"
+"Layout File"="KBDINASA.DLL"
+"Layout Text"="Assamese - INSCRIPT"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000044e]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5104"
+"Layout File"="KBDINMAR.DLL"
+"Layout Text"="Marathi"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000450]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5127"
+"Layout File"="KBDMON.DLL"
+"Layout Text"="Mongolian Cyrillic"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000451]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5154"
+"Layout File"="KBDTIPRC.DLL"
+"Layout Text"="Tibetan (PRC)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000452]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5145"
+"Layout File"="KBDUKX.DLL"
+"Layout Text"="United Kingdom Extended"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000453]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5161"
+"Layout File"="KBDKHMR.DLL"
+"Layout Text"="Khmer"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000454]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5162"
+"Layout File"="KBDLAO.DLL"
+"Layout Text"="Lao"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000045a]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5130"
+"Layout File"="KBDSYR1.DLL"
+"Layout Text"="Syriac"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000045b]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5166"
+"Layout File"="KBDSN1.DLL"
+"Layout Text"="Sinhala"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000045c]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5209"
+"Layout File"="KBDCHER.DLL"
+"Layout Text"="Cherokee Nation"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000461]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5169"
+"Layout File"="KBDNEPR.DLL"
+"Layout Text"="Nepali"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000463]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5159"
+"Layout File"="KBDPASH.DLL"
+"Layout Text"="Pashto (Afghanistan)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000465]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5132"
+"Layout File"="KBDDIV1.DLL"
+"Layout Text"="Divehi Phonetic"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000468]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5187"
+"Layout File"="KBDHAU.DLL"
+"Layout Text"="Hausa"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000046a]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5189"
+"Layout File"="KBDYBA.DLL"
+"Layout Text"="Yoruba"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000046c]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5186"
+"Layout File"="KBDNSO.DLL"
+"Layout Text"="Sesotho sa Leboa"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000046d]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5148"
+"Layout File"="KBDBASH.DLL"
+"Layout Text"="Bashkir"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000046e]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5168"
+"Layout File"="KBDSF.DLL"
+"Layout Text"="Luxembourgish"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000046f]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5170"
+"Layout File"="KBDGRLND.DLL"
+"Layout Text"="Greenlandic"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000470]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5188"
+"Layout File"="KBDIBO.DLL"
+"Layout Text"="Igbo"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000474]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5231"
+"Layout File"="KBDGN.DLL"
+"Layout Text"="Guarani"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000475]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5198"
+"Layout File"="KBDHAW.DLL"
+"Layout Text"="Hawaiian"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000480]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5165"
+"Layout File"="KBDUGHR.DLL"
+"Layout Text"="Uyghur (Legacy)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000481]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5146"
+"Layout File"="KBDMAORI.DLL"
+"Layout Text"="Maori"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000485]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5160"
+"Layout File"="KBDYAK.DLL"
+"Layout Text"="Sakha"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000488]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5190"
+"Layout File"="KBDWOL.DLL"
+"Layout Text"="Wolof"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000492]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5199"
+"Layout File"="KBDKURD.DLL"
+"Layout Text"="Central Kurdish"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000804]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5072"
+"Layout File"="KBDUS.DLL"
+"Layout Text"="Chinese (Simplified) - US Keyboard"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000807]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5024"
+"Layout File"="KBDSG.DLL"
+"Layout Text"="Swiss German"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000809]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5025"
+"Layout File"="KBDUK.DLL"
+"Layout Text"="United Kingdom"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000080a]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5017"
+"Layout File"="KBDLA.DLL"
+"Layout Text"="Latin American"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000080c]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5002"
+"Layout File"="KBDBE.DLL"
+"Layout Text"="Belgian French"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000813]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5001"
+"Layout File"="KBDBE.DLL"
+"Layout Text"="Belgian (Period)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000816]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5019"
+"Layout File"="KBDPO.DLL"
+"Layout Text"="Portuguese"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000081a]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5038"
+"Layout File"="KBDYCL.DLL"
+"Layout Text"="Serbian (Latin)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000082c]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5115"
+"Layout File"="KBDAZE.DLL"
+"Layout Text"="Azeri Cyrillic"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000083b]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5144"
+"Layout File"="KBDFI1.DLL"
+"Layout Text"="Swedish with Sami"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000843]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5114"
+"Layout File"="KBDUZB.DLL"
+"Layout Text"="Uzbek Cyrillic"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000850]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5158"
+"Layout File"="KBDMONMO.DLL"
+"Layout Text"="Mongolian (Mongolian Script)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000085d]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5156"
+"Layout File"="KBDIULAT.DLL"
+"Layout Text"="Inuktitut - Latin"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000085f]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5229"
+"Layout File"="KBDTZM.DLL"
+"Layout Text"="Central Atlas Tamazight"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000c04]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5192"
+"Layout File"="KBDUS.DLL"
+"Layout Text"="Chinese (Traditional, Hong Kong S.A.R.) - US Keyboard"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000c0c]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5005"
+"Layout File"="KBDFC.DLL"
+"Layout Text"="Canadian French (Legacy)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000c1a]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5057"
+"Layout File"="KBDYCC.DLL"
+"Layout Text"="Serbian (Cyrillic)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000C51]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5235"
+"Layout File"="KBDDZO.DLL"
+"Layout Text"="Dzongkha"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00001004]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5193"
+"Layout File"="KBDUS.DLL"
+"Layout Text"="Chinese (Simplified, Singapore) - US Keyboard"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00001009]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5004"
+"Layout File"="KBDCA.DLL"
+"Layout Text"="Canadian French"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000100c]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5023"
+"Layout File"="KBDSF.DLL"
+"Layout Text"="Swiss French"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000105f]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5207"
+"Layout File"="KBDTIFI.DLL"
+"Layout Text"="Tifinagh (Basic)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00001404]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5194"
+"Layout File"="KBDUS.DLL"
+"Layout Text"="Chinese (Traditional, Macao S.A.R.) - US Keyboard"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00001409]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5253"
+"Layout File"="KBDMAORI.DLL"
+"Layout Text"="NZ Aotearoa"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00001809]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5014"
+"Layout File"="KBDIR.DLL"
+"Layout Text"="Irish"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000201a]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5155"
+"Layout File"="KBDBHC.DLL"
+"Layout Text"="Bosnian (Cyrillic)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00004009]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5196"
+"Layout File"="KBDINEN.DLL"
+"Layout Text"="India"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010401]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5085"
+"Layout File"="KBDA2.DLL"
+"Layout Id"="0028"
+"Layout Text"="Arabic (102)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010402]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5054"
+"Layout File"="KBDUS.DLL"
+"Layout Id"="0004"
+"Layout Text"="Bulgarian (Latin)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010405]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5032"
+"Layout File"="KBDCZ1.DLL"
+"Layout Id"="0005"
+"Layout Text"="Czech (QWERTY)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010407]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5012"
+"Layout File"="KBDGR1.DLL"
+"Layout Id"="0012"
+"Layout Text"="German (IBM)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010408]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5048"
+"Layout File"="KBDHE220.DLL"
+"Layout Id"="0016"
+"Layout Text"="Greek (220)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010409]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5092"
+"Layout File"="KBDDV.DLL"
+"Layout Id"="0002"
+"Layout Text"="United States-Dvorak"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001040a]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5021"
+"Layout File"="KBDES.DLL"
+"Layout Id"="0086"
+"Layout Text"="Spanish Variation"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001040c]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5264"
+"Layout File"="KBDFRNA.DLL"
+"Layout Id"="00CE"
+"Layout Text"="French (Standard, AZERTY)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001040e]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5034"
+"Layout File"="KBDHU1.DLL"
+"Layout Id"="0006"
+"Layout Text"="Hungarian 101-key"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010410]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5016"
+"Layout File"="KBDIT142.DLL"
+"Layout Id"="0003"
+"Layout Text"="Italian (142)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010415]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5036"
+"Layout File"="KBDPL.DLL"
+"Layout Id"="0007"
+"Layout Text"="Polish (214)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010416]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5126"
+"Layout File"="KBDBR.DLL"
+"Layout Id"="0010"
+"Layout Text"="Portuguese (Brazilian ABNT2)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010418]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5175"
+"Layout File"="KBDROST.DLL"
+"Layout Id"="00a5"
+"Layout Text"="Romanian (Standard)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010419]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5056"
+"Layout File"="KBDRU1.DLL"
+"Layout Id"="0008"
+"Layout Text"="Russian (Typewriter)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001041b]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5040"
+"Layout File"="KBDSL1.DLL"
+"Layout Id"="0013"
+"Layout Text"="Slovak (QWERTY)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001041e]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5080"
+"Layout File"="KBDTH1.DLL"
+"Layout Id"="0021"
+"Layout Text"="Thai Pattachote"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001041f]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5059"
+"Layout File"="KBDTUF.DLL"
+"Layout Id"="0014"
+"Layout Text"="Turkish F"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010426]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5044"
+"Layout File"="KBDLV1.DLL"
+"Layout Id"="0015"
+"Layout Text"="Latvian (QWERTY)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010427]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5088"
+"Layout File"="KBDLT1.DLL"
+"Layout Id"="0027"
+"Layout Text"="Lithuanian"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001042b]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5121"
+"Layout File"="kbdarmw.dll"
+"Layout Id"="0025"
+"Layout Text"="Armenian Western"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001042c]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5234"
+"Layout File"="KBDAZST.DLL"
+"Layout Id"="00BD"
+"Layout Text"="Azerbaijani (Standard)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001042e]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5164"
+"Layout File"="KBDSOREX.DLL"
+"Layout Id"="009f"
+"Layout Text"="Sorbian Extended"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001042f]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5174"
+"Layout File"="KBDMACST.DLL"
+"Layout Id"="00A4"
+"Layout Text"="Macedonian (North Macedonia) - Standard"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010437]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5182"
+"Layout File"="kbdgeoqw.dll"
+"Layout Id"="00ab"
+"Layout Text"="Georgian (QWERTY)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010439]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5105"
+"Layout File"="KBDINHIN.DLL"
+"Layout Id"="000c"
+"Layout Text"="Hindi Traditional"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001043a]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5141"
+"Layout File"="KBDMLT48.DLL"
+"Layout Id"="002b"
+"Layout Text"="Maltese 48-Key"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001043b]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5143"
+"Layout File"="KBDSMSNO.DLL"
+"Layout Id"="002c"
+"Layout Text"="Sami Extended Norway"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010444]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5233"
+"Layout File"="KBDTT102.DLL"
+"Layout Id"="00BC"
+"Layout Text"="Tatar"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010445]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5136"
+"Layout File"="KBDINBE1.DLL"
+"Layout Id"="002a"
+"Layout Text"="Bengali - INSCRIPT (Legacy)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010451]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5222"
+"Layout File"="KBDTIPRD.DLL"
+"Layout Id"="00B5"
+"Layout Text"="Tibetan (PRC) - Updated"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010453]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5200"
+"Layout File"="KBDKNI.DLL"
+"Layout Id"="002F"
+"Layout Text"="Khmer (NIDA)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045a]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5131"
+"Layout File"="KBDSYR2.DLL"
+"Layout Id"="000E"
+"Layout Text"="Syriac Phonetic"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045b]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5167"
+"Layout File"="KBDSW09.DLL"
+"Layout Id"="00a0"
+"Layout Text"="Sinhala - Wij 9"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045c]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5201"
+"Layout File"="KBDCHERP.DLL"
+"Layout Id"="0037"
+"Layout Text"="Cherokee Nation Phonetic"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045d]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5171"
+"Layout File"="KBDINUK2.DLL"
+"Layout Id"="00a7"
+"Layout Text"="Inuktitut - Naqittaut"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010465]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5133"
+"Layout File"="KBDDIV2.DLL"
+"Layout Id"="000D"
+"Layout Text"="Divehi Typewriter"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010480]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5185"
+"Layout File"="KBDUGHR1.DLL"
+"Layout Id"="00AD"
+"Layout Text"="Uyghur"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001080c]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5089"
+"Layout File"="KBDBENE.DLL"
+"Layout Id"="001E"
+"Layout Text"="Belgian (Comma)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001083b]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5137"
+"Layout File"="KBDFI1.DLL"
+"Layout Id"="002d"
+"Layout Text"="Finnish with Sami"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010850]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5225"
+"Layout File"="KBDMONST.DLL"
+"Layout Id"="00B2"
+"Layout Text"="Traditional Mongolian (Standard)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5249"
+"Layout File"="KBDMYAN.DLL"
+"Layout Id"="0030"
+"Layout Text"="Myanmar (Phonetic order)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00011009]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5110"
+"Layout File"="KBDCAN.DLL"
+"Layout Id"="0020"
+"Layout Text"="Canadian Multilingual Standard"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001105f]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5208"
+"Layout File"="KBDTIFI2.DLL"
+"Layout Id"="0036"
+"Layout Text"="Tifinagh (Full)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00011809]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5125"
+"Layout File"="KBDGAE.DLL"
+"Layout Id"="0026"
+"Layout Text"="Gaelic"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020401]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5086"
+"Layout File"="KBDA3.DLL"
+"Layout Id"="0029"
+"Layout Text"="Arabic (102) AZERTY"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020402]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5173"
+"Layout File"="KBDBGPH.DLL"
+"Layout Id"="00A3"
+"Layout Text"="Bulgarian (Phonetic)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020405]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5087"
+"Layout File"="KBDCZ2.DLL"
+"Layout Id"="000A"
+"Layout Text"="Czech Programmers"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020407]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5267"
+"Layout File"="KBDGRE1.DLL"
+"Layout Id"="00D0"
+"Layout Text"="German Extended (E1)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020408]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5049"
+"Layout File"="KBDHE319.DLL"
+"Layout Id"="0018"
+"Layout Text"="Greek (319)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020409]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5026"
+"Layout File"="KBDUSX.DLL"
+"Layout Id"="0001"
+"Layout Text"="United States-International"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002040c]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5265"
+"Layout File"="KBDFRNB.DLL"
+"Layout Id"="00CF"
+"Layout Text"="French (Standard, BÉPO)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002040d]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5214"
+"Layout File"="kbdhebl3.dll"
+"Layout Id"="003d"
+"Layout Text"="Hebrew (Standard)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020418]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5176"
+"Layout File"="KBDROPR.DLL"
+"Layout Id"="00a6"
+"Layout Text"="Romanian (Programmers)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020419]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5203"
+"Layout File"="KBDRUM.DLL"
+"Layout Id"="0033"
+"Layout Text"="Russian - Mnemonic"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002041e]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5081"
+"Layout File"="KBDTH2.DLL"
+"Layout Id"="0022"
+"Layout Text"="Thai Kedmanee (non-ShiftLock)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020422]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5179"
+"Layout File"="KBDUR1.DLL"
+"Layout Id"="00a8"
+"Layout Text"="Ukrainian (Enhanced)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020426]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5224"
+"Layout File"="KBDLVST.DLL"
+"Layout Id"="00b1"
+"Layout Text"="Latvian (Standard)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020427]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5172"
+"Layout File"="KBDLT2.DLL"
+"Layout Id"="00a1"
+"Layout Text"="Lithuanian Standard"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002042b]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5217"
+"Layout File"="kbdarmph.dll"
+"Layout Id"="0038"
+"Layout Text"="Armenian Phonetic"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002042e]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5184"
+"Layout File"="KBDSORS1.DLL"
+"Layout Id"="00AE"
+"Layout Text"="Sorbian Standard"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020437]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5181"
+"Layout File"="kbdgeoer.dll"
+"Layout Id"="00ac"
+"Layout Text"="Georgian (Ergonomic)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020445]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5178"
+"Layout File"="KBDINBE2.DLL"
+"Layout Id"="00a9"
+"Layout Text"="Bengali - INSCRIPT"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020449]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5246"
+"Layout File"="KBDTAM99.DLL"
+"Layout Id"="00C8"
+"Layout Text"="Tamil 99"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002045d]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5271"
+"Layout File"="KBDINUK3.DLL"
+"Layout Id"="00d4"
+"Layout Text"="Inuktitut - Nattilik"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002083b]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5142"
+"Layout File"="KBDSMSFI.DLL"
+"Layout Id"="002e"
+"Layout Text"="Sami Extended Finland-Sweden"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020850]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5272"
+"Layout File"="KBDMONS2.DLL"
+"Layout Id"="00d5"
+"Layout Text"="Traditional Mongolian (MNS)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5204"
+"Layout File"="KBDNTL.DLL"
+"Layout Id"="0031"
+"Layout Text"="New Tai Lue"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00030401]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5273"
+"Layout File"="KBDA4.DLL"
+"Layout Id"="0035"
+"Layout Text"="Arabic (101, Legacy)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00030402]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5180"
+"Layout File"="KBDBULG.DLL"
+"Layout Id"="00AA"
+"Layout Text"="Bulgarian"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00030407]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5268"
+"Layout File"="KBDGRE2.DLL"
+"Layout Id"="00D1"
+"Layout Text"="German Extended (E2)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00030408]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5050"
+"Layout File"="KBDHELA2.DLL"
+"Layout Id"="0017"
+"Layout Text"="Greek (220) Latin"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00030409]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5027"
+"Layout File"="KBDUSL.DLL"
+"Layout Id"="001A"
+"Layout Text"="United States-Dvorak for left hand"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0003040d]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5269"
+"Layout File"="kbdhebsi.dll"
+"Layout Id"="00d2"
+"Layout Text"="Hebrew (Standard, 2018)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0003041e]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5082"
+"Layout File"="KBDTH3.DLL"
+"Layout Id"="0023"
+"Layout Text"="Thai Pattachote (non-ShiftLock)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0003042b]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5218"
+"Layout File"="kbdarmty.dll"
+"Layout Id"="0039"
+"Layout Text"="Armenian Typewriter"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00030437]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5215"
+"Layout File"="kbdgeome.dll"
+"Layout Id"="003b"
+"Layout Text"="Georgian Ministry of Education and Science Schools"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00030449]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5254"
+"Layout File"="KBDINEN.DLL"
+"Layout Id"="00C9"
+"Layout Text"="Tamil Anjal"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00030c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5205"
+"Layout File"="KBDTAILE.DLL"
+"Layout Id"="0034"
+"Layout Text"="Tai Le"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00040402]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5195"
+"Layout File"="KBDBGPH1.DLL"
+"Layout Id"="00AF"
+"Layout Text"="Bulgarian (Phonetic Traditional)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00040408]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5051"
+"Layout File"="KBDHELA3.DLL"
+"Layout Id"="0011"
+"Layout Text"="Greek (319) Latin"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00040409]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5028"
+"Layout File"="KBDUSR.DLL"
+"Layout Id"="001B"
+"Layout Text"="United States-Dvorak for right hand"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00040437]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5216"
+"Layout File"="kbdgeooa.dll"
+"Layout Id"="003c"
+"Layout Text"="Georgian (Old Alphabets)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00040c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5206"
+"Layout File"="KBDOGHAM.DLL"
+"Layout Id"="0032"
+"Layout Text"="Ogham"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00050408]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5047"
+"Layout File"="KBDGKL.DLL"
+"Layout Id"="0019"
+"Layout Text"="Greek Latin"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00050409]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5123"
+"Layout File"="KBDUSA.DLL"
+"Layout Id"="000B"
+"Layout Text"="US English Table for IBM Arabic 238_L"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00050429]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5213"
+"Layout File"="kbdfar.dll"
+"Layout Id"="003a"
+"Layout Text"="Persian (Standard)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00060408]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5122"
+"Layout File"="KBDHEPT.DLL"
+"Layout Id"="001F"
+"Layout Text"="Greek Polytonic"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00060409]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5270"
+"Layout File"="KBDCMK.DLL"
+"Layout Id"="00d3"
+"Layout Text"="Colemak"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00070c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5210"
+"Layout File"="kbdlisub.dll"
+"Layout Id"="003e"
+"Layout Text"="Lisu (Basic)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00080c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5211"
+"Layout File"="kbdlisus.dll"
+"Layout Id"="003f"
+"Layout Text"="Lisu (Standard)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00090c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5212"
+"Layout File"="kbdnko.dll"
+"Layout Id"="0040"
+"Layout Text"="N’Ko"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\000a0c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5219"
+"Layout File"="kbdphags.dll"
+"Layout Id"="0041"
+"Layout Text"="Phags-pa"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\000b0c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5220"
+"Layout File"="KBDBUG.DLL"
+"Layout Id"="00B3"
+"Layout Text"="Buginese"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\000c0c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5221"
+"Layout File"="KBDGTHC.DLL"
+"Layout Id"="00B4"
+"Layout Text"="Gothic"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\000d0c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5223"
+"Layout File"="KBDOLCH.DLL"
+"Layout Id"="00B6"
+"Layout Text"="Ol Chiki"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\000e0c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5226"
+"Layout File"="KBDOSM.DLL"
+"Layout Id"="00B7"
+"Layout Text"="Osmanya"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\000f0c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5227"
+"Layout File"="KBDOLDIT.DLL"
+"Layout Id"="00B8"
+"Layout Text"="Old Italic"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00100c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5228"
+"Layout File"="KBDSORA.DLL"
+"Layout Id"="00B9"
+"Layout Text"="Sora"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00110c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5230"
+"Layout File"="KBDJAV.DLL"
+"Layout Id"="00BA"
+"Layout Text"="Javanese"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00120c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5232"
+"Layout File"="KBDFTHRK.DLL"
+"Layout Id"="00BB"
+"Layout Text"="Futhark"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00130c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5250"
+"Layout File"="KBDMYAN.DLL"
+"Layout Id"="00CB"
+"Layout Text"="Myanmar (Visual Order)"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00140c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5251"
+"Layout File"="KBDADLM.DLL"
+"Layout Id"="00CC"
+"Layout Text"="ADLaM"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00150c00]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5252"
+"Layout File"="KBDOSA.DLL"
+"Layout Id"="00CD"
+"Layout Text"="Osage"
 
 ; the file of the keyboard of the client of a remote session, by its subtype and its function keys.
 [HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\KeyboardType Mapping\JPN]
