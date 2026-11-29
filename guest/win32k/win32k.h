@@ -739,7 +739,7 @@ typedef struct W32THREAD {
     struct KEY_CHARS {
         ULONG Scan;
         ULONG Time;
-        BOOLEAN Used, Translated;
+        BOOLEAN Used, Translated, Injected;
         UCHAR Count;
         struct {
             USHORT Message;
@@ -1469,6 +1469,8 @@ ULONG MonitorGeneration(void);
 
 /* the handle of the host's layout, the one layout every thread has. */
 HKL KeyboardCurrentLayout(void);
+/* the character a virtual key types with a key state, as ToUnicode of the layout gives it. */
+WCHAR KeyboardChar(UINT vk, const BYTE *state);
 RECT MonitorVirtualScreen(void);
 BOOLEAN MonitorCoveredBy(const RECT *rect);
 LONG MonitorFromDeviceName(PCWSTR name);

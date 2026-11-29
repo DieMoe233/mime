@@ -501,6 +501,7 @@ static BOOLEAN low_level_mouse(const MimeInputEvent *ev, BOOLEAN injected, ULONG
  */
 #define CHAR_OF_KEY 16 /* a flag of a character event, kept inside the guest. */
 #define WHEEL_TO_FOCUS 32 /* a flag of a wheel event that goes to the focus window, kept inside the guest. */
+#define KEY_INJECTED 64   /* a flag of a key event SendInput made, which the host types no characters for. */
 
 /*
  * where a turn of the wheel goes, as ComputeAndDeliverMouseWheel and ProcessMouseWheel of win32kbase 26300 decide
@@ -627,6 +628,8 @@ static void dispatch_event(const MimeInputEvent *in, BOOLEAN injected, ULONG_PTR
     switch (ev->type) {
     case MIME_INPUT_KEY_DOWN:
     case MIME_INPUT_KEY_UP:
+        if (injected)
+            copy.flags |= KEY_INJECTED;
         g_key_dropped = low_level_key(ev, injected, extra);
         g_chars_follow_key = ev->type == MIME_INPUT_KEY_DOWN;
         g_key_scancode = ev->scancode;
@@ -1422,7 +1425,12 @@ static BOOLEAN translate_key(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND fi
         return FALSE;
     if (remove && down && !owner) {
         struct KEY_CHARS *k = &t->KeyChars[t->KeyCharsNext++ % RTL_NUMBER_OF(t->KeyChars)];
-        *k = (struct KEY_CHARS){.Scan = ev->scancode & 0x1FF, .Time = (ULONG)ev->time_ms, .Used = TRUE};
+        *k = (struct KEY_CHARS){.Scan = ev->scancode & 0x1FF, .Time = (ULONG)ev->time_ms, .Used = TRUE,
+                                .Injected = (ev->flags & KEY_INJECTED) != 0};
+    } else if (remove && down && (ev->flags & KEY_INJECTED)) {
+        /* the thread of the focus translates a press SendInput made, which has no characters of the host to follow. */
+        struct KEY_CHARS *k = &owner->KeyChars[owner->KeyCharsNext++ % RTL_NUMBER_OF(owner->KeyChars)];
+        *k = (struct KEY_CHARS){.Scan = ev->scancode & 0x1FF, .Time = (ULONG)ev->time_ms, .Used = TRUE, .Injected = TRUE};
     }
     if (remove) {
         /* both threads see the keys that go down, the one that gets them and the one that is the queue's. */

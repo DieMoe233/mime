@@ -1317,6 +1317,12 @@ BOOL NTAPI NtUserTranslateMessage(const MSG *user_msg, UINT flags)
         if (found) {
             for (ULONG i = 0; i < found->Count; i++)
                 QueuePost(t, m.hwnd, found->Chars[i].Message, found->Chars[i].Char, m.lParam);
+            /* a press SendInput made has no characters of the host: the layout gives them, as ToUnicode on windows. */
+            if (found->Injected && !found->Count && !ch) {
+                WCHAR typed = KeyboardChar((UINT)m.wParam & 0xFF, keys);
+                if (typed)
+                    QueuePost(t, m.hwnd, m.message == WM_SYSKEYDOWN ? WM_SYSCHAR : WM_CHAR, typed, m.lParam);
+            }
             found->Count = 0;
             found->Translated = TRUE;
         }

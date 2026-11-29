@@ -190,7 +190,7 @@ static UINT scan_to_vk(UINT scan, BOOLEAN distinguish)
 }
 
 /* the character a key produces for a keyboard state, or 0. */
-static WCHAR key_char(UINT vk, const BYTE *state)
+WCHAR KeyboardChar(UINT vk, const BYTE *state)
 {
     BOOLEAN shift = state && (state[VK_SHIFT] & 0x80);
     BOOLEAN ctrl = state && (state[VK_CONTROL] & 0x80);
@@ -309,7 +309,7 @@ int NTAPI NtUserToUnicodeEx(UINT vk, UINT scan, const BYTE *user_state, LPWSTR u
     if (user_state && !NT_SUCCESS(MimeCopyFromUser(state, user_state, sizeof(state))))
         return 0;
     UserEnter();
-    WCHAR out[2] = {key_char(vk & 0xFF, user_state ? state : nullptr), 0};
+    WCHAR out[2] = {KeyboardChar(vk & 0xFF, user_state ? state : nullptr), 0};
     UserLeave();
     if (!out[0] || !NT_SUCCESS(MimeCopyToUser(user_buffer, out, (count > 1 ? 2 : 1) * sizeof(WCHAR))))
         return 0;
