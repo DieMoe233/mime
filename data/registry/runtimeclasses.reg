@@ -119,6 +119,12 @@
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
 
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Foundation.WwwFormUrlDecoder]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\system32\\iertutil.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
+
 ; Windows.Web.Http.dll, for 64 bit programs.
 [HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Web.Http.Filters.HttpBaseProtocolFilter]
 "ActivationType"=dword:00000000
