@@ -102,7 +102,16 @@ NTSTATUS NTAPI NtGdiMimeAudioControl(ULONG index, ULONG op)
     } else if (op == MIME_AUDIO_OPEN) {
         ULONG64 stream = 0;
         close_stream(s);
-        ULONG64 result = HalMimeHypercall(MIME_HC_AUDIO_OPEN, s->Pa, MIME_AUDIO_STREAM_SIZE, 0, 0, 0, 0, &stream);
+        /* the host plays the stream as the program's own, which it tells by its image. */
+        ULONG chars = p->ImageChars;
+        PWCHAR image = chars ? MmAllocateContiguousPages(sizeof(p->ImagePath)) : nullptr;
+        if (image)
+            memcpy(image, p->ImagePath, chars * sizeof(WCHAR));
+        ULONG64 result = HalMimeHypercall(MIME_HC_AUDIO_OPEN, s->Pa, MIME_AUDIO_STREAM_SIZE, (ULONG_PTR)p->Pid,
+                                          image ? (ULONG64)MmGetPhysicalAddress(image).QuadPart : 0, image ? chars : 0, 0,
+                                          &stream);
+        if (image)
+            MmFreeContiguousPages(image, sizeof(p->ImagePath));
         if (result == MIME_HC_STATUS_OK)
             s->Stream = (ULONG)stream;
         else

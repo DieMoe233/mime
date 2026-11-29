@@ -1,13 +1,22 @@
 #include "../audio/audio.h"
+#include "../icon.h"
+#include "../rom.h"
+#include "../ui/pe_icon.h"
 #include "pipewire.h"
+#include "ui_internal.h"
 
 #include <mime/audio.h>
 
+#include <ctype.h>
+#include <dirent.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -34,6 +43,170 @@ static bool g_audio;
 static bool g_watcher;
 static MimeVm *g_vm;
 static MimeAudioDeviceList g_known[2]; /* output and input, at the watcher's last look. */
+
+/* what the last programs that opened a stream are to the host's mixer: a game opens many. */
+#define MAX_PROGRAMS 16
+
+static struct {
+    MimePwProgram program;
+    char image[MIME_PATH_MAX];
+} g_programs[MAX_PROGRAMS];
+static uint32_t g_program_next;
+static char g_icons[MAX_PROGRAMS][MIME_PATH_MAX]; /* the icon files written, removed with the machine. */
+static uint32_t g_icon_count;
+
+/* the host file of a guest path, whose names the guest matches without their case. */
+static bool host_file(const MimeVm *vm, const char *guest, char *host, size_t size)
+{
+    char current[MIME_PATH_MAX];
+    if (!guest[0] || guest[1] != ':' || !mime_paths_drive_root(vm->paths, guest[0], current, sizeof(current)))
+        return false;
+    char copy[MIME_PATH_MAX];
+    mime_strlcpy(copy, guest + 2, sizeof(copy));
+    char *save = nullptr;
+    for (char *name = strtok_r(copy, "\\/", &save); name; name = strtok_r(nullptr, "\\/", &save)) {
+        if (!strcmp(name, ".") || !strcmp(name, ".."))
+            return false;
+        char next[MIME_PATH_MAX * 2];
+        snprintf(next, sizeof(next), "%s/%s", current, name);
+        struct stat st;
+        if (stat(next, &st) != 0) {
+            DIR *dir = opendir(current[0] ? current : "/");
+            bool found = false;
+            for (struct dirent *e; dir && !found && (e = readdir(dir));)
+                if (!strcasecmp(e->d_name, name)) {
+                    snprintf(next, sizeof(next), "%s/%s", current, e->d_name);
+                    found = true;
+                }
+            if (dir)
+                closedir(dir);
+            if (!found)
+                return false;
+        }
+        if (strlen(next) >= sizeof(current))
+            return false;
+        mime_strlcpy(current, next, sizeof(current));
+    }
+    mime_strlcpy(host, current, size);
+    return true;
+}
+
+/*
+ * the icon becomes one of the user's icon theme, since mixers look icons up by name there. the name is the image's,
+ * so a program has one file however often it runs.
+ */
+static void write_icon(MimePwProgram *program, const char *image, void *ico, size_t ico_size)
+{
+    void *png = nullptr;
+    size_t png_size = 0;
+    uint32_t side = 0;
+    if (!mime_ico_to_png(ico, ico_size, &png, &png_size, &side))
+        return;
+    static const uint32_t sizes[] = {16, 22, 24, 32, 48, 64, 96, 128, 256, 512};
+    uint32_t fit = sizes[0];
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++)
+        if (side >= sizes[i])
+            fit = sizes[i];
+    uint32_t hash = 2166136261u;
+    for (const char *p = image; *p; p++)
+        hash = (hash ^ (uint8_t)tolower((unsigned char)*p)) * 16777619u;
+    char name[sizeof(program->icon)] = "mime-audio-";
+    size_t n = strlen(name);
+    for (const char *p = program->binary; *p && *p != '.' && n + 10 < sizeof(name); p++)
+        name[n++] = isalnum((unsigned char)*p) ? (char)tolower((unsigned char)*p) : '-';
+    snprintf(name + n, sizeof(name) - n, "-%08x", hash);
+    char data[MIME_PATH_MAX], theme[MIME_PATH_MAX + 32], dir[MIME_PATH_MAX + 64], path[MIME_PATH_MAX * 2];
+    mime_desktop_data(data, sizeof(data));
+    snprintf(theme, sizeof(theme), "%s/icons/hicolor", data);
+    snprintf(dir, sizeof(dir), "%s/%ux%u/apps", theme, fit, fit);
+    snprintf(path, sizeof(path), "%s/%s.png", dir, name);
+    bool known = false;
+    for (uint32_t i = 0; i < g_icon_count; i++)
+        known |= !strcmp(g_icons[i], path);
+    if (known || (strlen(path) < MIME_PATH_MAX && mime_mkdir_p(dir, 0755) && mime_write_file(path, png, png_size))) {
+        mime_strlcpy(program->icon, name, sizeof(program->icon));
+        if (!known && g_icon_count < MAX_PROGRAMS)
+            mime_strlcpy(g_icons[g_icon_count++], path, MIME_PATH_MAX);
+        /* desktops read the theme again when its directory changed. */
+        if (!known)
+            utimensat(AT_FDCWD, theme, nullptr, 0);
+    }
+    free(png);
+}
+
+/* the mixer of windows calls a program by the description of its image, and by its file name when it has none. */
+static void describe(const MimeVm *vm, MimePwProgram *program, const char *image)
+{
+    const char *leaf = strrchr(image, '\\');
+    leaf = leaf ? leaf + 1 : image;
+    mime_strlcpy(program->binary, leaf[0] ? leaf : "mime", sizeof(program->binary));
+    mime_strlcpy(program->name, program->binary, sizeof(program->name));
+    size_t n = strlen(program->name);
+    if (n > 4 && !strcasecmp(program->name + n - 4, ".exe"))
+        program->name[n - 4] = 0;
+
+    /* the system's own programs are not files of the drive. */
+    const MimeRomEntry *rom = image[0] && image[1] == ':' ? mime_rom_find(image + 2) : nullptr;
+    const void *bytes = nullptr;
+    void *mapped = MAP_FAILED, *ico = nullptr;
+    size_t size = 0, ico_size = 0;
+    char host[MIME_PATH_MAX];
+    uint16_t description[sizeof(program->name) / 2] = {0};
+    size_t wide = sizeof(description) / sizeof(description[0]);
+    if (rom && rom->genuine) {
+        mime_genuine_description(rom, description, wide);
+        mime_genuine_icon(rom, -1, &ico, &ico_size);
+    } else if (rom) {
+        bytes = mime_rom + rom->offset;
+        size = rom->size;
+    } else if (host_file(vm, image, host, sizeof(host))) {
+        int fd = open(host, O_RDONLY | O_CLOEXEC);
+        struct stat st;
+        if (fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0)
+            mapped = mmap(nullptr, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+        if (mapped != MAP_FAILED) {
+            bytes = mapped;
+            size = (size_t)st.st_size;
+        }
+        if (fd >= 0)
+            close(fd);
+    }
+    if (bytes) {
+        mime_pe_description(bytes, size, description, wide);
+        mime_pe_icon_extract(bytes, size, -1, &ico, &ico_size);
+    }
+    size_t chars = 0;
+    while (chars < wide && description[chars])
+        chars++;
+    char text[sizeof(program->name)];
+    if (chars && mime_utf16_to_utf8(text, sizeof(text), description, chars) && text[0])
+        mime_strlcpy(program->name, text, sizeof(program->name));
+    if (ico)
+        write_icon(program, image, ico, ico_size);
+    free(ico);
+    if (mapped != MAP_FAILED)
+        munmap(mapped, size);
+}
+
+/* lock held. */
+static void program_of(MimeVm *vm, uint32_t pid, uint64_t image_pa, uint32_t chars, MimePwProgram *out)
+{
+    char image[MIME_PATH_MAX] = "";
+    const uint16_t *wide = chars && chars <= 512 ? mime_vm_phys(vm, image_pa, (uint64_t)chars * 2) : nullptr;
+    if (wide)
+        mime_utf16_to_utf8(image, sizeof(image), wide, chars);
+    for (uint32_t i = 0; i < MAX_PROGRAMS; i++)
+        if (g_programs[i].program.name[0] && g_programs[i].program.pid == pid && !strcmp(g_programs[i].image, image)) {
+            *out = g_programs[i].program;
+            return;
+        }
+    memset(out, 0, sizeof(*out));
+    out->pid = pid;
+    describe(vm, out, image);
+    uint32_t slot = g_program_next++ % MAX_PROGRAMS;
+    g_programs[slot].program = *out;
+    mime_strlcpy(g_programs[slot].image, image, sizeof(g_programs[slot].image));
+}
 
 static bool is_socket(const char *dir, const char *name)
 {
@@ -233,7 +406,8 @@ uint64_t mime_audio_devices(MimeVm *vm, uint64_t pa, uint64_t size, bool capture
     return MIME_HC_STATUS_OK;
 }
 
-uint64_t mime_audio_open(MimeVm *vm, uint64_t pa, uint64_t size, uint64_t *stream)
+uint64_t mime_audio_open(MimeVm *vm, uint64_t pa, uint64_t size, uint32_t pid, uint64_t image_pa, uint32_t image_chars,
+                         uint64_t *stream)
 {
     if (size != MIME_AUDIO_STREAM_SIZE)
         return MIME_HC_STATUS_INVALID;
@@ -266,7 +440,11 @@ uint64_t mime_audio_open(MimeVm *vm, uint64_t pa, uint64_t size, uint64_t *strea
     s->is_float = h.is_float != 0;
     s->capture = h.capture != 0;
     s->device = h.device;
-    s->stream = mime_pipewire_open(s->capture, h.device, h.rate, h.channels, h.bits, s->is_float,
+    MimePwProgram program;
+    pthread_mutex_lock(&g_lock);
+    program_of(vm, pid, image_pa, image_chars, &program);
+    pthread_mutex_unlock(&g_lock);
+    s->stream = mime_pipewire_open(&program, s->capture, h.device, h.rate, h.channels, h.bits, s->is_float,
                                    s->capture ? capture_render : render, s);
     if (!s->stream) {
         mime_warn("audio: the host %s device does not open", s->capture ? "input" : "output");
@@ -321,4 +499,10 @@ void mime_audio_close_all(void)
     pthread_mutex_unlock(&g_lock);
     for (uint64_t i = 0; i < MAX_STREAMS; i++)
         mime_audio_close(i);
+    pthread_mutex_lock(&g_lock);
+    for (uint32_t i = 0; i < g_icon_count; i++)
+        unlink(g_icons[i]);
+    g_icon_count = 0;
+    memset(g_programs, 0, sizeof(g_programs));
+    pthread_mutex_unlock(&g_lock);
 }
