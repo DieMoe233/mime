@@ -733,9 +733,28 @@ static void write_marked(void)
     }
 }
 
+void DeskSetHookMask(ULONG mask)
+{
+    if (g_heap && *(PULONG)(g_heap + DESK_INFO + 0x10) != mask)
+        *(PULONG)(g_heap + DESK_INFO + 0x10) = mask;
+}
+
+/* the hooks on the calling thread, where user32 reads them in its client information. */
+static void sync_hook_mask(void)
+{
+    W32THREAD *t = PsGetCurrentThreadWin32Thread();
+    PUCHAR teb = PsGetCurrentThreadTeb();
+    if (!t || !teb || t->HookGeneration == HookGeneration())
+        return;
+    t->HookGeneration = HookGeneration();
+    ULONG mask = HookMask(t);
+    MimeCopyToUser(teb + FIELD_OFFSET(TEB, Win32ClientInfo) + 0x38, &mask, sizeof(mask));
+}
+
 /* called with the lock held, as its last owner lets go of it. */
 void DeskSync(void)
 {
+    sync_hook_mask();
     if (!g_users || !g_heap)
         return;
     W32PROCESS *p = PsGetProcessWin32Process(PsGetCurrentProcess());

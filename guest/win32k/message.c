@@ -186,43 +186,13 @@ static void call_async(W32THREAD *t, SENDASYNCPROC proc, HWND hwnd, UINT msg, UL
         DbgPrint("win32k: send callback for message %x failed: %08x\n", msg, status);
 }
 
-/*
- * a message hook sees the message as it is, the data its lparam points at included: a copy follows the message
- * in the call, and the hook's copy is dropped afterwards. other pointer kinds are seen as 0.
- */
-static void call_wnd_hook(int id, W32THREAD *t, BOOLEAN own, LRESULT result, LPARAM shown, WPARAM wparam, UINT msg,
-                          HWND hwnd, ULONG kind, LPARAM lparam, ULONG size)
-{
-    BOOLEAN data = size && (kind == MIME_LPARAM_IN || kind == MIME_LPARAM_INOUT);
-    ULONG head = id == WH_CALLWNDPROCRET ? sizeof(CWPRETSTRUCT) : sizeof(CWPSTRUCT);
-    ULONG total = head + (data ? size : 0);
-    UCHAR local[sizeof(CWPRETSTRUCT) + 64];
-    UCHAR *buffer = total <= sizeof(local) ? local : W32Alloc(total);
-    if (!buffer)
-        return;
-    if (id == WH_CALLWNDPROCRET) {
-        CWPRETSTRUCT ret = {result, shown, wparam, msg, hwnd};
-        memcpy(buffer, &ret, head);
-    } else {
-        CWPSTRUCT cwp = {shown, wparam, msg, hwnd};
-        memcpy(buffer, &cwp, head);
-    }
-    if (data)
-        memcpy(buffer + head, (PVOID)lparam, size);
-    HookCall(id, t, HC_ACTION, own, (LPARAM)buffer, total, nullptr);
-    if (buffer != local)
-        W32Free(buffer);
-}
-
 /* run the window procedure between WH_CALLWNDPROC and WH_CALLWNDPROCRET. */
 static LRESULT call_sent(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, ULONG kind, ULONG size, BOOLEAN own)
 {
     W32THREAD *t = w->Thread;
-    HWND hwnd = WndHandle(w);
-    LPARAM shown = kind == MIME_LPARAM_VALUE ? lparam : 0;
     if (HookActive(WH_CALLWNDPROC, t)) {
         UserReference(&w->Header);
-        call_wnd_hook(WH_CALLWNDPROC, t, own, 0, shown, wparam, msg, hwnd, kind, lparam, size);
+        HookCallWndProc(WH_CALLWNDPROC, w, !own, 0, msg, wparam, lparam, kind, size);
         BOOLEAN gone = w->Header.Destroyed;
         UserDereference(&w->Header);
         if (gone)
@@ -238,8 +208,8 @@ static LRESULT call_sent(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, ULONG k
         self->CallProc = nullptr;
     }
     LRESULT r = MsgCallWindowProc(w, proc, ansi, msg, wparam, lparam, kind, size);
-    if (HookActive(WH_CALLWNDPROCRET, t))
-        call_wnd_hook(WH_CALLWNDPROCRET, t, own, r, shown, wparam, msg, hwnd, kind, lparam, size);
+    if (HookActive(WH_CALLWNDPROCRET, t) && !w->Header.Destroyed)
+        HookCallWndProc(WH_CALLWNDPROCRET, w, !own, r, msg, wparam, lparam, kind, size);
     return r;
 }
 
@@ -2426,7 +2396,7 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
         WndSetText(w, text, chars);
         W32Free(text);
         /* the caption is drawn again through WM_NCUAHDRAWCAPTION, DC_TEXT with DC_ACTIVE when it is active. */
-        if ((w->Style & WS_CAPTION) == WS_CAPTION)
+        if ((w->Style & WS_CAPTION) == WS_CAPTION && WndIsVisible(w))
             MsgSend(w, 0x00AE, 8 | ((w->Flags & WNDF_ACTIVE_FRAME) ? 1 : 0), 0);
         return TRUE;
     }

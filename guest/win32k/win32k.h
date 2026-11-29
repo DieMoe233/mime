@@ -820,6 +820,8 @@ typedef struct W32THREAD {
     BOOLEAN InWait;          /* sleeping in a message wait or in a send, serving its queue. */
     SENT_MESSAGE *Sending;   /* the message it waits to have answered, the innermost when sends nest. */
     struct HOOK *CurrentHook; /* the hook procedure running, for CallNextHookEx. */
+    struct WND_HOOK_CALL *WndHookCall; /* the message a WH_CALLWNDPROC hook under way was called for. */
+    ULONG HookGeneration; /* the state of the hooks its client information was last written for, deskheap.c. */
     BOOLEAN Destroying;
     HCURSOR Cursor;
     struct CURICON *CursorLock; /* the object of Cursor, which stays alive while the thread shows it. */
@@ -907,6 +909,8 @@ ULONG ClientDpiHosting(ULONG fallback);
 ULONG ClientDpiContext(void);
 ULONG64 ClientPfn(ULONG index);
 WPARAM ClientCharFromAnsi(UINT msg, WPARAM wparam);
+LRESULT ClientCallWndHook(struct WND *w, HOOKPROC proc, BOOLEAN ansi, BOOLEAN after, LRESULT result, BOOLEAN other_thread,
+                          UINT msg, WPARAM wparam, LPARAM lparam, ULONG kind, ULONG size);
 HMODULE ClientLoadLibrary(PCWSTR library, PCWSTR init);
 HANDLE ClientCopyImage(HANDLE image, UINT type, int cx, int cy, UINT flags);
 PVOID ClientAllocExtraBytes(ULONG size);
@@ -1430,7 +1434,22 @@ typedef struct HOOK {
     W32PROCESS *Process;
 } HOOK;
 
+typedef struct WND_HOOK_CALL {
+    WND *Window;
+    UINT Msg;
+    WPARAM Wparam;
+    LPARAM Lparam;
+    ULONG Kind, Size;
+    LRESULT Result;
+    BOOLEAN OtherThread;
+} WND_HOOK_CALL;
+
 BOOLEAN HookActive(int id, W32THREAD *t);
+ULONG HookGeneration(void);
+ULONG HookMask(const W32THREAD *target);
+void DeskSetHookMask(ULONG mask);
+void HookCallWndProc(int id, WND *w, BOOLEAN other_thread, LRESULT result, UINT msg, WPARAM wparam, LPARAM lparam,
+                     ULONG kind, ULONG size);
 /* calls the first hook of the chain the thread sees; data is the lparam structure, size 0 for a value. */
 LRESULT HookCall(int id, W32THREAD *t, int code, WPARAM wparam, LPARAM lparam, ULONG size, BOOLEAN *called);
 LRESULT HookInvoke(HOOK *h, int code, WPARAM wparam, LPARAM lparam, ULONG size); /* in the current thread. */

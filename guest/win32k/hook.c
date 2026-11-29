@@ -68,16 +68,47 @@ static ULONG64 now_ms(void)
  * a hook procedure is called through user32 as win32kfull does: the GENERICHOOKHEADER, the code with the kind of
  * the hook in its high word, wparam, the procedure as the extra parameter and DispatchHook of ntdll's table of
  * client procedures as the one to call, then what the kind carries. __fnHkINDWORD takes a value after a word of
- * flags, __fnHkINLPMSG a MSG and gives it back. the hooks of the other structures are not called yet.
+ * flags, __fnHkINLPMSG a MSG and gives it back. the low level hooks, the mouse hook and the cbt hook of an activation
+ * or of a move carry their structure after the header, the mouse one after a word of flags, and a rectangle comes
+ * back. the cbt hook of a window being made is not called yet.
  */
 LRESULT HookInvoke(HOOK *h, int code, WPARAM wparam, LPARAM lparam, ULONG size)
 {
     W32THREAD *t = W32GetThread();
     if (!t || t->Destroying || h->Header.Destroyed)
         return 0;
-    enum { FI_HKINDWORD = 40, FI_HKINLPMSG = 47, PFN_DISPATCH_HOOK = 19 };
+    enum {
+        FI_HKINDWORD = 40,
+        FI_HKINLPCBTACTIVATESTRUCT = 41,
+        FI_HKINLPMOUSEHOOKSTRUCTEX = 44,
+        FI_HKINLPKBDLLHOOKSTRUCT = 45,
+        FI_HKINLPMSLLHOOKSTRUCT = 46,
+        FI_HKINLPMSG = 47,
+        FI_HKINLPRECT = 48,
+        PFN_DISPATCH_HOOK = 19
+    };
     BOOLEAN msg = size == sizeof(MSG) && (h->Id == WH_GETMESSAGE || h->Id == WH_MSGFILTER || h->Id == WH_SYSMSGFILTER);
+    ULONG fi = msg ? FI_HKINLPMSG : FI_HKINDWORD, at = 0, bytes = 0, back = 0;
     if (size && !msg) {
+        switch (h->Id) {
+        case WH_KEYBOARD_LL:
+            fi = FI_HKINLPKBDLLHOOKSTRUCT, at = 32, bytes = sizeof(KBDLLHOOKSTRUCT);
+            break;
+        case WH_MOUSE_LL:
+            fi = FI_HKINLPMSLLHOOKSTRUCT, at = 32, bytes = sizeof(MSLLHOOKSTRUCT);
+            break;
+        case WH_MOUSE:
+            fi = FI_HKINLPMOUSEHOOKSTRUCTEX, at = 40, bytes = 40;
+            break;
+        case WH_CBT:
+            if (code == HCBT_ACTIVATE)
+                fi = FI_HKINLPCBTACTIVATESTRUCT, at = 32, bytes = 16;
+            else if (code == HCBT_MOVESIZE)
+                fi = FI_HKINLPRECT, at = 32, bytes = back = sizeof(RECT);
+            break;
+        }
+    }
+    if (size && !msg && !at) {
         static ULONG reported;
         if (!(reported & (1u << (h->Id + 1)))) {
             reported |= 1u << (h->Id + 1);
@@ -94,6 +125,9 @@ LRESULT HookInvoke(HOOK *h, int code, WPARAM wparam, LPARAM lparam, ULONG size)
     if (msg) {
         memcpy(m + 32, (PVOID)lparam, sizeof(MSG));
         length = 32 + 56;
+    } else if (at) {
+        memcpy(m + at, (PVOID)lparam, size < bytes ? size : bytes);
+        length = at + bytes;
     } else {
         *(PULONG64)(m + 40) = lparam;
         length = 48;
@@ -106,7 +140,7 @@ LRESULT HookInvoke(HOOK *h, int code, WPARAM wparam, LPARAM lparam, ULONG size)
     ULONG depth = UserLeaveAll();
     PVOID out = nullptr;
     ULONG out_len = 0;
-    NTSTATUS status = KeUserModeCallback(msg ? FI_HKINLPMSG : FI_HKINDWORD, m, length, &out, &out_len);
+    NTSTATUS status = KeUserModeCallback(fi, m, length, &out, &out_len);
     UserReenter(depth);
     t->CallbackDepth--;
     t->CurrentHook = prev;
@@ -121,6 +155,8 @@ LRESULT HookInvoke(HOOK *h, int code, WPARAM wparam, LPARAM lparam, ULONG size)
         result = (LRESULT)r.Result;
         if (msg && r.Output)
             MimeCopyFromUser((PVOID)lparam, (PVOID)(ULONG_PTR)r.Output, sizeof(MSG));
+        if (back && back <= size && r.Output)
+            MimeCopyFromUser((PVOID)lparam, (PVOID)(ULONG_PTR)r.Output, back);
     } else if (!NT_SUCCESS(status)) {
         DbgPrint("win32k: hook %d callback failed: %08x\n", h->Id, status);
     }
@@ -202,6 +238,40 @@ LRESULT HookCall(int id, W32THREAD *t, int code, WPARAM wparam, LPARAM lparam, U
     return h ? call_hook(h, code, wparam, lparam, size) : 0;
 }
 
+/*
+ * WH_CALLWNDPROC and WH_CALLWNDPROCRET: the hooks of the thread that runs the procedure see the message, each calling
+ * the next through CallNextHookEx, which finds what it was given in the thread.
+ */
+static LRESULT invoke_wnd_hook(HOOK *h, W32THREAD *t, WND_HOOK_CALL *c)
+{
+    if (t->Destroying || h->Header.Destroyed || c->Window->Header.Destroyed)
+        return 0;
+    HOOK *prev = t->CurrentHook;
+    WND_HOOK_CALL *prev_call = t->WndHookCall;
+    t->CurrentHook = h;
+    t->WndHookCall = c;
+    UserReference(&h->Header);
+    LRESULT r = ClientCallWndHook(c->Window, h->Proc, h->Ansi, h->Id == WH_CALLWNDPROCRET, c->Result, c->OtherThread, c->Msg,
+                                  c->Wparam, c->Lparam, c->Kind, c->Size);
+    UserDereference(&h->Header);
+    t->CurrentHook = prev;
+    t->WndHookCall = prev_call;
+    return r;
+}
+
+void HookCallWndProc(int id, WND *w, BOOLEAN other_thread, LRESULT result, UINT msg, WPARAM wparam, LPARAM lparam,
+                     ULONG kind, ULONG size)
+{
+    W32THREAD *t = W32GetThread();
+    HOOK *h = t && w->Thread == t ? next_hook(id, chain(id)->Flink, t) : nullptr;
+    if (!h)
+        return;
+    WND_HOOK_CALL c = {w, msg, wparam, lparam, kind, size, result, other_thread};
+    UserReference(&w->Header);
+    invoke_wnd_hook(h, t, &c);
+    UserDereference(&w->Header);
+}
+
 /* WH_CBT runs in the thread acting on its own window, a nonzero answer prevents the action. */
 BOOLEAN HookCbt(WND *w, int code, WPARAM wparam, LPARAM lparam, ULONG size)
 {
@@ -211,11 +281,42 @@ BOOLEAN HookCbt(WND *w, int code, WPARAM wparam, LPARAM lparam, ULONG size)
     return HookCall(WH_CBT, t, code, wparam, lparam, size, nullptr) != 0;
 }
 
+/*
+ * user32 calls some hooks itself and looks for them in two masks first, a bit 1 << (id + 1) for each kind: fsHooks of
+ * the client information of a thread, for the hooks on that thread, and fsHooks of the desktop information for the
+ * hooks on every thread. the first is written as the thread next leaves win32k, see DeskSync.
+ */
+static ULONG g_hook_generation = 1;
+
+ULONG HookGeneration(void)
+{
+    return g_hook_generation;
+}
+
+ULONG HookMask(const W32THREAD *target)
+{
+    ULONG mask = 0;
+    for (int id = WH_MIN; id <= WH_MAX; id++) {
+        PLIST_ENTRY head = chain(id);
+        for (PLIST_ENTRY e = head->Flink; e != head; e = e->Flink)
+            if (CONTAINING_RECORD(e, HOOK, Links)->Target == target)
+                mask |= 1u << (id + 1);
+    }
+    return mask;
+}
+
+static void hooks_changed(void)
+{
+    g_hook_generation++;
+    DeskSetHookMask(HookMask(nullptr));
+}
+
 static void destroy_hook(HOOK *h)
 {
     h->Header.Destroyed = TRUE;
     RemoveEntryList(&h->Links);
     InitializeListHead(&h->Links);
+    hooks_changed();
     UserDereference(&h->Header);
 }
 
@@ -284,6 +385,7 @@ HHOOK NTAPI NtUserSetWindowsHookEx(HINSTANCE module, PUNICODE_STRING module_name
     h->Process = self->Process;
     /* the newest hook is called first. */
     InsertHeadList(chain(id), &h->Links);
+    hooks_changed();
     result = (HHOOK)h->Header.Handle;
 out:
     UserLeave();
@@ -320,7 +422,10 @@ LRESULT NTAPI NtUserCallNextHookEx(int code, WPARAM wparam, LPARAM lparam, BOOL 
     W32THREAD *t = W32GetThread();
     HOOK *cur = t ? t->CurrentHook : nullptr;
     HOOK *next = cur && !cur->Header.Destroyed ? next_hook(cur->Id, cur->Links.Flink, t) : nullptr;
-    if (next) {
+    if (next && (cur->Id == WH_CALLWNDPROC || cur->Id == WH_CALLWNDPROCRET)) {
+        if (t->WndHookCall)
+            r = invoke_wnd_hook(next, t, t->WndHookCall);
+    } else if (next) {
         ULONG size = hook_data_size(cur->Id);
         UCHAR data[32];
         if (size && !NT_SUCCESS(MimeCopyFromUser(data, (PVOID)lparam, size))) {

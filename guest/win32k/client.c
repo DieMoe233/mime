@@ -735,10 +735,50 @@ WPARAM ClientCharFromAnsi(UINT msg, WPARAM wparam)
  * a window procedure of user mode, for a message win32k holds the data of: lparam points at size bytes of the kind
  * MsgSend gives, which come back changed for the messages whose procedure writes them.
  */
+static LRESULT call_message(WND *w, ULONG64 xparam, ULONG64 xpfn, BOOLEAN ansi, UINT msg, WPARAM wparam, LPARAM lparam,
+                            ULONG kind, ULONG size);
+
 LRESULT ClientCallWindowProc(WND *w, WNDPROC proc, BOOLEAN ansi, UINT msg, WPARAM wparam, LPARAM lparam, ULONG kind,
                              ULONG size)
 {
-    ULONG64 pwnd = DeskUserWindow(w), xparam = (ULONG64)(ULONG_PTR)proc, xpfn = dispatcher(ansi);
+    return call_message(w, (ULONG64)(ULONG_PTR)proc, dispatcher(ansi), ansi, msg, wparam, lparam, kind, size);
+}
+
+/*
+ * xxxHkCallHook of win32kfull for WH_CALLWNDPROC and WH_CALLWNDPROCRET: the message goes to user32 as it does for the
+ * window procedure, with the hook procedure as the extra parameter and fnHkINLPCWPSTRUCT or fnHkINLPCWPRETSTRUCT of
+ * the client procedures as the one to call. user32 builds the structure of the hook there. it reads the result of
+ * the message at the 13th slot of the client information and, in bit 0x10 of its flags, whether another thread
+ * sent it.
+ */
+LRESULT ClientCallWndHook(WND *w, HOOKPROC proc, BOOLEAN ansi, BOOLEAN after, LRESULT result, BOOLEAN other_thread, UINT msg,
+                          WPARAM wparam, LPARAM lparam, ULONG kind, ULONG size)
+{
+    enum { PFN_HOOK_CWP = 17, PFN_HOOK_CWPRET = 18, CI_OTHER_THREAD = 0x10, CI_HOOK_DATA = 13 * 8 };
+    PUCHAR ci = client_info();
+    ULONG flags = 0, was = 0;
+    ULONG64 data = (ULONG64)result, old_data = 0;
+    if (!ci || !NT_SUCCESS(MimeCopyFromUser(&was, ci, sizeof(was))))
+        return 0;
+    MimeCopyFromUser(&old_data, ci + CI_HOOK_DATA, sizeof(old_data));
+    flags = other_thread ? was | CI_OTHER_THREAD : was & ~(ULONG)CI_OTHER_THREAD;
+    MimeCopyToUser(ci, &flags, sizeof(flags));
+    MimeCopyToUser(ci + CI_HOOK_DATA, &data, sizeof(data));
+    LRESULT r = call_message(w, (ULONG64)(ULONG_PTR)proc, ClientPfn((ansi ? 0 : 24) + (after ? PFN_HOOK_CWPRET : PFN_HOOK_CWP)),
+                             ansi, msg, wparam, lparam, kind, size);
+    ci = client_info();
+    if (ci && NT_SUCCESS(MimeCopyFromUser(&flags, ci, sizeof(flags)))) {
+        flags = (flags & ~(ULONG)CI_OTHER_THREAD) | (was & CI_OTHER_THREAD);
+        MimeCopyToUser(ci, &flags, sizeof(flags));
+        MimeCopyToUser(ci + CI_HOOK_DATA, &old_data, sizeof(old_data));
+    }
+    return r;
+}
+
+static LRESULT call_message(WND *w, ULONG64 xparam, ULONG64 xpfn, BOOLEAN ansi, UINT msg, WPARAM wparam, LPARAM lparam,
+                            ULONG kind, ULONG size)
+{
+    ULONG64 pwnd = DeskUserWindow(w);
     if (!pwnd || !xpfn)
         return 0;
     ULONG fn = msg < 0x400 ? g_message_fn[msg] : SFN_DWORD;
