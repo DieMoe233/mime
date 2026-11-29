@@ -416,13 +416,21 @@ static void drain_caches(void)
     PKPRCB self = KeGetCurrentPrcb();
     for (ULONG i = 0; i < KeNumberProcessors; i++) {
         MM_PAGE_CACHE *c = &g_cache[i];
-        if (i == self->Number || __atomic_exchange_n(&c->Busy, 1, __ATOMIC_ACQUIRE))
+        if (i == self->Number)
             continue;
-        ULONG64 state = pfn_lock();
-        return_run(c->Pages, c->Count);
-        c->Count = 0;
-        pfn_unlock(state);
-        cache_unlock(c);
+        /*
+         * its processor waits for the cache with interrupts off and may hold the kernel lock, so a holder that an
+         * interrupt takes away here, to wait for that lock or for its next turn, would never give the cache back.
+         */
+        ULONG64 interrupts = KiDisableInterrupts();
+        if (!__atomic_exchange_n(&c->Busy, 1, __ATOMIC_ACQUIRE)) {
+            ULONG64 state = pfn_lock();
+            return_run(c->Pages, c->Count);
+            c->Count = 0;
+            pfn_unlock(state);
+            cache_unlock(c);
+        }
+        KiRestoreInterrupts(interrupts);
     }
 }
 
