@@ -1,0 +1,5 @@
+STRINGTABLE
+BEGIN
+    1003 "Credential Manager"
+    1004 "Provides secure storage and retrieval of credentials to users, applications and security service packages."
+END

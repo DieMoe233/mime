@@ -24,6 +24,7 @@ typedef struct AUTHORITY_SERVICE {
 
 static AUTHORITY_SERVICE g_services[] = {
     {L"KeyIso", "KeyIsoServiceMain"},
+    {L"VaultSvc", "ServiceMain"},
 };
 
 static WCHAR *service_dll(const WCHAR *name)

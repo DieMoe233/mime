@@ -675,6 +675,7 @@ list(APPEND MIME_EXTRA_DLLS sensapi:0x7FEBF0000000 verifier:0x7FEBE0000000 wldp:
     ngcsvc:0x7FEAE0000000 dhcpcore:0x7FEAD0000000 dnsrslvr:0x7FEAC0000000 winbrand:0x7FEAB0000000
     iertutil:0x7FEA80000000 windows.web:0x7FEAA0000000 windows.web.http:0x7FEA90000000 certenroll:0x7FEA70000000)
 list(APPEND MIME_EXTRA_DLLS vaultcli:0x7FEA50000000)
+list(APPEND MIME_EXTRA_DLLS vaultsvc:0x7FEA30000000)
 list(APPEND MIME_EXTRA_DLLS windows.system.diagnostics:0x7FEA60000000 windows.web.diagnostics:0x7FEA40000000)
 
 foreach(arch IN LISTS MIME_USER_ARCHS)
@@ -828,6 +829,10 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
     set(objects_vaultcli ${arch}-lib-winrt)
     set(includes_vaultcli guest/lib)
     set(libs_vaultcli ${MIME_LIB_${arch}}/combase.lib ${MIME_LIB_${arch}}/advapi32.lib)
+    set(objects_vaultsvc ${arch}-lib-crypto:guest/lib/crypto/aes.c ${arch}-lib-crypto:guest/lib/crypto/hash.c
+        ${arch}-lib-crypto:guest/lib/crypto/modes.c)
+    set(includes_vaultsvc guest/lib)
+    set(libs_vaultsvc ${MIME_LIB_${arch}}/advapi32.lib ${MIME_LIB_${arch}}/rpcrt4.lib ${MIME_LIB_${arch}}/crypt32.lib)
     set(objects_windows.system.diagnostics ${arch}-lib-winrt)
     set(includes_windows.system.diagnostics guest/lib)
     set(libs_windows.system.diagnostics ${MIME_LIB_${arch}}/combase.lib)

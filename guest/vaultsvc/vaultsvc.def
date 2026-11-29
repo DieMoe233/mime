@@ -1,0 +1,4 @@
+LIBRARY vaultsvc.dll
+EXPORTS
+    ServiceMain @1
+    VaultSvcStopCallback @2

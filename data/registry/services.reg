@@ -316,6 +316,25 @@
 "GUID"=hex:67,d1,90,bc,70,94,39,41,a9,ba,be,0b,bb,f5,b7,4d
 "Type"=dword:00000006
 
+; the credential manager, microsoft's vaultsvc.dll in the process of the security authority, as windows 11 26300
+; registers it: vaultcli.dll starts it when its endpoint does not answer.
+[HKLM\SYSTEM\CurrentControlSet\Services\VaultSvc]
+"DependOnService"=multi:"rpcss"
+"Description"="@%SystemRoot%\\system32\\vaultsvc.dll,-1004"
+"DisplayName"="@%SystemRoot%\\system32\\vaultsvc.dll,-1003"
+"ErrorControl"=dword:00000001
+"ImagePath"=expand:"%SystemRoot%\\system32\\lsass.exe"
+"ObjectName"="LocalSystem"
+"RequiredPrivileges"=multi:"SeTcbPrivilege","SeTakeOwnershipPrivilege"
+"Start"=dword:00000003
+"Type"=dword:00000020
+
+[HKLM\SYSTEM\CurrentControlSet\Services\VaultSvc\Parameters]
+"ServiceDll"="C:\\Windows\\System32\\vaultsvc.dll"
+
+[HKLM\SYSTEM\CurrentControlSet\Services\VaultSvc\Security]
+"Security"=hex:01,00,14,80,e0,00,00,00,ec,00,00,00,14,00,00,00,30,00,00,00,02,00,1c,00,01,00,00,00,02,80,14,00,ff,01,0f,00,01,01,00,00,00,00,00,01,00,00,00,00,02,00,b0,00,08,00,00,00,00,00,14,00,fd,01,02,00,01,01,00,00,00,00,00,05,12,00,00,00,00,00,18,00,ff,01,0f,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,00,00,14,00,9d,01,02,00,01,01,00,00,00,00,00,05,04,00,00,00,00,00,14,00,9d,01,02,00,01,01,00,00,00,00,00,05,06,00,00,00,00,00,14,00,00,01,00,00,01,01,00,00,00,00,00,05,0b,00,00,00,00,00,14,00,14,00,00,00,01,01,00,00,00,00,00,05,14,00,00,00,00,00,14,00,14,00,00,00,01,01,00,00,00,00,00,05,13,00,00,00,00,00,18,00,14,00,00,00,01,02,00,00,00,00,00,0f,02,00,00,00,01,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00,01,01,00,00,00,00,00,05,12,00,00,00
+
 ; the cryptographic services, which crypt32 asks to keep the protected roots of a user. as on windows 11 26300.
 [HKLM\SYSTEM\CurrentControlSet\Services\CryptSvc]
 "DependOnService"=multi:"RpcSs"
