@@ -239,6 +239,14 @@ typedef struct ETW_SESSION {
     BOOLEAN Wow64; /* started by a 32-bit program: its file has the layouts of 32 bits. */
     USHORT FileNameLength;
     WCHAR FileName[260];
+    /* the file written now: the name, with the number of a renewed file for its %d. */
+    USHORT FilePathLength;
+    WCHAR FilePath[270];
+    ULONG FileNumber;
+    /* a file appended to keeps the mode, clock, size and start of the session that made it. */
+    BOOLEAN Appended;
+    ULONG HeaderMode, HeaderClock, HeaderMax;
+    ULONG64 HeaderStart;
 } ETW_SESSION;
 
 typedef struct ETW_CONSUMER {
@@ -778,14 +786,29 @@ static void write_at(ETW_SESSION *s, ULONG64 offset, const UCHAR *data, ULONG us
     ExFreePool(copy);
 }
 
-/* the next buffer of the file; a circular file goes back to the buffer after the header when it would grow past its size. */
+static NTSTATUS open_log_file(ETW_SESSION *s);
+static void close_log_file(ETW_SESSION *s);
+
+/*
+ * the next buffer of the file; a circular file goes back to the buffer after the header when it would grow past its
+ * size, and a renewed one goes on in the file of the next number.
+ */
 static void write_buffer(ETW_SESSION *s, const UCHAR *data, ULONG used, USHORT type)
 {
     ULONG size = s->BufferKb * 1024;
     ULONG64 limit = (ULONG64)s->MaximumFileSize << 20;
+    if ((s->LogFileMode & MODE_FILE_NEWFILE) && limit && s->FileOffset + size > limit && s->FileBuffers > 1) {
+        close_log_file(s);
+        s->FileNumber++;
+        if (!NT_SUCCESS(open_log_file(s))) {
+            s->EventsLost++;
+            return;
+        }
+    }
     if ((s->LogFileMode & MODE_FILE_CIRCULAR) && limit && s->FileOffset + size > limit)
         s->FileOffset = size;
-    else if ((s->LogFileMode & MODE_FILE_SEQUENTIAL) && limit && s->FileOffset + size > limit) {
+    else if ((s->LogFileMode & MODE_FILE_SEQUENTIAL) && !(s->LogFileMode & MODE_FILE_NEWFILE) && limit &&
+             s->FileOffset + size > limit) {
         s->EventsLost++;
         return;
     }
@@ -859,8 +882,8 @@ static void write_header(ETW_SESSION *s, ULONG64 end_time)
     if (!b)
         return;
     memset(b, 0, size);
-    PCWSTR file = s->FileName;
-    USHORT file_chars = s->FileNameLength;
+    PCWSTR file = s->FilePath;
+    USHORT file_chars = s->FilePathLength;
     if (file_chars >= 4 && file[0] == '\\' && file[1] == '?' && file[2] == '?' && file[3] == '\\') {
         file += 4;
         file_chars -= 4;
@@ -878,8 +901,9 @@ static void write_header(ETW_SESSION *s, ULONG64 end_time)
     put32(h, 12, KeNumberProcessors ? KeNumberProcessors : 1);
     put64(h, 16, end_time);
     put32(h, 24, KI_CLOCK_TICK_HNS);
-    put32(h, 28, s->MaximumFileSize);
-    put32(h, 32, s->LogFileMode & ~MODE_PERSIST_ON_HYBRID_SHUTDOWN);
+    ULONG clock = s->Appended ? s->HeaderClock : s->ClientContext;
+    put32(h, 28, s->Appended ? s->HeaderMax : s->MaximumFileSize);
+    put32(h, 32, s->Appended ? s->HeaderMode : s->LogFileMode & ~MODE_PERSIST_ON_HYBRID_SHUTDOWN);
     put32(h, 36, s->FileBuffers ? s->FileBuffers : 1);
     put32(h, 40, 1);
     put32(h, 44, s->Wow64 ? 4 : 8);
@@ -887,9 +911,9 @@ static void write_header(ETW_SESSION *s, ULONG64 end_time)
     put32(h, 52, KiProcessorMhz());
     query_time_zone(h + 72 - shift);
     put64(h, 248 - shift, KeBootFiletime);
-    put64(h, 256 - shift, s->ClientContext == 1 ? frequency() : 10000000);
-    put64(h, 264 - shift, s->StartTime);
-    put32(h, 272 - shift, s->ClientContext);
+    put64(h, 256 - shift, clock == 1 ? frequency() : 10000000);
+    put64(h, 264 - shift, s->Appended ? s->HeaderStart : s->StartTime);
+    put32(h, 272 - shift, clock);
     put32(h, 276 - shift, 0);
     WCHAR *text = (WCHAR *)(h + header_size);
     memcpy(text, s->Name, s->NameLength * sizeof(WCHAR));
@@ -904,16 +928,67 @@ static void write_header(ETW_SESSION *s, ULONG64 end_time)
 }
 
 /* opens the file a session logs to, a new one or one made empty, and writes its first buffer. */
+/* the name of the file, the number of a renewed one put for its %d. */
+static void expand_file_name(ETW_SESSION *s)
+{
+    USHORT n = 0;
+    for (USHORT i = 0; i < s->FileNameLength && n + 12 < RTL_NUMBER_OF(s->FilePath); i++) {
+        if ((s->LogFileMode & MODE_FILE_NEWFILE) && s->FileName[i] == '%' && i + 1 < s->FileNameLength &&
+            s->FileName[i + 1] == 'd') {
+            WCHAR digits[12];
+            int k = 0;
+            for (ULONG v = s->FileNumber; v || !k; v /= 10)
+                digits[k++] = (WCHAR)('0' + v % 10);
+            while (k)
+                s->FilePath[n++] = digits[--k];
+            i++;
+            continue;
+        }
+        s->FilePath[n++] = s->FileName[i];
+    }
+    s->FilePathLength = n;
+}
+
+/*
+ * the header of a file appended to, measured on windows 11: its buffers stay and the next go after them, its header
+ * keeps what it said of the session that made it, and a circular file takes no more.
+ */
+static NTSTATUS read_appended_header(ETW_SESSION *s)
+{
+    UCHAR b[BUFFER_HEADER_SIZE + SYSTEM_HEADER_SIZE + LOGFILE_HEADER_SIZE];
+    IO_STATUS_BLOCK io;
+    LARGE_INTEGER at = {.QuadPart = 0};
+    NTSTATUS status = ZwReadFile(s->File, nullptr, nullptr, nullptr, &io, b, sizeof(b), &at, nullptr);
+    if (!NT_SUCCESS(status) || io.Information < sizeof(b))
+        return STATUS_INVALID_PARAMETER;
+    const UCHAR *h = b + BUFFER_HEADER_SIZE + SYSTEM_HEADER_SIZE;
+    ULONG shift = get32(h, 44) == 4 ? 8 : 0, size = get32(h, 0), mode = get32(h, 32);
+    if ((mode & MODE_FILE_CIRCULAR) || size < 4096 || size > 1024 * 1024 || (size & 1023))
+        return STATUS_INVALID_PARAMETER;
+    s->BufferKb = size / 1024;
+    s->FileBuffers = get32(h, 36) ? get32(h, 36) : 1;
+    s->FileOffset = (ULONG64)s->FileBuffers * size;
+    s->BuffersWritten = s->FileBuffers;
+    s->Appended = TRUE;
+    s->HeaderMode = mode;
+    s->HeaderMax = get32(h, 28);
+    s->HeaderStart = get64(h, 264 - shift);
+    s->HeaderClock = get32(h, 272 - shift);
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS open_log_file(ETW_SESSION *s)
 {
-    WCHAR path[270];
+    WCHAR path[290];
     USHORT chars = 0;
-    if (s->FileName[0] != '\\') {
+    expand_file_name(s);
+    if (s->FilePath[0] != '\\') {
         memcpy(path, L"\\??\\", 8);
         chars = 4;
     }
-    memcpy(path + chars, s->FileName, s->FileNameLength * sizeof(WCHAR));
-    chars += s->FileNameLength;
+    memcpy(path + chars, s->FilePath, s->FilePathLength * sizeof(WCHAR));
+    chars += s->FilePathLength;
+    BOOLEAN append = (s->LogFileMode & MODE_FILE_APPEND) != 0;
     UNICODE_STRING name = {(USHORT)(chars * sizeof(WCHAR)), (USHORT)(chars * sizeof(WCHAR)), path};
     OBJECT_ATTRIBUTES oa;
     InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, nullptr, nullptr);
@@ -921,9 +996,18 @@ static NTSTATUS open_log_file(ETW_SESSION *s)
     PKTHREAD t = KiCurrentThread();
     KPROCESSOR_MODE old = t->PreviousMode;
     t->PreviousMode = KernelMode;
-    NTSTATUS status = ZwCreateFile(&s->File, GENERIC_WRITE | SYNCHRONIZE, &oa, &io, nullptr, FILE_ATTRIBUTE_NORMAL,
-                                   FILE_SHARE_READ, FILE_OVERWRITE_IF,
+    NTSTATUS status = ZwCreateFile(&s->File, GENERIC_WRITE | (append ? GENERIC_READ : 0) | SYNCHRONIZE, &oa, &io,
+                                   nullptr, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, append ? FILE_OPEN_IF : FILE_OVERWRITE_IF,
                                    FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, nullptr, 0);
+    if (NT_SUCCESS(status) && append && io.Information == FILE_OPENED) {
+        status = read_appended_header(s);
+        if (!NT_SUCCESS(status))
+            ZwClose(s->File);
+        t->PreviousMode = old;
+        if (!NT_SUCCESS(status))
+            s->File = nullptr;
+        return status;
+    }
     t->PreviousMode = old;
     if (!NT_SUCCESS(status)) {
         s->File = nullptr;
@@ -1293,7 +1377,7 @@ static NTSTATUS logger_control(ULONG code, PVOID in, ULONG in_len, PVOID out, UL
     WCHAR name[256], file[256];
     USHORT name_length, file_length = 0;
     NTSTATUS status = read_name(info, LI_LOGGER_NAME, name, &name_length);
-    if (NT_SUCCESS(status) && code == ETW_START_LOGGER)
+    if (NT_SUCCESS(status) && (code == ETW_START_LOGGER || code == ETW_UPDATE_LOGGER))
         status = read_name(info, LI_LOG_FILE_NAME, file, &file_length);
     if (!NT_SUCCESS(status))
         return status;
@@ -1313,12 +1397,14 @@ static NTSTATUS logger_control(ULONG code, PVOID in, ULONG in_len, PVOID out, UL
             status = STATUS_OBJECT_PATH_SYNTAX_BAD;
         } else if (((mode & MODE_FILE_SEQUENTIAL) && (mode & MODE_FILE_CIRCULAR)) ||
                    ((mode & (MODE_FILE_CIRCULAR | MODE_FILE_NEWFILE)) && !get32(info, LI_MAX_FILE_SIZE)) ||
-                   ((mode & MODE_BUFFERING) && file_length) || (mode & MODE_FILE_APPEND)) {
+                   ((mode & MODE_BUFFERING) && file_length) ||
+                   ((mode & MODE_FILE_APPEND) && (mode & (MODE_REAL_TIME | MODE_FILE_CIRCULAR | MODE_FILE_NEWFILE))) ||
+                   ((mode & MODE_FILE_NEWFILE) && (mode & MODE_FILE_CIRCULAR))) {
             status = STATUS_INVALID_PARAMETER;
-        } else if (mode & MODE_FILE_NEWFILE) {
-            /* files renewed as they fill are not kept. */
-            status = STATUS_NOT_SUPPORTED;
         } else {
+            /* measured on windows 11: a renewed file is a sequential one. */
+            if (mode & MODE_FILE_NEWFILE)
+                mode |= MODE_FILE_SEQUENTIAL;
             /* a buffered session keeps its buffers in memory and is no real-time one. */
             if (mode & MODE_BUFFERING)
                 mode &= ~MODE_REAL_TIME;
@@ -1359,6 +1445,7 @@ static NTSTATUS logger_control(ULONG code, PVOID in, ULONG in_len, PVOID out, UL
                 s->StartTime = (ULONG64)now.QuadPart;
                 memcpy(s->FileName, file, file_length * sizeof(WCHAR));
                 s->FileNameLength = file_length;
+                s->FileNumber = 1;
                 s->EnableFlags = get32(info, LI_ENABLE_FLAGS);
                 s->ClientContext = get32(info, LI_CLIENT_CONTEXT) ? get32(info, LI_CLIENT_CONTEXT) : 1;
                 s->AgeLimit = (LONG)get32(info, LI_AGE_LIMIT);
@@ -1380,7 +1467,24 @@ static NTSTATUS logger_control(ULONG code, PVOID in, ULONG in_len, PVOID out, UL
         if (!s)
             status = STATUS_WMI_INSTANCE_NOT_FOUND_;
     }
+    /* measured on windows 11: a buffered session keeps its buffers, it neither flushes them nor takes a file. */
+    if (s && (s->LogFileMode & MODE_BUFFERING) && code == ETW_FLUSH_LOGGER) {
+        status = STATUS_OBJECT_NAME_NOT_FOUND;
+        s = nullptr;
+    } else if (s && (s->LogFileMode & MODE_BUFFERING) && code == ETW_UPDATE_LOGGER && file_length) {
+        status = STATUS_INVALID_PARAMETER;
+        s = nullptr;
+    }
     if (s) {
+        /* UpdateTrace changes the flush timer, the most buffers and the kernel flags of a session when it gives them. */
+        if (code == ETW_UPDATE_LOGGER) {
+            if (get32(info, LI_FLUSH_TIMER))
+                s->FlushTimer = get32(info, LI_FLUSH_TIMER);
+            if (get32(info, LI_MAX_BUFFERS) >= s->MinimumBuffers)
+                s->MaximumBuffers = get32(info, LI_MAX_BUFFERS);
+            if (get32(info, LI_ENABLE_FLAGS))
+                s->EnableFlags = get32(info, LI_ENABLE_FLAGS);
+        }
         if (code == ETW_FLUSH_LOGGER || code == ETW_STOP_LOGGER)
             flush(s);
         fill_info(s, info);
@@ -2078,6 +2182,7 @@ NTSTATUS NTAPI NtTraceControl(ULONG code, PVOID in, ULONG in_len, PVOID out, ULO
     case ETW_START_LOGGER:
     case ETW_STOP_LOGGER:
     case ETW_QUERY_LOGGER:
+    case ETW_UPDATE_LOGGER:
     case ETW_FLUSH_LOGGER:
         return logger_control(code & ~ETW_WOW64_CALLER, in, in_len, out, out_len, returned, wow64);
     case ETW_REALTIME_CONNECT:
