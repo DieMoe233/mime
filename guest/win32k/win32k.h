@@ -706,6 +706,7 @@ typedef struct W32THREAD {
     ULONG CaptureNc;  /* nc hit code of a capture held by the frame. */
     UCHAR KeyState[256]; /* bit 7 down, bit 0 toggled, as seen by this thread. */
     BOOLEAN SendAnsi; /* the NtUserMessageCall under way gave ansi strings. */
+    WNDPROC CallProc;  /* the procedure user32 asked the send under way to run in place of the window's, as unicode. */
     DWORD StateFlags; /* NtUserSetThreadState. */
     struct {
         HWND Hwnd;

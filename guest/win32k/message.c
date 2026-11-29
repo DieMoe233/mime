@@ -228,7 +228,16 @@ static LRESULT call_sent(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, ULONG k
         if (gone)
             return 0;
     }
-    LRESULT r = MsgCallWindowProc(w, w->Proc, w->Ansi, msg, wparam, lparam, kind, size);
+    /* a call of FNID_CALLWINDOWPROC runs the procedure user32 named, once, and it is a unicode one. */
+    W32THREAD *self = W32GetThread();
+    WNDPROC proc = w->Proc;
+    BOOLEAN ansi = w->Ansi;
+    if (own && self && self->CallProc && w->Thread == self) {
+        proc = self->CallProc;
+        ansi = FALSE;
+        self->CallProc = nullptr;
+    }
+    LRESULT r = MsgCallWindowProc(w, proc, ansi, msg, wparam, lparam, kind, size);
     if (HookActive(WH_CALLWNDPROCRET, t))
         call_wnd_hook(WH_CALLWNDPROCRET, t, own, r, shown, wparam, msg, hwnd, kind, lparam, size);
     return r;
@@ -1700,14 +1709,23 @@ LRESULT NTAPI NtUserMessageCall(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
      * window, the desktop and the menu run in the kernel, SendMessageFF is a send to every top level window through
      * the desktop, with the times of SendMessageTimeout when there are some.
      */
+    WNDPROC call_proc = nullptr;
     switch (type) {
     case FNID_MENU:
     case FNID_DESKTOP:
     case FNID_DEFWINDOWPROC:
     case FNID_MESSAGEWND:
     case FNID_ICONTITLE:
-    case FNID_CALLWINDOWPROC:
         type = MIME_MSGCALL_DEFWINDOWPROC;
+        break;
+    case FNID_CALLWINDOWPROC:
+        /*
+         * xxxWrapCallWindowProc of win32kfull: user32 has a message of the other kind of string than the procedure
+         * takes, and asks for the procedure it names to be run with the message turned around.
+         */
+        type = MIME_MSGCALL_SEND;
+        call_proc = (WNDPROC)result_info;
+        result_info = 0;
         break;
     case FNID_SENDMESSAGE:
         type = MIME_MSGCALL_SEND;
@@ -1736,8 +1754,11 @@ LRESULT NTAPI NtUserMessageCall(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
     LRESULT r = 0;
     W32THREAD *caller = W32GetThread();
     BOOLEAN was_ansi = caller ? caller->SendAnsi : FALSE;
-    if (caller)
+    if (caller) {
         caller->SendAnsi = ansi != 0;
+        /* a procedure is an address of the program, a smaller value is a handle to call data this kernel does not make. */
+        caller->CallProc = (ULONG_PTR)call_proc >= 0x10000 ? call_proc : nullptr;
+    }
     switch (type) {
     case MIME_MSGCALL_DEFWINDOWPROC: {
         WND *w = WndLookup(hwnd);
@@ -1754,8 +1775,10 @@ LRESULT NTAPI NtUserMessageCall(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
         r = send_user(hwnd, msg, wparam, lparam, type, result_info);
         break;
     }
-    if (caller)
+    if (caller) {
         caller->SendAnsi = was_ansi;
+        caller->CallProc = nullptr;
+    }
     UserLeave();
     return r;
 }
