@@ -94,6 +94,10 @@ enum {
     SFN_OPTOUTLPDWORDOPTOUTLPDWORD = 24,
     SFN_OUTLPRECT = 25,
     SFN_INOUTLPSCROLLINFO = 28,
+    SFN_INCBOXSTRING = 29,
+    SFN_OUTCBOXSTRING = 30,
+    SFN_INLBOXSTRING = 31,
+    SFN_OUTLBOXSTRING = 32,
     SFN_OUTDWORDINDWORD = 34,
     SFN_INOUTNEXTMENU = 35,
     SFN_DWORD2 = 43,
@@ -583,8 +587,11 @@ static LRESULT call_instring(WND *w, ULONG index, ULONG64 pwnd, UINT msg, WPARAM
  * SfnOUTSTRING: room for wparam characters, which user32 fills in its own buffer or in the data of the message, and
  * gives back with the length it answers. what an ansi window writes is made wide here.
  */
+/* how the text of call_outstring is asked for: with its room in wparam, as an item by its index, or as item data. */
+enum { OUT_TEXT, OUT_ITEM, OUT_DATA };
+
 static LRESULT call_outstring(WND *w, ULONG64 pwnd, UINT msg, WPARAM wparam, PWSTR out, ULONG size, BOOLEAN ansi,
-                              ULONG64 xparam, ULONG64 xpfn)
+                              ULONG64 xparam, ULONG64 xpfn, int how)
 {
     enum { XPARAM = 64, XPFN = 72, OUTPUT = 80, OUTPUT_SIZE = 88, HEAD = 96 };
     ULONG room = size;
@@ -592,7 +599,7 @@ static LRESULT call_outstring(WND *w, ULONG64 pwnd, UINT msg, WPARAM wparam, PWS
     if (!capture_begin(&c, HEAD, 1, room + 2))
         return 0;
     PUCHAR m = c.Message;
-    head_of((MSG_HEAD *)(m + 40), pwnd, msg, ansi ? wparam * 2 : wparam);
+    head_of((MSG_HEAD *)(m + 40), pwnd, msg, ansi && how == OUT_TEXT ? wparam * 2 : wparam);
     *(PULONG64)(m + XPARAM) = xparam;
     *(PULONG64)(m + XPFN) = xpfn;
     *(PULONG)(m + OUTPUT_SIZE) = room + 2;
@@ -604,7 +611,12 @@ static LRESULT call_outstring(WND *w, ULONG64 pwnd, UINT msg, WPARAM wparam, PWS
     if (ok && NT_SUCCESS(call_client(w, FI_OUTSTRING, m, c.Length, &r))) {
         result = (LRESULT)r.Result;
         ULONG chars = size / sizeof(WCHAR);
-        if (out && chars && r.Output) {
+        if (out && how == OUT_DATA && r.Output) {
+            /* an item of a list with no strings is its value, which the procedure writes as it is. */
+            ULONG n = size < sizeof(ULONG64) ? size : (ULONG)sizeof(ULONG64);
+            if (result > 0 && !NT_SUCCESS(MimeCopyFromUser(out, (PVOID)(ULONG_PTR)r.Output, n)))
+                result = -1;
+        } else if (out && chars && r.Output) {
             ULONG got = (ULONG)(result < 0 ? 0 : result);
             if (ansi) {
                 ULONG n = got < chars - 1 ? got : chars - 1;
@@ -732,6 +744,9 @@ LRESULT ClientCallWindowProc(WND *w, WNDPROC proc, BOOLEAN ansi, UINT msg, WPARA
     ULONG fn = msg < 0x400 ? g_message_fn[msg] : SFN_DWORD;
     BOOLEAN value = kind == MIME_LPARAM_VALUE;
     PUCHAR data = value ? nullptr : (PUCHAR)lparam;
+    /* _SfnINBOXSTRING: the item of a list is a string, or a value when the list keeps no strings. */
+    if (fn == SFN_INCBOXSTRING || fn == SFN_INLBOXSTRING)
+        fn = value ? SFN_DWORD : SFN_INSTRING;
     if (kind == MIME_LPARAM_CREATESTRUCT && fn != SFN_INLPCREATESTRUCT)
         return unsupported(msg, kind);
     switch (fn) {
@@ -772,7 +787,16 @@ LRESULT ClientCallWindowProc(WND *w, WNDPROC proc, BOOLEAN ansi, UINT msg, WPARA
     case SFN_OUTSTRING:
         if (!data)
             return unsupported(msg, kind);
-        return call_outstring(w, pwnd, msg, wparam, (PWSTR)data, size, ansi, xparam, xpfn);
+        return call_outstring(w, pwnd, msg, wparam, (PWSTR)data, size, ansi, xparam, xpfn, OUT_TEXT);
+    case SFN_OUTCBOXSTRING:
+    case SFN_OUTLBOXSTRING: {
+        /* SfnOUTLBOXSTRING: an owner drawn list that keeps no strings gives the value of the item. */
+        if (!data)
+            return unsupported(msg, kind);
+        BOOLEAN strings = (w->Style & (fn == SFN_OUTCBOXSTRING ? 0x200u : 0x40u)) || !(w->Style & 0x30);
+        return call_outstring(w, pwnd, msg, wparam, (PWSTR)data, size, ansi && strings, xparam, xpfn,
+                              strings ? OUT_ITEM : OUT_DATA);
+    }
     case SFN_GETDBCSTEXTLENGTHS: {
         FNNOLPARAMMSG m = {};
         head_of(&m.Head, pwnd, msg, wparam);

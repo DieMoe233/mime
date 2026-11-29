@@ -654,6 +654,19 @@ void MsgCaptureFinish(MSG_CAPTURE *c, LRESULT *result, BOOLEAN completed)
             return;
         /* cap text and terminator to the capacity requested from the sender. */
         ULONG got = text_chars(c->Buffer, c->Capacity - 1);
+        if (c->Ansi) {
+            /* an ansi sender gets the item in its code page. */
+            PCHAR bytes = W32Alloc(got + 1);
+            if (!bytes)
+                return;
+            RtlUnicodeToMultiByteN(bytes, got, nullptr, c->Buffer, got * sizeof(WCHAR));
+            bytes[got] = 0;
+            user_write(c->UserLparam, bytes, got + 1);
+            W32Free(bytes);
+            if ((ULONG_PTR)n > got)
+                *result = got;
+            return;
+        }
         user_write(c->UserLparam, c->Buffer, ((SIZE_T)got + 1) * sizeof(WCHAR));
         if ((ULONG_PTR)n > got)
             *result = got;
