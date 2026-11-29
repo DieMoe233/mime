@@ -192,7 +192,7 @@
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
 
-[HKLM\SOFTWARE\WOW6432Node\\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.PasswordVault]
+[HKLM\SOFTWARE\WOW6432Node\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Security.Credentials.PasswordVault]
 "ActivationType"=dword:00000000
 "DllPath"=expand:"%SystemRoot%\\SysWOW64\\vaultcli.dll"
 "Threading"=dword:00000000
