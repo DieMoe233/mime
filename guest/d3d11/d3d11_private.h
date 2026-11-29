@@ -349,6 +349,11 @@ struct D3dResource {
         UINT *sub_offset;
         UINT *sub_row_pitch;
         UINT *sub_slice_pitch;
+        /*
+         * the texels a texture that is only ever read was made with, while it has no image: the image is made by the
+         * first use of the texture, see D3dTextureRealize.
+         */
+        BYTE *kept;
         /* the levels of a dynamic texture that are mapped, whose bytes still need copying to the image. */
         UINT dirty;
     } tex;
@@ -403,6 +408,8 @@ HRESULT D3dOpenSharedFence(D3dDevice *device, HANDLE handle, REFIID riid, void *
 HRESULT D3dFenceSignal(D3dContext *context, ID3D11Fence *fence, UINT64 value);
 HRESULT D3dFenceWait(D3dContext *context, ID3D11Fence *fence, UINT64 value);
 void D3dResourceAddRef(D3dResource *resource);
+/* gives a texture that still waits for it its image, before anything reads or writes the image. */
+HRESULT D3dTextureRealize(D3dResource *resource);
 void D3dResourceRelease(D3dResource *resource);
 UINT D3dSubresourceCount(const D3dResource *resource);
 void D3dSubresourceDecompose(const D3dResource *resource, UINT index, UINT *mip, UINT *layer);
@@ -434,6 +441,9 @@ struct D3dView {
         D3D11_UNORDERED_ACCESS_VIEW_DESC1 uav;
     } desc;
     VkImageView image_view;
+    /* what the image view of a shader resource view is made with, once its texture has an image. */
+    VkImageViewType image_type;
+    VkComponentMapping mapping;
     VkBufferView buffer_view;
     /* the buffer version the buffer view was made for. */
     UINT buffer_version;
@@ -706,6 +716,13 @@ struct D3dDevice {
     UINT image_type_device;
 
     SRWLOCK ring_lock;
+    /* one texture gets its image at a time. the formats known to be sampled, or not, are found under it too. */
+    SRWLOCK realize_lock;
+    struct {
+        VkFormat format;
+        BOOL sampled;
+    } kept_formats[8];
+    UINT kept_format_count;
     D3dRingChunk *ring_chunks;
     D3dRingChunk *ring_current;
 

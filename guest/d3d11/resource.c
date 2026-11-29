@@ -71,6 +71,7 @@ static void destroy(D3dResource *r)
         D3dDeferFree(device, serial, &r->tex.alloc);
         D3dDeferFree(device, serial, &r->tex.staging);
         D3dShareDestroy(r);
+        HeapFree(GetProcessHeap(), 0, r->tex.kept);
         HeapFree(GetProcessHeap(), 0, r->tex.sub_offset);
     }
     D3dChildRelease(&r->child);
@@ -833,6 +834,246 @@ static UINT full_mips(UINT width, UINT height, UINT depth)
     return mips;
 }
 
+/* the image of a texture, its memory, and its first layout. */
+static HRESULT make_image(D3dDevice *device, D3dResource *r, const D3dImport *import, BOOL zero)
+{
+    D3D11_RESOURCE_DIMENSION dimension = r->dimension;
+    const D3dFormat *f = r->tex.fmt;
+    UINT width = r->tex.width, height = r->tex.height, depth = r->tex.depth, mips = r->tex.mips, layers = r->tex.layers;
+    UINT samples = r->tex.samples, bind = r->bind, misc = r->misc;
+    D3D11_USAGE usage = r->usage;
+    BOOL shared = import || (misc & D3D_SHARE_MISC);
+    BOOL depth_format = (bind & D3D11_BIND_DEPTH_STENCIL) || (f->flags & (D3D_FORMAT_DEPTH | D3D_FORMAT_STENCIL));
+    VkFormat vk_format = depth_format && f->depth ? f->depth : f->vk;
+    VkImageCreateInfo info = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    info.imageType = dimension == D3D11_RESOURCE_DIMENSION_TEXTURE1D   ? VK_IMAGE_TYPE_1D
+                     : dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D ? VK_IMAGE_TYPE_2D
+                                                                       : VK_IMAGE_TYPE_3D;
+    info.format = vk_format;
+    info.extent = (VkExtent3D){width, height, depth};
+    info.mipLevels = mips;
+    info.arrayLayers = layers;
+    info.samples = samples;
+    info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.usage = D3dImageUsage(bind, misc, usage);
+    /* the video processor samples these whatever the program bound. */
+    if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D && !(info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) &&
+        ((f->flags & D3D_FORMAT_PLANAR) || (bind & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DECODER)))) {
+        VkFormatProperties fp;
+        device->vk.vkGetPhysicalDeviceFormatProperties(device->vk.physical, vk_format, &fp);
+        if ((f->flags & D3D_FORMAT_PLANAR) || (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
+            info.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+            r->video_sampled = TRUE;
+        }
+    }
+    info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if ((f->flags & (D3D_FORMAT_TYPELESS | D3D_FORMAT_SRGB | D3D_FORMAT_PLANAR)) || (bind & D3D11_BIND_RENDER_TARGET))
+        info.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+    /*
+     * the formats of the views it may get, where direct3d leaves few: the two of a bgra texture, typeless or not,
+     * and its own for one that is mutable only for being a render target, with the srgb one a swap chain's
+     * buffer also takes. a host may store an image whose views all read its texels the same way better.
+     */
+    VkFormat view_formats[2];
+    VkImageFormatListCreateInfo views = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, nullptr, 0, view_formats};
+    if (vk_format == VK_FORMAT_B8G8R8A8_UNORM || vk_format == VK_FORMAT_B8G8R8A8_SRGB) {
+        view_formats[views.viewFormatCount++] = VK_FORMAT_B8G8R8A8_UNORM;
+        view_formats[views.viewFormatCount++] = VK_FORMAT_B8G8R8A8_SRGB;
+    } else if (!(f->flags & (D3D_FORMAT_TYPELESS | D3D_FORMAT_SRGB | D3D_FORMAT_PLANAR)) &&
+               !(r->tex.aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))) {
+        view_formats[views.viewFormatCount++] = vk_format;
+        if (vk_format == VK_FORMAT_R8G8B8A8_UNORM)
+            view_formats[views.viewFormatCount++] = VK_FORMAT_R8G8B8A8_SRGB;
+    }
+    if ((info.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) && views.viewFormatCount && !shared)
+        info.pNext = &views;
+    if ((misc & D3D11_RESOURCE_MISC_TEXTURECUBE) && layers >= 6)
+        info.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+    if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D && (bind & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_UNORDERED_ACCESS)))
+        info.flags |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;
+    /* shared images use the first device's creation parameters, so the memory means the same everywhere. */
+    VkExternalMemoryImageCreateInfo external = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, nullptr,
+                                                VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+    if (shared) {
+        if (import) {
+            info.format = (VkFormat)import->blob->vk_format;
+            info.usage = import->blob->vk_usage;
+            info.flags = import->blob->vk_flags;
+            info.arrayLayers = import->blob->vk_layers;
+        }
+        info.flags |= VK_IMAGE_CREATE_ALIAS_BIT;
+        info.pNext = &external;
+    }
+    if (device->vk.vkCreateImage(device->vk.device, &info, nullptr, &r->tex.image) != VK_SUCCESS)
+        return E_INVALIDARG;
+    UINT type_index = 0;
+    HRESULT hr = shared ? D3dAllocImageShared(device, r->tex.image, import ? import->share.id : 0,
+                                              import ? import->blob : nullptr, &r->tex.alloc, &type_index)
+                        : D3dAllocImage(device, r->tex.image, &r->tex.alloc);
+    if (FAILED(hr))
+        return hr;
+    if (shared) {
+        if (import) {
+            r->share = import->share;
+            r->share_blob = HeapAlloc(GetProcessHeap(), 0, sizeof(*r->share_blob));
+            if (!r->share_blob)
+                return E_OUTOFMEMORY;
+            *r->share_blob = *import->blob;
+        } else {
+            info.pNext = nullptr;
+            D3dShareDescribe(r, &info, type_index, r->tex.alloc.size);
+        }
+    }
+    /* textures stay in the general layout and start zeroed, as in direct3d. */
+    VkCommandBuffer cmd = D3dInitCommands(device);
+    VkImageMemoryBarrier2 barrier = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+    barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    barrier.dstAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = r->tex.image;
+    barrier.subresourceRange = (VkImageSubresourceRange){r->tex.aspect, 0, mips, 0, layers};
+    VkDependencyInfo dep = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.imageMemoryBarrierCount = 1;
+    dep.pImageMemoryBarriers = &barrier;
+    device->vk.vkCmdPipelineBarrier2(cmd, &dep);
+    if (zero) {
+        VkImageSubresourceRange range = barrier.subresourceRange;
+        if (r->tex.aspect & VK_IMAGE_ASPECT_COLOR_BIT) {
+            VkClearColorValue zero = {{0}};
+            if (f->block == 1 && !(f->flags & D3D_FORMAT_PLANAR))
+                device->vk.vkCmdClearColorImage(cmd, r->tex.image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &range);
+        } else {
+            VkClearDepthStencilValue zero = {0, 0};
+            device->vk.vkCmdClearDepthStencilImage(cmd, r->tex.image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1,
+                                                   &range);
+        }
+        D3dBarrier(cmd, device);
+    }
+    D3dInitDone(device);
+    return S_OK;
+}
+
+/*
+ * a texture that is only ever read and comes with its texels keeps them, and its image waits for the first use of the
+ * texture. a game makes every texture of a level and draws with a part of them, 2 of 10 GiB measured in a unity
+ * scene, and the video memory of an integrated gpu is memory of the host that never pages out, where these bytes do.
+ */
+#define KEPT_MIN (64u << 10)
+
+static BOOL sampled_format(D3dDevice *device, VkFormat format)
+{
+    BOOL sampled = FALSE;
+    AcquireSRWLockExclusive(&device->realize_lock);
+    UINT i = 0;
+    while (i < device->kept_format_count && device->kept_formats[i].format != format)
+        i++;
+    if (i < device->kept_format_count) {
+        sampled = device->kept_formats[i].sampled;
+    } else {
+        VkFormatProperties fp;
+        device->vk.vkGetPhysicalDeviceFormatProperties(device->vk.physical, format, &fp);
+        sampled = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) != 0;
+        if (i < RTL_NUMBER_OF(device->kept_formats)) {
+            device->kept_formats[i].format = format;
+            device->kept_formats[i].sampled = sampled;
+            device->kept_format_count = i + 1;
+        }
+    }
+    ReleaseSRWLockExclusive(&device->realize_lock);
+    return sampled;
+}
+
+/* the rows of a subresource as upload_texture packs them. */
+static VkDeviceSize kept_layout(const D3dResource *r, UINT sub, UINT *row, UINT *rows, UINT *depth)
+{
+    UINT mip, layer;
+    D3dSubresourceDecompose(r, sub, &mip, &layer);
+    VkExtent3D e = D3dMipExtent(r, mip);
+    const D3dFormat *f = r->tex.fmt;
+    *row = (e.width + f->block - 1) / f->block * f->block_bytes;
+    *rows = (e.height + f->block - 1) / f->block;
+    *depth = e.depth;
+    return (VkDeviceSize)*row * *rows * e.depth;
+}
+
+/* S_FALSE when the texture is not one that waits: it gets its image now. */
+static HRESULT keep_texels(D3dDevice *device, D3dResource *r, const D3D11_SUBRESOURCE_DATA *data,
+                           const D3dImport *import)
+{
+    /* a 32-bit program has no address space to spare for them. */
+    if (sizeof(void *) < 8)
+        return S_FALSE;
+    if (!data || import || (r->usage != D3D11_USAGE_DEFAULT && r->usage != D3D11_USAGE_IMMUTABLE) ||
+        r->bind != D3D11_BIND_SHADER_RESOURCE || (r->misc & ~(UINT)D3D11_RESOURCE_MISC_TEXTURECUBE) ||
+        r->tex.samples != 1 || r->tex.aspect != VK_IMAGE_ASPECT_COLOR_BIT || (r->tex.fmt->flags & D3D_FORMAT_PLANAR))
+        return S_FALSE;
+    UINT count = D3dSubresourceCount(r), row, rows, depth;
+    VkDeviceSize total = 0;
+    for (UINT i = 0; i < count; i++) {
+        if (!data[i].pSysMem)
+            return E_INVALIDARG;
+        total += kept_layout(r, i, &row, &rows, &depth);
+    }
+    if (total < KEPT_MIN || !sampled_format(device, r->tex.fmt->vk))
+        return S_FALSE;
+    BYTE *kept = HeapAlloc(GetProcessHeap(), 0, (SIZE_T)total), *at = kept;
+    if (!kept)
+        return S_FALSE;
+    for (UINT i = 0; i < count; i++) {
+        kept_layout(r, i, &row, &rows, &depth);
+        for (UINT z = 0; z < depth; z++)
+            for (UINT y = 0; y < rows; y++, at += row)
+                memcpy(at,
+                       (const BYTE *)data[i].pSysMem + (SIZE_T)z * data[i].SysMemSlicePitch +
+                           (SIZE_T)y * data[i].SysMemPitch,
+                       row);
+    }
+    r->tex.kept = kept;
+    return S_OK;
+}
+
+HRESULT D3dTextureRealize(D3dResource *r)
+{
+    if (r->dimension == D3D11_RESOURCE_DIMENSION_BUFFER)
+        return S_OK;
+    if (!r->tex.kept)
+        return r->tex.image || r->tex.staging.mapped ? S_OK : E_OUTOFMEMORY;
+    D3dDevice *device = r->child.device;
+    HRESULT hr = S_OK;
+    AcquireSRWLockExclusive(&device->realize_lock);
+    if (r->tex.kept) {
+        UINT count = D3dSubresourceCount(r), row, rows, depth;
+        D3D11_SUBRESOURCE_DATA *data = HeapAlloc(GetProcessHeap(), 0, count * sizeof(*data));
+        hr = data ? make_image(device, r, nullptr, FALSE) : E_OUTOFMEMORY;
+        if (SUCCEEDED(hr)) {
+            const BYTE *at = r->tex.kept;
+            for (UINT i = 0; i < count; i++) {
+                VkDeviceSize size = kept_layout(r, i, &row, &rows, &depth);
+                data[i] = (D3D11_SUBRESOURCE_DATA){at, row, row * rows};
+                at += size;
+            }
+            hr = upload_texture(device, r, data);
+        }
+        HeapFree(GetProcessHeap(), 0, data);
+        if (FAILED(hr)) {
+            /* no video memory for it: the texture reads as one that is not bound. */
+            D3dDefer(device, device->next_serial, D3D_GARBAGE_IMAGE, (UINT64)r->tex.image);
+            D3dDeferFree(device, device->next_serial, &r->tex.alloc);
+            r->tex.image = VK_NULL_HANDLE;
+            D3dLog("d3d11: no image for a texture of %u by %u, %08lx", r->tex.width, r->tex.height, hr);
+        }
+        /* the image is there before the texels go: a thread that finds none of them reads the image. */
+        BYTE *kept = InterlockedExchangePointer((void *volatile *)&r->tex.kept, nullptr);
+        HeapFree(GetProcessHeap(), 0, kept);
+    }
+    ReleaseSRWLockExclusive(&device->realize_lock);
+    return hr;
+}
+
 static HRESULT create_texture(D3dDevice *device, D3D11_RESOURCE_DIMENSION dimension, const void *desc,
                               const D3D11_SUBRESOURCE_DATA *data, const D3dImport *import, D3dResource **out)
 {
@@ -880,7 +1121,6 @@ static HRESULT create_texture(D3dDevice *device, D3D11_RESOURCE_DIMENSION dimens
     }
     if (!out)
         return S_FALSE;
-    BOOL shared = import || (misc & D3D_SHARE_MISC);
 
     D3dResource *r = new_resource(device, dimension);
     if (!r)
@@ -941,123 +1181,15 @@ static HRESULT create_texture(D3dDevice *device, D3D11_RESOURCE_DIMENSION dimens
         memset(r->tex.staging.mapped, 0, staging_size);
     }
     if (usage != D3D11_USAGE_STAGING) {
-        VkImageCreateInfo info = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-        info.imageType = dimension == D3D11_RESOURCE_DIMENSION_TEXTURE1D   ? VK_IMAGE_TYPE_1D
-                         : dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D ? VK_IMAGE_TYPE_2D
-                                                                           : VK_IMAGE_TYPE_3D;
-        info.format = vk_format;
-        info.extent = (VkExtent3D){width, height, depth};
-        info.mipLevels = mips;
-        info.arrayLayers = layers;
-        info.samples = samples;
-        info.tiling = VK_IMAGE_TILING_OPTIMAL;
-        info.usage = D3dImageUsage(bind, misc, usage);
-        /* the video processor samples these whatever the program bound. */
-        if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE2D && !(info.usage & VK_IMAGE_USAGE_SAMPLED_BIT) &&
-            ((f->flags & D3D_FORMAT_PLANAR) || (bind & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DECODER)))) {
-            VkFormatProperties fp;
-            device->vk.vkGetPhysicalDeviceFormatProperties(device->vk.physical, vk_format, &fp);
-            if ((f->flags & D3D_FORMAT_PLANAR) || (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) {
-                info.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
-                r->video_sampled = TRUE;
-            }
-        }
-        info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        if ((f->flags & (D3D_FORMAT_TYPELESS | D3D_FORMAT_SRGB | D3D_FORMAT_PLANAR)) || (bind & D3D11_BIND_RENDER_TARGET))
-            info.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
-        /*
-         * the formats of the views it may get, where direct3d leaves few: the two of a bgra texture, typeless or not,
-         * and its own for one that is mutable only for being a render target, with the srgb one a swap chain's
-         * buffer also takes. a host may store an image whose views all read its texels the same way better.
-         */
-        VkFormat view_formats[2];
-        VkImageFormatListCreateInfo views = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, nullptr, 0, view_formats};
-        if (vk_format == VK_FORMAT_B8G8R8A8_UNORM || vk_format == VK_FORMAT_B8G8R8A8_SRGB) {
-            view_formats[views.viewFormatCount++] = VK_FORMAT_B8G8R8A8_UNORM;
-            view_formats[views.viewFormatCount++] = VK_FORMAT_B8G8R8A8_SRGB;
-        } else if (!(f->flags & (D3D_FORMAT_TYPELESS | D3D_FORMAT_SRGB | D3D_FORMAT_PLANAR)) &&
-                   !(r->tex.aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))) {
-            view_formats[views.viewFormatCount++] = vk_format;
-            if (vk_format == VK_FORMAT_R8G8B8A8_UNORM)
-                view_formats[views.viewFormatCount++] = VK_FORMAT_R8G8B8A8_SRGB;
-        }
-        if ((info.flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) && views.viewFormatCount && !shared)
-            info.pNext = &views;
-        if ((misc & D3D11_RESOURCE_MISC_TEXTURECUBE) && layers >= 6)
-            info.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
-        if (dimension == D3D11_RESOURCE_DIMENSION_TEXTURE3D && (bind & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_UNORDERED_ACCESS)))
-            info.flags |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;
-        /* shared images use the first device's creation parameters, so the memory means the same everywhere. */
-        VkExternalMemoryImageCreateInfo external = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO, nullptr,
-                                                    VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
-        if (shared) {
-            if (import) {
-                info.format = (VkFormat)import->blob->vk_format;
-                info.usage = import->blob->vk_usage;
-                info.flags = import->blob->vk_flags;
-                info.arrayLayers = import->blob->vk_layers;
-            }
-            info.flags |= VK_IMAGE_CREATE_ALIAS_BIT;
-            info.pNext = &external;
-        }
-        if (device->vk.vkCreateImage(device->vk.device, &info, nullptr, &r->tex.image) != VK_SUCCESS) {
-            destroy(r);
-            return E_INVALIDARG;
-        }
-        UINT type_index = 0;
-        hr = shared ? D3dAllocImageShared(device, r->tex.image, import ? import->share.id : 0,
-                                          import ? import->blob : nullptr, &r->tex.alloc, &type_index)
-                    : D3dAllocImage(device, r->tex.image, &r->tex.alloc);
+        hr = keep_texels(device, r, data, import);
+        if (hr == S_FALSE)
+            hr = make_image(device, r, import, !data && !import);
         if (FAILED(hr)) {
             destroy(r);
             return hr;
         }
-        if (shared) {
-            if (import) {
-                r->share = import->share;
-                r->share_blob = HeapAlloc(GetProcessHeap(), 0, sizeof(*r->share_blob));
-                if (!r->share_blob) {
-                    destroy(r);
-                    return E_OUTOFMEMORY;
-                }
-                *r->share_blob = *import->blob;
-            } else {
-                info.pNext = nullptr;
-                D3dShareDescribe(r, &info, type_index, r->tex.alloc.size);
-            }
-        }
-        /* textures stay in the general layout and start zeroed, as in direct3d. */
-        VkCommandBuffer cmd = D3dInitCommands(device);
-        VkImageMemoryBarrier2 barrier = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-        barrier.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
-        barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-        barrier.dstAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
-        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        barrier.image = r->tex.image;
-        barrier.subresourceRange = (VkImageSubresourceRange){r->tex.aspect, 0, mips, 0, layers};
-        VkDependencyInfo dep = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-        dep.imageMemoryBarrierCount = 1;
-        dep.pImageMemoryBarriers = &barrier;
-        device->vk.vkCmdPipelineBarrier2(cmd, &dep);
-        if (!data && !import) {
-            VkImageSubresourceRange range = barrier.subresourceRange;
-            if (r->tex.aspect & VK_IMAGE_ASPECT_COLOR_BIT) {
-                VkClearColorValue zero = {{0}};
-                if (f->block == 1 && !(f->flags & D3D_FORMAT_PLANAR))
-                    device->vk.vkCmdClearColorImage(cmd, r->tex.image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &range);
-            } else {
-                VkClearDepthStencilValue zero = {0, 0};
-                device->vk.vkCmdClearDepthStencilImage(cmd, r->tex.image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1,
-                                                       &range);
-            }
-            D3dBarrier(cmd, device);
-        }
-        D3dInitDone(device);
     }
-    if (data && FAILED(hr = upload_texture(device, r, data))) {
+    if (data && !r->tex.kept && FAILED(hr = upload_texture(device, r, data))) {
         destroy(r);
         return hr;
     }

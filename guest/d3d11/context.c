@@ -1450,6 +1450,9 @@ static UINT table_value(D3dContext *c, D3dStage stage, UINT entry, D3dResource *
         *resource = v->resource;
         /* a view of the wrong kind for the shader's declaration reads as null. */
         UINT kind = info->srv_kind[i] == DXBC_SLOT_BUFFER ? D3D_HEAP_UNIFORM_TEXEL : D3D_HEAP_SAMPLED_IMAGE;
+        /* a texture that got no image reads as none. */
+        if (kind == D3D_HEAP_SAMPLED_IMAGE && !v->image_view)
+            return 0;
         return v->heap_kind == kind ? v->heap_index : 0;
     }
     D3dView *const *uavs = stage == D3D_CS ? s->uav : c->om_uav;

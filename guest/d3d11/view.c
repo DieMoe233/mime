@@ -314,6 +314,9 @@ static BOOL view_format(const D3dResource *r, DXGI_FORMAT format, BOOL attachmen
 static VkResult image_view(D3dDevice *device, D3dView *view, VkImageViewType type, VkFormat format,
                            VkComponentMapping swizzle, VkImageUsageFlags usage)
 {
+    /* a view that is not one to read the texture with means the texture is more than texels to draw with. */
+    if (FAILED(D3dTextureRealize(view->resource)))
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     VkImageViewUsageCreateInfo usage_info = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO};
     usage_info.usage = usage;
     VkImageViewCreateInfo info = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, &usage_info};
@@ -342,11 +345,26 @@ static BOOL buffer_view(D3dDevice *device, D3dView *view)
     return TRUE;
 }
 
-/* after a buffer rename: a new view and descriptor, the old ones kept until the gpu is done. */
+/*
+ * after a buffer rename: a new view and descriptor, the old ones kept until the gpu is done. and the first time a
+ * view of a texture that waited for its image is read: the image is made, and the view's own with it.
+ */
 void D3dViewRefresh(D3dView *view)
 {
     D3dResource *r = view->resource;
-    if (r->dimension != D3D11_RESOURCE_DIMENSION_BUFFER || view->buffer_version == r->buf.version)
+    if (r->dimension != D3D11_RESOURCE_DIMENSION_BUFFER) {
+        if (view->kind != D3D_VIEW_SRV || view->image_view || !view->heap_index || FAILED(D3dTextureRealize(r)))
+            return;
+        /* two contexts may read the view for the first time at once. */
+        D3dDevice *device = view->child.device;
+        AcquireSRWLockExclusive(&device->realize_lock);
+        if (!view->image_view && image_view(device, view, view->image_type, view->format, view->mapping,
+                                            VK_IMAGE_USAGE_SAMPLED_BIT) == VK_SUCCESS)
+            D3dHeapWriteImage(device, view->heap_kind, view->heap_index, view->image_view);
+        ReleaseSRWLockExclusive(&device->realize_lock);
+        return;
+    }
+    if (view->buffer_version == r->buf.version)
         return;
     D3dDevice *device = view->child.device;
     D3dDefer(device, device->next_serial, D3D_GARBAGE_BUFFER_VIEW, (UINT64)view->buffer_view);
@@ -501,12 +519,17 @@ static HRESULT init_srv(D3dDevice *device, D3dView *view, const D3D11_SHADER_RES
     if (mip + mips > r->tex.mips || layer + layers > r->tex.layers || !mips || !layers)
         return E_INVALIDARG;
     view->range = (VkImageSubresourceRange){aspect, mip, mips, layer, layers};
-    if (image_view(device, view, type, format, mapping, VK_IMAGE_USAGE_SAMPLED_BIT) != VK_SUCCESS)
+    view->image_type = type;
+    view->mapping = mapping;
+    view->format = format;
+    /* a texture that waits for its image keeps waiting: the view gets its own when something reads it. */
+    if (!r->tex.kept && image_view(device, view, type, format, mapping, VK_IMAGE_USAGE_SAMPLED_BIT) != VK_SUCCESS)
         return E_INVALIDARG;
     view->heap_kind = D3D_HEAP_SAMPLED_IMAGE;
     if (!(view->heap_index = D3dHeapAlloc(device, view->heap_kind)))
         return E_OUTOFMEMORY;
-    D3dHeapWriteImage(device, view->heap_kind, view->heap_index, view->image_view);
+    if (view->image_view)
+        D3dHeapWriteImage(device, view->heap_kind, view->heap_index, view->image_view);
     return S_OK;
 }
 

@@ -214,7 +214,7 @@ static void update_texture(D3dContext *c, D3dResource *r, UINT sub, const D3D11_
                            UINT row_pitch, UINT depth_pitch)
 {
     D3dDevice *device = c->child.device;
-    if (sub >= D3dSubresourceCount(r))
+    if (sub >= D3dSubresourceCount(r) || FAILED(D3dTextureRealize(r)))
         return;
     UINT mip, layer;
     D3dSubresourceDecompose(r, sub, &mip, &layer);
@@ -372,7 +372,8 @@ static void copy_texture(D3dContext *c, D3dResource *dst, UINT dst_sub, UINT x, 
     }
     D3dDevice *device = c->child.device;
     D3dVk *vk = &device->vk;
-    if (dst_sub >= D3dSubresourceCount(dst) || src_sub >= D3dSubresourceCount(src))
+    if (dst_sub >= D3dSubresourceCount(dst) || src_sub >= D3dSubresourceCount(src) || FAILED(D3dTextureRealize(dst)) ||
+        FAILED(D3dTextureRealize(src)))
         return;
     UINT src_mip, src_layer, dst_mip, dst_layer;
     D3dSubresourceDecompose(src, src_sub, &src_mip, &src_layer);
@@ -828,8 +829,8 @@ void D3dCtxResolveSubresource(D3dContext *c, ID3D11Resource *dst, UINT dst_sub, 
                               DXGI_FORMAT format)
 {
     D3dResource *d = D3dResourceFrom(dst), *s = D3dResourceFrom(src);
-    if (!d || !s || !d->tex.image || !s->tex.image || dst_sub >= D3dSubresourceCount(d) ||
-        src_sub >= D3dSubresourceCount(s))
+    if (!d || !s || FAILED(D3dTextureRealize(d)) || FAILED(D3dTextureRealize(s)) || !d->tex.image || !s->tex.image ||
+        dst_sub >= D3dSubresourceCount(d) || src_sub >= D3dSubresourceCount(s))
         return;
     VkCommandBuffer cmd = D3dContextCommands(c, TRUE);
     if (!cmd)
@@ -857,8 +858,8 @@ void D3dCtxBlit(D3dContext *c, ID3D11Resource *dst, UINT dst_sub, const RECT *ds
                 UINT src_sub, const RECT *src_rect, BOOL linear)
 {
     D3dResource *d = D3dResourceFrom(dst), *s = D3dResourceFrom(src);
-    if (!d || !s || !d->tex.image || !s->tex.image || dst_sub >= D3dSubresourceCount(d) ||
-        src_sub >= D3dSubresourceCount(s))
+    if (!d || !s || FAILED(D3dTextureRealize(d)) || FAILED(D3dTextureRealize(s)) || !d->tex.image || !s->tex.image ||
+        dst_sub >= D3dSubresourceCount(d) || src_sub >= D3dSubresourceCount(s))
         return;
     UINT dm, dl, sm, sl;
     D3dSubresourceDecompose(d, dst_sub, &dm, &dl);
