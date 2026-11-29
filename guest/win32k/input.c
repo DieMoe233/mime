@@ -1451,23 +1451,17 @@ static BOOLEAN translate_key(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND fi
     }
     BOOLEAN alt = (ev->modifiers & MIME_MOD_ALT) != 0;
     /*
-     * a key is a system key while alt is down and control is not. the release of alt itself is one unless a system
-     * key went by since alt last came down as a system key: alt alone ends with WM_SYSKEYUP, alt with a letter with
-     * WM_KEYUP.
+     * as xxxUpdateGlobalsAndSendKeyEvent of win32kbase 26300 has it: a key is a system key while alt is down and
+     * control is not, but VK_JUNJA never is. the release of alt is one when alt last came down as a system key and
+     * no other system key went by since: alt alone ends with WM_SYSKEYUP, alt with a letter with WM_KEYUP.
      */
-    BOOLEAN sys = alt && !(ev->modifiers & MIME_MOD_CONTROL);
-    if (alt_key && ev->type == MIME_INPUT_KEY_UP)
-        sys = !keys->AltSystemKey;
+    static BOOLEAN alt_system;
+    BOOLEAN sys = alt && !(ev->modifiers & MIME_MOD_CONTROL) && ev->vk != VK_JUNJA;
+    if (alt_key && ev->type == MIME_INPUT_KEY_UP && !sys)
+        sys = alt_system;
+    else if (sys && remove && ev->type != MIME_INPUT_CHAR)
+        alt_system = alt_key;
     sys = sys || to_active || ev->vk == VK_F10;
-    if (remove && ev->type != MIME_INPUT_CHAR) {
-        if (alt_key && ev->type == MIME_INPUT_KEY_DOWN) {
-            /* only an alt that comes down as a system key starts over: one pressed under control leaves it. */
-            if (sys && !(ev->flags & 2))
-                keys->AltSystemKey = FALSE;
-        } else if (sys && !alt_key) {
-            keys->AltSystemKey = TRUE;
-        }
-    }
     if (ev->type == MIME_INPUT_CHAR) {
         WCHAR ch = ev->ch <= 0xFFFF ? (WCHAR)ev->ch : L'?';
         UINT msg = sys && alt ? WM_SYSCHAR : WM_CHAR;
