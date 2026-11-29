@@ -191,6 +191,77 @@ bool mime_pe_icon_extract(const void *image, size_t size, int32_t group_id, void
     return true;
 }
 
+/*
+ * a node of the version resource: its length, the length of its value, its type, a key, the value and the nodes
+ * below, each of them aligned on four bytes.
+ */
+static bool version_find(const uint8_t *node, size_t size, int depth, uint16_t *out, size_t out_chars)
+{
+    static const char wanted[] = "FileDescription";
+    if (size < 6 || depth > 3)
+        return false;
+    size_t length = read16(node), value = read16(node + 2), at = 6, key = 0;
+    bool text = read16(node + 4) == 1;
+    if (length < 6 || length > size)
+        return false;
+    bool match = true;
+    for (;; key++, at += 2) {
+        if (at + 2 > length)
+            return false;
+        uint16_t c = read16(node + at);
+        if (!c)
+            break;
+        match = match && key < sizeof(wanted) - 1 && c == (uint16_t)wanted[key];
+    }
+    at = (at + 2 + 3) & ~(size_t)3;
+    if (match && key == sizeof(wanted) - 1 && text && value > 1) {
+        size_t n = 0;
+        for (; n < value && n + 1 < out_chars && at + 2 * n + 2 <= length && read16(node + at + 2 * n); n++)
+            out[n] = read16(node + at + 2 * n);
+        out[n] = 0;
+        return n != 0;
+    }
+    /* the length of a text value counts characters, though some compilers wrote bytes. */
+    at += depth == 3 ? length : text ? value * 2 : value;
+    for (at = (at + 3) & ~(size_t)3; at + 6 <= length;) {
+        size_t child = read16(node + at);
+        if (child < 6 || child > length - at)
+            break;
+        if (version_find(node + at, child, depth + 1, out, out_chars))
+            return true;
+        at = (at + child + 3) & ~(size_t)3;
+    }
+    return false;
+}
+
+bool mime_pe_description(const void *image, size_t size, uint16_t *out, size_t out_chars)
+{
+    PeResources pe;
+    uint32_t versions, data_size = 0;
+    if (!out_chars || !resources_open(&pe, image, size) || !directory_child(&pe, 0, 16, &versions))
+        return false;
+    const uint8_t *data = resource_data(&pe, versions, -1, &data_size);
+    return data && version_find(data, data_size, 0, out, out_chars);
+}
+
+bool mime_pe_description_read(const char *path, uint16_t *out, size_t out_chars)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    struct stat st;
+    bool result = false;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 && (uint64_t)st.st_size <= SIZE_MAX) {
+        void *image = mmap(nullptr, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+        if (image != MAP_FAILED) {
+            result = mime_pe_description(image, (size_t)st.st_size, out, out_chars);
+            munmap(image, (size_t)st.st_size);
+        }
+    }
+    close(fd);
+    return result;
+}
+
 bool mime_pe_icon_read(const char *path, int32_t group_id, void **icon, size_t *icon_size)
 {
     if (!icon || !icon_size)
