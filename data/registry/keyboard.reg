@@ -1,0 +1,39 @@
+; the keyboard layouts whose files mime has, as windows 11 names them.
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000409]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5000"
+"Layout File"="KBDUS.DLL"
+"Layout Text"="US"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000411]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5061"
+"Layout File"="KBDJPN.DLL"
+"Layout Text"="Japanese"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000412]
+"Layout Display Name"=expand:"@%SystemRoot%\\system32\\input.dll,-5063"
+"Layout File"="KBDKOR.DLL"
+"Layout Text"="Korean"
+
+; the file of the keyboard of the client of a remote session, by its subtype and its function keys.
+[HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\KeyboardType Mapping\JPN]
+"00000000"="kbd101.dll"
+"000000000017"="kbdlk41a.dll"
+"00000001"="kbdax2.dll"
+"00000002"="kbd106.dll"
+"000000020015"="kbdnecAT.dll"
+"000000020017"="kbdlk41j.dll"
+"00000003"="kbdibm02.dll"
+"00000D01"="kbdnecNT.dll"
+"00000D04"="kbdnecNT.dll"
+"00010002"="kbd106n.dll"
+"00010D01"="kbdnec95.dll"
+"00010D04"="kbdnec95.dll"
+"00020002"="f3ahvoas.dll"
+"00020D01"="kbdnecAT.dll"
+"00020D04"="kbdnecAT.dll"
+
+[HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\KeyboardType Mapping\KOR]
+"00000003"="kbd101a.dll"
+"00000004"="kbd101b.dll"
+"00000005"="kbd101c.dll"
+"00000006"="kbd103.dll"

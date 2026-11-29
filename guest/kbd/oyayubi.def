@@ -1,0 +1,4 @@
+EXPORTS
+    KbdLayerDescriptor @1
+    KbdNlsLayerDescriptor @2
+    FujitsuOyayubiControl = win32u.NtUserNlsKbdSendIMENotification @16

@@ -1593,6 +1593,52 @@ mime_dll(winspool x86 BASE 0x55000000 FILE winspool.drv SOURCES ${sources}
     OBJECTS x86-chkstk x86-lib-png:guest/lib/png/deflate.c x86-lib-png:guest/lib/png/inflate.c INCLUDES guest/lib
     IMPORTS ntdll kernel32 user32 gdi32)
 
+# the keyboard layout files: tables the window manager reads, with no code but in the two that name the file of the
+# keyboard that is plugged. the 32-bit files hold the same tables, with pointers of 64 bits.
+set(MIME_KEYBOARD_LAYOUTS kbdus:layout kbdjpn:selector kbd101:nls kbd106:nls kbd106n:nls kbdax2:nls kbdibm02:nls
+    kbdnec:nls kbdnec95:nls kbdnecat:nls kbdnecnt:nls kbdlk41a:nls f3ahvoas:oyayubi kbdkor:selector kbd101a:nls
+    kbd101b:nls kbd101c:nls kbd103:nls)
+set(keyboard_base 0x5F000000)
+foreach(entry IN LISTS MIME_KEYBOARD_LAYOUTS)
+    string(REPLACE ":" ";" entry ${entry})
+    list(GET entry 0 name)
+    list(GET entry 1 kind)
+    math(EXPR keyboard_base "${keyboard_base} + 0x10000" OUTPUT_FORMAT HEXADECIMAL)
+    math(EXPR keyboard_base_wide "0x7FE900000000 + ${keyboard_base}" OUTPUT_FORMAT HEXADECIMAL)
+    set(sources guest/kbd/${name}.c guest/kbd/common/descriptor.c)
+    set(entry_flag /noentry)
+    set(imports)
+    set(options)
+    if(NOT kind STREQUAL "layout")
+        list(APPEND sources guest/kbd/common/nls.c)
+    endif()
+    if(kind STREQUAL "selector")
+        list(APPEND sources guest/kbd/common/selector.c)
+        set(imports ntdll)
+        set(entry_flag)
+        if(name STREQUAL "kbdkor")
+            set(options -DKBD_SELECTOR_KOREAN)
+        endif()
+    endif()
+    foreach(arch IN LISTS MIME_USER_ARCHS ITEMS x86)
+        set(def ${CMAKE_SOURCE_DIR}/guest/kbd/${kind}.def)
+        set(entry_arg)
+        if(entry_flag)
+            set(entry_arg ENTRY ${entry_flag})
+        endif()
+        if(arch STREQUAL "x86" AND kind STREQUAL "selector")
+            set(def ${CMAKE_SOURCE_DIR}/guest/kbd/x86/selector.def)
+        endif()
+        if(arch STREQUAL "x86")
+            mime_dll(${name} x86 BASE ${keyboard_base} SOURCES ${sources} OPTIONS ${options} INCLUDES guest/kbd
+                DEF ${def} IMPORTS ${imports} ${entry_arg} NOIMPLIB)
+        else()
+            mime_dll(${name} ${arch} BASE ${keyboard_base_wide} SOURCES ${sources} OPTIONS ${options}
+                INCLUDES guest/kbd DEF ${def} IMPORTS ${imports} ${entry_arg} NOIMPLIB)
+        endif()
+    endforeach()
+endforeach()
+
 mime_sources(sources bthprops x86)
 mime_dll(bthprops x86 BASE 0x1F000000 FILE bthprops.cpl SOURCES ${sources} OBJECTS x86-chkstk IMPORTS ${all_five} rpcrt4 ole32)
 
