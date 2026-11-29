@@ -89,7 +89,8 @@ static D3dSpares *spares_of(D3dResource *r) { return (D3dSpares *)r->buf.spares;
 
 /*
  * a discarded dynamic constant buffer takes a new slice of the constant buffer ring, whose descriptors already
- * exist. buffers that already moved to a range of their own keep using D3dBufferRename.
+ * exist. buffers on a range of their own keep using D3dBufferRename: those renamed before, and those the ring had
+ * no slice left for.
  */
 BOOL D3dBufferDiscardCb(D3dDevice *device, D3dResource *r, BOOL *retired)
 {
@@ -153,6 +154,14 @@ BOOL D3dBufferRename(D3dDevice *device, D3dResource *r)
     tail->alloc = r->buf.alloc;
     tail->serial = D3D_MAX(r->last_use, device->next_serial);
     tail->cbv = r->buf.cbv;
+    /*
+     * a buffer the constant buffer ring had no slice left for leaves it. the ring's chunks come back only once no
+     * buffer sits in them, and a scene's buffers written once stay in theirs: the ones written every frame would
+     * wait for the gpu at each discard.
+     */
+    D3dCbUnpin(device, r->buf.cb_chunk, D3D_MAX(r->last_use, device->next_serial));
+    r->buf.cb_chunk = nullptr;
+    r->buf.cb_cbv = 0;
     r->buf.cbv = cbv;
     r->buf.alloc = next;
     r->buf.buffer = next.buffer;

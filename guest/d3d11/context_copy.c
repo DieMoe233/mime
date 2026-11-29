@@ -69,8 +69,6 @@ HRESULT D3dCtxMap(D3dContext *c, ID3D11Resource *resource, UINT sub, D3D11_MAP t
             if (D3dBufferDiscardCb(device, r, &retired)) {
                 if (retired)
                     D3dContextFlush(c);
-            } else if (r->buf.cb_chunk) {
-                hr = wait_idle(c, r, flags);
             } else {
                 renaming(c);
                 if (r->last_use > device->completed && !D3dBufferRename(device, r))
