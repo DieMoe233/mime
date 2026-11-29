@@ -114,6 +114,7 @@ enum {
     GDI_TYPE_REGION = 0x04,
     GDI_TYPE_BITMAP = 0x05,
     GDI_TYPE_PALETTE = 0x08,
+    GDI_TYPE_COLORSPACE = 0x09,
     GDI_TYPE_FONT = 0x0A,
     GDI_TYPE_BRUSH = 0x10,
     GDI_TYPE_PEN = 0x30,
@@ -368,10 +369,16 @@ typedef struct DC {
     UCHAR AttrSeen[0x170]; /* what was there when the kernel last read or wrote them. */
     BOOLEAN AttrTouched;
     PALETTE *Palette; /* selected, null for the stock one. */
+    GDI_OBJECT *ColorSpace; /* selected, null for the stock one. */
     ULONG AttrCharSet; /* what NtGdiGetCharSet answered, for the attributes at the next flush; 0 when none. */
 } DC;
 
 BOOL GdiPatBltDc(DC *dc, int x, int y, int width, int height, DWORD rop, BRUSH *brush);
+void DcSelectColorSpace(DC *dc, GDI_OBJECT *space);
+/* colorspace.c. */
+GDI_OBJECT *ColorSpaceStock(void);
+const LOGCOLORSPACEW *ColorSpaceLog(GDI_OBJECT *o);
+void GdiMakeStockHandle(GDI_OBJECT *o);
 BOOL GdiPolyPatBltDc(DC *dc, DWORD rop, const UCHAR *list, ULONG count);
 int DcSelectClip(DC *dc, const REGION *region, int mode);
 HFONT DcSelectFont(DC *dc, FONT *f);

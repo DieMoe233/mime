@@ -308,6 +308,14 @@ static GDI_OBJECT *publish(GDI_OBJECT *o, int slot)
     return o;
 }
 
+/* a stock object no slot of the shared table names, as the color space of a fresh dc. */
+void GdiMakeStockHandle(GDI_OBJECT *o)
+{
+    o->Flags |= GDI_FLAG_STOCK;
+    o->Handle = (HANDLE)((ULONG_PTR)o->Handle | GDI_HANDLE_STOCK);
+    GdiSharedSet(o);
+}
+
 static void make_stock(int index, GDI_OBJECT *o)
 {
     g_stock[index] = publish(o, index);
@@ -615,6 +623,7 @@ int NTAPI NtGdiExtGetObjectW(HANDLE handle, int size, PVOID buffer)
         EXTLOGPEN extpen;
         LOGFONTW font;
         DIBSECTION dib;
+        LOGCOLORSPACEW space;
     } out;
     int needed = 0;
     memset(&out, 0, sizeof(out));
@@ -675,6 +684,11 @@ int NTAPI NtGdiExtGetObjectW(HANDLE handle, int size, PVOID buffer)
         }
         case GDI_TYPE_REGION:
             needed = 0;
+            break;
+        case GDI_TYPE_COLORSPACE:
+            /* the LOGCOLORSPACEW, and nothing to a caller without room for all of it. */
+            memcpy(&out, ColorSpaceLog(o), sizeof(LOGCOLORSPACEW));
+            needed = buffer && size >= (int)sizeof(LOGCOLORSPACEW) ? sizeof(LOGCOLORSPACEW) : 0;
             break;
         case GDI_TYPE_PALETTE:
             /* the number of entries as a WORD, nothing into less room than that. */

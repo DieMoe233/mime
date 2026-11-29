@@ -225,6 +225,9 @@ void NtUserCloseClipboard(void);
 void NtUserCloseDesktop(void);
 void NtUserCloseWindowStation(void);
 void NtUserCountClipboardFormats(void);
+void NtGdiCreateColorSpace(void);
+void NtGdiDeleteColorSpace(void);
+void NtGdiSetColorSpace(void);
 void NtUserCreateDesktopEx(void);
 void NtUserCreateMenu(void);
 void NtUserCreatePopupMenu(void);
@@ -1540,6 +1543,21 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtUserCountClipboardFormats & 0xFFF] = (SERVICE){(void *)NtUserCountClipboardFormats, STACK_ARGS(0), 1, 0};
 #else
 #warning "NtUserCountClipboardFormats has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiCreateColorSpace
+    table[MIME_SVC_NtGdiCreateColorSpace & 0xFFF] = (SERVICE){(void *)NtGdiCreateColorSpace, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiCreateColorSpace has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDeleteColorSpace
+    table[MIME_SVC_NtGdiDeleteColorSpace & 0xFFF] = (SERVICE){(void *)NtGdiDeleteColorSpace, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDeleteColorSpace has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiSetColorSpace
+    table[MIME_SVC_NtGdiSetColorSpace & 0xFFF] = (SERVICE){(void *)NtGdiSetColorSpace, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtGdiSetColorSpace has no syscall number"
 #endif
 #ifdef MIME_SVC_NtUserCreateDesktopEx
     table[MIME_SVC_NtUserCreateDesktopEx & 0xFFF] = (SERVICE){(void *)NtUserCreateDesktopEx, STACK_ARGS(6), 1, 0};

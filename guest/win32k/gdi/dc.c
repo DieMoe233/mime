@@ -77,6 +77,18 @@ void DcResetState(DC *dc)
     s->MiterLimit = 10.0f;
 }
 
+/* SetColorSpace: the stock one is held as none. */
+void DcSelectColorSpace(DC *dc, GDI_OBJECT *space)
+{
+    if (space == ColorSpaceStock())
+        space = nullptr;
+    if (space == dc->ColorSpace)
+        return;
+    select_ref(space);
+    select_unref(dc->ColorSpace);
+    dc->ColorSpace = space;
+}
+
 void DcSelectDefaults(DC *dc)
 {
     DC_STATE *s = &dc->State;
@@ -150,6 +162,8 @@ static void attr_image(const DC *dc, UCHAR *block)
     /* a memory context holds the stock bitmap of one pixel until another is selected. */
     A32(block, 0x80) = !memory ? 0 : dc->Surface ? (ULONG)dc->Surface->Width : 1;
     A32(block, 0x84) = !memory ? 0 : dc->Surface ? (ULONG)dc->Surface->Height : 1;
+    GDI_OBJECT *space = dc->ColorSpace ? dc->ColorSpace : ColorSpaceStock();
+    A64(block, 0x10) = space ? (ULONG64)(ULONG_PTR)space->Handle : 0;
     A64(block, 0xa0) = (ULONG64)(ULONG_PTR)s->Brush->Header.Handle;
     A64(block, 0xa8) = (ULONG64)(ULONG_PTR)s->Pen->Header.Handle;
     A32(block, 0xb0) = A32(block, 0xb4) = s->BkColor;
@@ -424,6 +438,8 @@ void DcFree(DC *dc)
     select_unref(&dc->State.Pen->Header);
     select_unref(&dc->State.Font->Header);
     DcSelectPalette(dc, nullptr);
+    if (dc->ColorSpace)
+        select_unref(dc->ColorSpace);
     if ((dc->Flags & DC_MEMORY) && dc->Surface)
         select_unref(&dc->Surface->Header);
     if (dc->DefaultBitmap)
