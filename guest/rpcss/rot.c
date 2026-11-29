@@ -25,6 +25,37 @@ static RS_ROT_ENTRY *g_rot;
 static UINT64 g_next_location = 1;
 static ULONG g_scm_id;
 
+WINBASEAPI BOOL WINAPI ConvertStringSecurityDescriptorToSecurityDescriptorW(LPCWSTR text, DWORD revision,
+                                                                            PSECURITY_DESCRIPTOR *sd, PULONG size);
+
+/*
+ * ole32 asks rpcss about a moniker only when the hint table shared as Global\RotHintTable has the byte of its hash
+ * set, see IsInScm. a registration sets it, nothing clears it. everyone may map it for reading, nobody else may open it.
+ */
+#define ROT_HINTS 251
+static BYTE *g_hints;
+
+static void hints_create(void)
+{
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;SY)(A;;GA;;;NS)(A;;0x4;;;WD)(A;;0x4;;;AC)",
+                                                              1, &sd, nullptr))
+        return;
+    SECURITY_ATTRIBUTES sa = {sizeof(sa), sd, FALSE};
+    HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, ROT_HINTS, L"Global\\RotHintTable");
+    LocalFree(sd);
+    if (mapping)
+        g_hints = MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, ROT_HINTS);
+}
+
+static ULONG hint_of(const MnkEqBuf *m)
+{
+    ULONG h = 0;
+    for (ULONG i = 0; i < m->cdwSize; i++)
+        h = (m->abEqData[i] ^ (3 * h)) % ROT_HINTS;
+    return h;
+}
+
 static ULONG moniker_hash(const MnkEqBuf *m)
 {
     ULONG h = 0;
@@ -121,6 +152,8 @@ long WINAPI IROT_IrotRegister_s(handle_t hRpc, PHPROCESS phProcess, unsigned sho
     e->Next = g_rot;
     g_rot = e;
     *psrkRegister = e->Key;
+    if (g_hints)
+        g_hints[hint_of(pmkeqbuf)] = 1;
     ReleaseSRWLockExclusive(&g_rot_lock);
     return hr;
 }
@@ -303,5 +336,6 @@ long WINAPI IROT_IMgotEnumRunning_s(handle_t hRpc, PHPROCESS phProcess, unsigned
 RPC_STATUS RsStartRot(void)
 {
     g_scm_id = GetCurrentProcessId();
+    hints_create();
     return RsRegisterInterface(IROT_s_ifspec);
 }
