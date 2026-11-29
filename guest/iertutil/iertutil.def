@@ -1,0 +1,6 @@
+; the exports of iertutil.dll of windows that are served, with their ordinals.
+LIBRARY iertutil.dll
+EXPORTS
+    DllCanUnloadNow @120 PRIVATE
+    DllGetActivationFactory @121 PRIVATE
+    DllGetClassObject @131 PRIVATE

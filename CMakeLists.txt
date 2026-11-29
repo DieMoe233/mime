@@ -672,7 +672,8 @@ list(APPEND MIME_EXTRA_DLLS sensapi:0x7FEBF0000000 verifier:0x7FEBE0000000 wldp:
     windows.graphics:0x7FECA0000000 windows.media.devices:0x7FEB60000000 windows.devices.enumeration:0x7FEB50000000 windows.networking.connectivity:0x7FEB40000000 cryptowinrt:0x7FEB30000000 cryptnet:0x7FEC20000000 msdmo:0x7FEC30000000 dxva2:0x7FEC40000000 gpapi:0x7FEC60000000 cryptbase:0x7FEC50000000 evr:0x7FEBD0000000
     twinapi.appcore:0x7FEBC0000000 fwpuclnt:0x7FEBB0000000 cryptsvc:0x7FEBA0000000 nlansp_c:0x7FEB90000000 dosvc:0x7FEB80000000
     qmgr:0x7FEB70000000 netprofmsvc:0x7FEB20000000 bthserv:0x7FEB10000000 devmgr:0x7FEB00000000 newdev:0x7FEAF0000000
-    ngcsvc:0x7FEAE0000000 dhcpcore:0x7FEAD0000000 dnsrslvr:0x7FEAC0000000 winbrand:0x7FEAB0000000)
+    ngcsvc:0x7FEAE0000000 dhcpcore:0x7FEAD0000000 dnsrslvr:0x7FEAC0000000 winbrand:0x7FEAB0000000
+    iertutil:0x7FEA80000000)
 
 foreach(arch IN LISTS MIME_USER_ARCHS)
     set(objects_msi ${arch}-lib-compound ${arch}-lib-cabinet ${arch}-lib-crypto:guest/lib/crypto/hash.c)
@@ -804,6 +805,12 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
     set(objects_shcore ${arch}-lib-winrt)
     set(includes_shcore guest/lib)
     foreach(runtime windows.media.devices windows.devices.enumeration windows.networking.connectivity cryptowinrt)
+        set(includes_${runtime} guest/lib)
+        set(libs_${runtime} ${MIME_LIB_${arch}}/combase.lib)
+    endforeach()
+    # the runtime classes mime writes itself, served from the libraries windows keeps them in.
+    foreach(runtime iertutil)
+        set(objects_${runtime} ${arch}-lib-winrt)
         set(includes_${runtime} guest/lib)
         set(libs_${runtime} ${MIME_LIB_${arch}}/combase.lib)
     endforeach()

@@ -86,3 +86,10 @@
 "DllPath"="C:\\Windows\\SysWOW64\\CryptoWinRT.dll"
 "Threading"=dword:00000000
 "TrustLevel"=dword:00000000
+
+; iertutil.dll, for 64 bit programs.
+[HKLM\SOFTWARE\Microsoft\WindowsRuntime\ActivatableClassId\Windows.Foundation.Uri]
+"ActivationType"=dword:00000000
+"DllPath"=expand:"%SystemRoot%\\system32\\iertutil.dll"
+"Threading"=dword:00000000
+"TrustLevel"=dword:00000000
