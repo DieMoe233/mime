@@ -909,6 +909,7 @@ ULONG ClientDpiHosting(ULONG fallback);
 ULONG ClientDpiContext(void);
 ULONG64 ClientPfn(ULONG index);
 WPARAM ClientCharFromAnsi(UINT msg, WPARAM wparam);
+LRESULT ClientCallCbtCreate(HOOKPROC proc, BOOLEAN ansi, HWND hwnd, PUCHAR data, ULONG size);
 LRESULT ClientCallWndHook(struct WND *w, HOOKPROC proc, BOOLEAN ansi, BOOLEAN after, LRESULT result, BOOLEAN other_thread,
                           UINT msg, WPARAM wparam, LPARAM lparam, ULONG kind, ULONG size);
 HMODULE ClientLoadLibrary(PCWSTR library, PCWSTR init);

@@ -112,3 +112,40 @@ BOOL NTAPI NtUserDeregisterShellHookWindow(HWND hwnd)
     UserLeave();
     return TRUE;
 }
+
+/*
+ * FlashWindowEx: the caption is drawn the other way once, or as the window really is with FLASHW_STOP, and the shell
+ * hook windows hear of a redraw as they do on windows 11. the answer is whether the caption was drawn active. no
+ * timer flashes it again, and nothing here shows a task bar button to flash.
+ */
+BOOL NTAPI NtUserFlashWindowEx(const FLASHWINFO *user_info)
+{
+    FLASHWINFO info;
+    if (!user_info || !NT_SUCCESS(MimeCopyFromUser(&info, (PVOID)user_info, sizeof(info))) || info.cbSize != sizeof(info) ||
+        (info.dwFlags & ~0xFu)) {
+        W32SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    UserEnter();
+    WND *w = WndLookup(info.hwnd);
+    BOOL was = FALSE;
+    if (!w) {
+        W32SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    } else {
+        was = (w->Flags & WNDF_ACTIVE_FRAME) != 0;
+        BOOLEAN stop = !(info.dwFlags & (FLASHW_CAPTION | FLASHW_TRAY));
+        BOOLEAN real = W32GetThread() && WndHandle(w) == W32GetThread()->Active && InputForeground == w;
+        if (stop ? was != real : (info.dwFlags & FLASHW_CAPTION) != 0) {
+            UserReference(&w->Header);
+            MsgSend(w, WM_NCACTIVATE, stop ? real : !was, 0);
+            BOOLEAN gone = w->Header.Destroyed;
+            UserDereference(&w->Header);
+            if (gone)
+                w = nullptr;
+        }
+        if (w && !stop && task_kind(w) && WndIsVisible(w))
+            post(SHELL_REDRAW, w);
+    }
+    UserLeave();
+    return was;
+}

@@ -287,6 +287,7 @@ void NtUserGetAsyncKeyState(void);
 void NtUserGetClassInfoEx(void);
 void NtUserGetClassName(void);
 void NtUserGetCPD(void);
+void NtUserFlashWindowEx(void);
 void NtGdiGetMonitorID(void);
 void NtGdiSetIcmMode(void);
 void NtUserSetGestureConfig(void);
@@ -1897,6 +1898,11 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtGdiGetMonitorID & 0xFFF] = (SERVICE){(void *)NtGdiGetMonitorID, STACK_ARGS(3), 1, 0};
 #else
 #warning "NtGdiGetMonitorID has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserFlashWindowEx
+    table[MIME_SVC_NtUserFlashWindowEx & 0xFFF] = (SERVICE){(void *)NtUserFlashWindowEx, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserFlashWindowEx has no syscall number"
 #endif
 #ifdef MIME_SVC_NtUserGetCPD
     table[MIME_SVC_NtUserGetCPD & 0xFFF] = (SERVICE){(void *)NtUserGetCPD, STACK_ARGS(3), 1, 0};

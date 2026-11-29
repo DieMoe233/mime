@@ -548,6 +548,91 @@ static LRESULT call_createstruct(WND *w, ULONG64 pwnd, UINT msg, WPARAM wparam, 
     return result;
 }
 
+/*
+ * fnHkINLPCBTCREATESTRUCT of win32kfull: the cbt hook of a window being made. the message has the desktop window as
+ * user32 sees it, the code and the window, the CREATESTRUCT with its two strings captured, the window it goes after,
+ * the hook procedure and whether it is an ansi one. the structure and the window to go after come back, as the hook
+ * may change the place and the size. data is a CBT_CREATEWNDW followed by the structure and its strings.
+ */
+LRESULT ClientCallCbtCreate(HOOKPROC proc, BOOLEAN ansi, HWND hwnd, PUCHAR data, ULONG size)
+{
+    enum { DESKTOP = 40, CODE = 48, WPARAM_AT = 56, CS = 64, NAME = CS + 56, CLASS = CS + 64, AFTER = 144, PROC = 152,
+           ANSI = 160, HEAD = 168, FI_HKINLPCBTCREATESTRUCT = 42 };
+    if (size < sizeof(CBT_CREATEWNDW) + sizeof(CREATESTRUCTW))
+        return 0;
+    CBT_CREATEWNDW *cbt = (CBT_CREATEWNDW *)data;
+    PUCHAR blob = data + sizeof(*cbt);
+    ULONG blob_size = size - sizeof(*cbt);
+    CREATESTRUCTW cs;
+    memcpy(&cs, blob, sizeof(cs));
+    ULONG_PTR name_at = (ULONG_PTR)cs.lpszName, class_at = (ULONG_PTR)cs.lpszClass;
+    PCWSTR name = name_at >= sizeof(cs) && name_at < blob_size ? (PCWSTR)(blob + name_at) : nullptr;
+    PCWSTR klass = class_at >= sizeof(cs) && class_at < blob_size ? (PCWSTR)(blob + class_at) : nullptr;
+    ULONG name_chars = name ? (ULONG)wcslen(name) : 0, class_chars = klass ? (ULONG)wcslen(klass) : 0;
+    BOOLEAN ordinal = name && name[0] == 0xFFFF;
+    ULONG name_size = !name ? 0 : ordinal ? (ansi ? 3 : 4) : string_bytes(name, name_chars, ansi);
+    ULONG class_size = klass ? string_bytes(klass, class_chars, ansi) : 0;
+    CAPTURE c;
+    if (!capture_begin(&c, HEAD, (name ? 1 : 0) + (klass ? 1 : 0), name_size + class_size))
+        return 0;
+    PUCHAR m = c.Message;
+    *(PULONG64)(m + DESKTOP) = DeskUserWindow(WndDesktop());
+    *(PULONG)(m + CODE) = HCBT_CREATEWND;
+    *(PULONG64)(m + WPARAM_AT) = (ULONG64)(ULONG_PTR)hwnd;
+    *(PULONG64)(m + CS + 0) = (ULONG64)(ULONG_PTR)cs.lpCreateParams;
+    *(PULONG64)(m + CS + 8) = (ULONG64)(ULONG_PTR)cs.hInstance;
+    *(PULONG64)(m + CS + 16) = (ULONG64)(ULONG_PTR)cs.hMenu;
+    *(PULONG64)(m + CS + 24) = (ULONG64)(ULONG_PTR)cs.hwndParent;
+    *(PLONG)(m + CS + 32) = cs.cy;
+    *(PLONG)(m + CS + 36) = cs.cx;
+    *(PLONG)(m + CS + 40) = cs.y;
+    *(PLONG)(m + CS + 44) = cs.x;
+    *(PLONG)(m + CS + 48) = cs.style;
+    *(PULONG)(m + CS + 72) = cs.dwExStyle;
+    *(PULONG64)(m + CLASS) = klass ? 0 : class_at;
+    *(PULONG64)(m + AFTER) = (ULONG64)(ULONG_PTR)cbt->hwndInsertAfter;
+    *(PULONG64)(m + PROC) = (ULONG64)(ULONG_PTR)proc;
+    *(PULONG)(m + ANSI) = ansi;
+    BOOLEAN ok = TRUE;
+    for (int i = 0; ok && i < 2; i++) {
+        PCWSTR text = i ? klass : name;
+        ULONG bytes = i ? class_size : name_size, chars = i ? class_chars : name_chars;
+        if (!text)
+            continue;
+        PUCHAR out = W32Alloc(bytes ? bytes : 1);
+        if (!out) {
+            ok = FALSE;
+        } else if (!i && ordinal) {
+            if (ansi) {
+                out[0] = 0xFF;
+                memcpy(out + 1, &name[1], 2);
+            } else {
+                memcpy(out, name, 4);
+            }
+        } else {
+            string_put(out, text, chars, ansi);
+        }
+        ok = ok && capture_put(&c, i ? CLASS : NAME, out, bytes);
+        W32Free(out);
+    }
+    LRESULT result = 0;
+    CALLBACK_RESULT r;
+    if (ok && NT_SUCCESS(call_client(nullptr, FI_HKINLPCBTCREATESTRUCT, m, c.Length, &r))) {
+        result = (LRESULT)r.Result;
+        UCHAR back[88];
+        if (r.Output && NT_SUCCESS(MimeCopyFromUser(back, (PVOID)(ULONG_PTR)r.Output, sizeof(back)))) {
+            CREATESTRUCTW *kept = (CREATESTRUCTW *)blob;
+            kept->cy = *(PLONG)(back + 32);
+            kept->cx = *(PLONG)(back + 36);
+            kept->y = *(PLONG)(back + 40);
+            kept->x = *(PLONG)(back + 44);
+            cbt->hwndInsertAfter = (HWND)(ULONG_PTR) * (PULONG64)(back + 80);
+        }
+    }
+    capture_end(&c);
+    return result;
+}
+
 /* SfnINSTRING and SfnINSTRINGNULL: a string in the charset of the window. */
 static LRESULT call_instring(WND *w, ULONG index, ULONG64 pwnd, UINT msg, WPARAM wparam, PCWSTR text, ULONG size,
                              BOOLEAN ansi, ULONG64 xparam, ULONG64 xpfn)

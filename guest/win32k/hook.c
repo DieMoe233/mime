@@ -69,8 +69,7 @@ static ULONG64 now_ms(void)
  * the hook in its high word, wparam, the procedure as the extra parameter and DispatchHook of ntdll's table of
  * client procedures as the one to call, then what the kind carries. __fnHkINDWORD takes a value after a word of
  * flags, __fnHkINLPMSG a MSG and gives it back. the low level hooks, the mouse hook and the cbt hook of an activation
- * or of a move carry their structure after the header, the mouse one after a word of flags, and a rectangle comes
- * back. the cbt hook of a window being made is not called yet.
+ * or of a move carry their structure too, the mouse one after a word of flags, and a rectangle comes back. the cbt hook of a window being made goes through ClientCallCbtCreate.
  */
 LRESULT HookInvoke(HOOK *h, int code, WPARAM wparam, LPARAM lparam, ULONG size)
 {
@@ -87,8 +86,17 @@ LRESULT HookInvoke(HOOK *h, int code, WPARAM wparam, LPARAM lparam, ULONG size)
         FI_HKINLPRECT = 48,
         PFN_DISPATCH_HOOK = 19
     };
+    if (h->Id == WH_CBT && code == HCBT_CREATEWND && size) {
+        HOOK *before = t->CurrentHook;
+        t->CurrentHook = h;
+        UserReference(&h->Header);
+        LRESULT refused = ClientCallCbtCreate(h->Proc, h->Ansi, (HWND)wparam, (PUCHAR)lparam, size);
+        UserDereference(&h->Header);
+        t->CurrentHook = before;
+        return refused;
+    }
     BOOLEAN msg = size == sizeof(MSG) && (h->Id == WH_GETMESSAGE || h->Id == WH_MSGFILTER || h->Id == WH_SYSMSGFILTER);
-    ULONG fi = msg ? FI_HKINLPMSG : FI_HKINDWORD, at = 0, bytes = 0, back = 0;
+    ULONG fi = msg ? FI_HKINLPMSG : FI_HKINDWORD, at = 0, bytes = 0, back = 0, proc_at = 16;
     if (size && !msg) {
         switch (h->Id) {
         case WH_KEYBOARD_LL:
@@ -101,10 +109,11 @@ LRESULT HookInvoke(HOOK *h, int code, WPARAM wparam, LPARAM lparam, ULONG size)
             fi = FI_HKINLPMOUSEHOOKSTRUCTEX, at = 40, bytes = 40;
             break;
         case WH_CBT:
+            /* these two carry their structure before the procedure. */
             if (code == HCBT_ACTIVATE)
-                fi = FI_HKINLPCBTACTIVATESTRUCT, at = 32, bytes = 16;
+                fi = FI_HKINLPCBTACTIVATESTRUCT, at = 16, bytes = 16, proc_at = 32;
             else if (code == HCBT_MOVESIZE)
-                fi = FI_HKINLPRECT, at = 32, bytes = back = sizeof(RECT);
+                fi = FI_HKINLPRECT, at = 16, bytes = back = sizeof(RECT), proc_at = 32;
             break;
         }
     }
@@ -119,15 +128,15 @@ LRESULT HookInvoke(HOOK *h, int code, WPARAM wparam, LPARAM lparam, ULONG size)
     UCHAR m[32 + 56] = {};
     *(PULONG)(m + 0) = (ULONG)(code & 0xFFFF) | (ULONG)(h->Id & 0xFFFF) << 16;
     *(PULONG64)(m + 8) = wparam;
-    *(PULONG64)(m + 16) = (ULONG64)(ULONG_PTR)h->Proc;
-    *(PULONG64)(m + 24) = ClientPfn((h->Ansi ? 0 : 24) + PFN_DISPATCH_HOOK);
+    *(PULONG64)(m + proc_at) = (ULONG64)(ULONG_PTR)h->Proc;
+    *(PULONG64)(m + proc_at + 8) = ClientPfn((h->Ansi ? 0 : 24) + PFN_DISPATCH_HOOK);
     ULONG length;
     if (msg) {
         memcpy(m + 32, (PVOID)lparam, sizeof(MSG));
         length = 32 + 56;
     } else if (at) {
         memcpy(m + at, (PVOID)lparam, size < bytes ? size : bytes);
-        length = at + bytes;
+        length = at < proc_at ? proc_at + 16 : at + bytes;
     } else {
         *(PULONG64)(m + 40) = lparam;
         length = 48;
