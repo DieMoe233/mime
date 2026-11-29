@@ -842,7 +842,7 @@ static BOOLEAN raster_fit(const FONT_FACE *f, const LOGFONTW *lf, RASTER_FIT *fi
     fit->SimBold = FALSE;
     if (d < 0) {
         d = -d;
-        if (d > 150) {
+        if (d > 150 && f->Weight < FW_BOLD) {
             fit->SimBold = TRUE;
             d -= 120;
         }
@@ -968,7 +968,11 @@ static FONT_FACE *mapper_default(const LOGFONTW *lf)
         key |= 0x8000;
     if (family == FF_ROMAN)
         key |= 0x4000;
-    if (charset == ANSI_CHARSET && lf->lfEscapement % 900 == 0) {
+    /*
+     * measured on windows 11: a weight of exactly 400 or 700, which a truetype face of the default family has, takes
+     * that face at every size, and any other weight or none leaves the small sizes to the bitmap faces.
+     */
+    if (charset == ANSI_CHARSET && lf->lfEscapement % 900 == 0 && lf->lfWeight != FW_NORMAL && lf->lfWeight != FW_BOLD) {
         static const USHORT bitmaps[] = {0x1000, 0x800};
         for (ULONG i = 0; i < RTL_NUMBER_OF(bitmaps); i++) {
             PCWSTR face = mapper_face(key | bitmaps[i]);
@@ -982,34 +986,45 @@ static FONT_FACE *mapper_default(const LOGFONTW *lf)
     return f && f->Raster ? raster_best(face, lf) : f;
 }
 
-/* the best face of a family for the weight and slant asked for, null when the family has none. without a name, the
- * best of the faces the process added for itself. */
+/*
+ * the best face of a family for the weight and slant asked for, null when the family has none. without a name, the
+ * best of the faces the process added for itself. measured on windows 11: the faces are those of the family name
+ * itself, so Segoe UI has its regular and its bold and no Semibold, and a typographic family only names faces when
+ * no family has the name. a face that is not bold and more than 150 lighter than asked is emboldened and counts as
+ * 120 nearer, which is why 600 takes the regular face made bold and 650 the bold one.
+ */
 static FONT_FACE *match_family(PCWSTR name, LONG weight, BOOLEAN italic)
 {
     FONT_FACE *best = nullptr;
     LONG best_score = 0x7FFFFFFF;
-    for (ULONG i = 0; i < g_face_count; i++) {
-        FONT_FACE *f = &g_faces[i];
-        if (!FontFaceVisible(f))
-            continue;
-        if (!name) {
-            if (!f->File->OwnerPid || f->File->Hidden || f->Symbol)
+    for (int typographic = 0; typographic < 2 && !best; typographic++) {
+        for (ULONG i = 0; i < g_face_count; i++) {
+            FONT_FACE *f = &g_faces[i];
+            if (!FontFaceVisible(f))
                 continue;
-        } else if (_wcsicmp(f->Family, name) && _wcsicmp(f->TypoFamily, name) && _wcsicmp(f->FullName, name)) {
-            continue;
+            if (!name) {
+                if (!f->File->OwnerPid || f->File->Hidden || f->Symbol)
+                    continue;
+            } else if (typographic ? _wcsicmp(f->TypoFamily, name) != 0
+                                   : _wcsicmp(f->Family, name) && _wcsicmp(f->FullName, name)) {
+                continue;
+            }
+            LONG score = f->Weight - weight;
+            if (score < 0) {
+                score = -score;
+                if (score > 150 && f->Weight < FW_BOLD)
+                    score -= 120;
+            }
+            if (!!f->Italic != italic)
+                score += 1000;
+            /* of two faces as far, the first by its full name, the order windows has loaded them in. */
+            if (score < best_score || (score == best_score && best && _wcsicmp(f->FullName, best->FullName) < 0)) {
+                best_score = score;
+                best = f;
+            }
         }
-        LONG score = (f->Weight > weight ? f->Weight - weight : weight - f->Weight);
-        /* prefer lighter faces for weights below normal, like gdi. */
-        if (weight <= FW_NORMAL && f->Weight > weight)
-            score += 50;
-        if (!!f->Italic != italic)
-            score += 1000;
-        if (name && !_wcsicmp(f->Family, name))
-            score -= 1; /* an exact family beats a typographic family. */
-        if (score < best_score) {
-            best_score = score;
-            best = f;
-        }
+        if (!name)
+            break;
     }
     return best;
 }
@@ -1032,6 +1047,11 @@ FONT_FACE *FontMatchFace(const LOGFONTW *lf)
     LONG weight = lf->lfWeight ? lf->lfWeight : FW_NORMAL;
     BOOLEAN italic = lf->lfItalic != 0;
     PCWSTR name = lf->lfFaceName[0] ? substitute_in(lf->lfFaceName, lf->lfCharSet) : nullptr;
+    BOOLEAN substituted = name && name != lf->lfFaceName;
+    /* measured on windows 11: System asked with a fixed pitch is Fixedsys. */
+    if (name && (lf->lfPitchAndFamily & 3) == FIXED_PITCH && !_wcsicmp(name, L"System") &&
+        match_family(L"Fixedsys", weight, italic))
+        name = L"Fixedsys";
     FONT_FACE *best = name ? match_family(name, weight, italic) : nullptr;
     /*
      * measured on windows 11: a symbol face asked with a charset that is neither its own nor the default is no match,
@@ -1041,7 +1061,7 @@ FONT_FACE *FontMatchFace(const LOGFONTW *lf)
         _wcsicmp(best->Family, L"Symbol"))
         best = nullptr;
     /* and the symbol charset asked of a name that is no symbol face gives Symbol for a roman family, else Wingdings. */
-    if (lf->lfCharSet == SYMBOL_CHARSET && (!best || !best->Symbol) && (!name || name == lf->lfFaceName)) {
+    if (lf->lfCharSet == SYMBOL_CHARSET && (!best || !best->Symbol) && !substituted) {
         FONT_FACE *symbol = match_family((lf->lfPitchAndFamily & 0xF0) == FF_ROMAN ? L"Symbol" : L"Wingdings", weight, italic);
         if (symbol && symbol->Symbol)
             return symbol;
@@ -1265,7 +1285,13 @@ static void compute_metrics(FONT_INSTANCE *fi, const LOGFONTW *lf)
         tm->tmAveCharWidth = FontFixMul(fi->Scale16, m->avg_char_width);
         tm->tmMaxCharWidth = FontFixMul(fi->Scale16, m->x_max - m->x_min);
     }
-    tm->tmWeight = fi->Weight;
+    /* a face made bold is a pixel wider. */
+    if (fi->SimBold) {
+        tm->tmAveCharWidth++;
+        tm->tmMaxCharWidth++;
+    }
+    /* the weight of the face, or bold when it is made bold. */
+    tm->tmWeight = fi->SimBold ? FW_BOLD : face->Weight;
     tm->tmOverhang = 0;
     tm->tmDigitizedAspectX = 96;
     tm->tmDigitizedAspectY = 96;
@@ -1483,7 +1509,7 @@ static FONT_INSTANCE *realize_face(FONT_FACE *face, const LOGFONTW *lf, UINT dpi
     if (em > 2048)
         em = 2048;
     LONG weight = lf->lfWeight ? lf->lfWeight : FW_NORMAL;
-    BOOLEAN sim_bold = weight >= FW_SEMIBOLD && face->Weight < FW_SEMIBOLD;
+    BOOLEAN sim_bold = weight - face->Weight > 150 && face->Weight < FW_BOLD;
     BOOLEAN sim_italic = lf->lfItalic && !face->Italic;
     UCHAR smooth = smooth_of(lf);
     /*
@@ -1605,6 +1631,19 @@ static ULONG link_entry(FONT_INSTANCE *fi, ULONG codepoint)
         if (b < fnt->FirstChar || b > fnt->LastChar)
             b = fnt->FirstChar + fnt->DefaultChar;
         return (ULONG)b + 1;
+    }
+    if (fi->Face->Symbol && codepoint <= 0xFFFF) {
+        /*
+         * measured on windows 11: a symbol face is read through code page 1252. a character is the glyph of f000 plus
+         * its byte there, so the bullet at 2022 is the glyph of f095 and the unmapped 80 to 9f have none.
+         */
+        ULONG at = codepoint;
+        int byte = FntFromUnicode(1252, (WCHAR)codepoint);
+        if (codepoint >= 0x80 && codepoint <= 0x9F)
+            at = 0;
+        else if (codepoint > 0xFF && byte >= 0x80 && byte <= 0x9F)
+            at = 0xF000u | (ULONG)byte;
+        return (ULONG)(at ? mime_ttf_glyph_index(&fi->Face->Ttf, at) : 0) + 1;
     }
     USHORT index = mime_ttf_glyph_index(&fi->Face->Ttf, codepoint);
     if (index || fi->Face->Symbol || codepoint < 0x20 || (codepoint >= 0xD800 && codepoint < 0xE000))

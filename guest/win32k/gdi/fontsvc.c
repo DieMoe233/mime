@@ -365,6 +365,16 @@ DWORD NTAPI NtGdiGetGlyphIndicesW(HDC hdc, LPCWSTR user_text, int count, LPWORD 
                 USHORT g = FontGlyphIndex(fi, text[i]);
                 /* a raster face has no glyph 0: a character out of its code page is the one missing. */
                 BOOLEAN missing = fi->Face->Raster ? !raster_has(fi->Face, text[i]) : !g;
+                /*
+                 * measured on windows 11: a symbol face has every character of code page 1252 but the unmapped ones
+                 * from 80 to 9f, and f020 to f0ff, whether it has a glyph for it or not.
+                 */
+                if (!fi->Face->Raster && fi->Face->Symbol) {
+                    WCHAR c = text[i];
+                    int byte = FntFromUnicode(1252, c);
+                    missing = !(c < 0x80 || (c >= 0xA0 && c <= 0xFF) || (c >= 0xF020 && c <= 0xF0FF) ||
+                                (c > 0xFF && byte >= 0x80 && byte <= 0x9F));
+                }
                 indices[i] = missing && (flags & GGI_MARK_NONEXISTING_GLYPHS) ? 0xFFFF : g;
             }
             result = (DWORD)count;
