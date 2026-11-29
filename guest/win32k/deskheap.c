@@ -119,6 +119,7 @@
 #define STATE_HASCREATESTRUCTNAME 0x00020000u
 #define STATE_SERVER_PROC 0x00040000u
 #define STATE_ANSI_PROC 0x00080000u
+#define STATE_ANSICREATOR 0x20000000u
 #define STATE_MAXIMIZESTOFULLSCREEN 0x40000000u
 #define STATE2_COMMON 0x80000700u
 #define STATE2_CHILD 0x00000010u
@@ -446,6 +447,8 @@ static void write_window(WND *w)
     *(PULONG64)(image + WND_SELF) = self;
     /* a window of no procedure of user mode runs the one of its class in the kernel. */
     ULONG state = desktop || !w->Proc ? STATE_SERVER_PROC : (w->Ansi ? STATE_ANSI_PROC : 0);
+    if (w->AnsiCreator)
+        state |= STATE_ANSICREATOR;
     if (!desktop) {
         if ((w->Style & WS_CAPTION) == WS_CAPTION)
             state |= STATE_HASCAPTION;

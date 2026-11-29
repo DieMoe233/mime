@@ -2981,6 +2981,7 @@ static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR ver
         WndExtraChanged(w, 0, w->ExtraSize);
     }
     *WndEdit(w, Ansi) = cls->Ansi;
+    *WndEdit(w, AnsiCreator) = ansi_creator;
     /*
      * measured on windows 11: a control of user32 made by CreateWindowExA is an ansi window, IsWindowUnicode says no,
      * as it gets the ansi one of the two procedures its class has in ntdll.

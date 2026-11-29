@@ -1072,6 +1072,7 @@ typedef struct WND {
     ULONG FullscreenRestoreFlags;
     const WNDPROC Proc;
     const BOOLEAN Ansi;
+    const BOOLEAN AnsiCreator; /* made by CreateWindowExA, WNDS_ANSICREATOR. */
     const HINSTANCE Instance;
     const UINT_PTR Id; /* control id or menu. */
     const LONG_PTR UserData;
