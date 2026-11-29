@@ -1368,6 +1368,8 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
         *WndEdit(w, Style) |= WS_VISIBLE;
     else if (pos.flags & SWP_HIDEWINDOW)
         *WndEdit(w, Style) &= ~WS_VISIBLE;
+    if (pos.flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))
+        PropSetRedraw(w, FALSE);
     BOOLEAN visible = WndIsVisible(w);
     if (visible != was_visible)
         ShellWindowShown(w, visible);

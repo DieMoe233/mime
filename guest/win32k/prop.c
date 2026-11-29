@@ -68,6 +68,31 @@ static void prop_changed(WND *w, ATOM atom)
     }
 }
 
+/* SetRedrawProp of win32kfull: the property a window gets when it is shown or hidden, 0 unless WM_SETREDRAW turned
+ * the drawing off. user32 and shell32 see it, as EnumPropsEx lists it. */
+void PropSetRedraw(WND *w, BOOLEAN off)
+{
+    ATOM atom = MimeAddGlobalAtom(L"SysSetRedraw");
+    WND_PROP *p = atom ? find_prop(w, atom) : nullptr;
+    if (!p && atom && w->PropCount == w->PropCapacity) {
+        ULONG cap = w->PropCapacity ? w->PropCapacity * 2 : 4;
+        WND_PROP *props = W32Alloc(cap * sizeof(WND_PROP));
+        if (!props)
+            return;
+        if (w->PropCount)
+            memcpy(props, w->Props, w->PropCount * sizeof(WND_PROP));
+        W32Free(w->Props);
+        w->Props = props;
+        w->PropCapacity = cap;
+    }
+    if (!p && atom) {
+        p = &w->Props[w->PropCount++];
+        p->Atom = atom;
+    }
+    if (p)
+        p->Data = (HANDLE)(ULONG_PTR)off;
+}
+
 BOOL NTAPI NtUserSetProp(HWND hwnd, ATOM atom, HANDLE data)
 {
     UserEnter();

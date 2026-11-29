@@ -1544,6 +1544,7 @@ BOOLEAN LayerHitTest(WND *w, POINT pt); /* FALSE when the window shape or a clea
 void MenuFreeProcess(W32PROCESS *p);
 void PropFreeWindow(WND *w);
 ATOM PropAtom(PCWSTR name); /* the atom of a property set by name from user mode, 0 when unused. */
+void PropSetRedraw(WND *w, BOOLEAN off);
 HANDLE PropGetData(WND *w, ATOM atom);
 void MenuWindowDestroyed(WND *w);
 BOOLEAN MenuCommandEnabled(WND *w, UINT command);
