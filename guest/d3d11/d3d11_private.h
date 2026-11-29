@@ -349,8 +349,8 @@ struct D3dResource {
         UINT *sub_offset;
         UINT *sub_row_pitch;
         UINT *sub_slice_pitch;
-        /* a dynamic texture's mapped bytes still need copying to the image. */
-        BOOL dirty;
+        /* the levels of a dynamic texture that are mapped, whose bytes still need copying to the image. */
+        UINT dirty;
     } tex;
     union {
         D3D11_BUFFER_DESC buffer;

@@ -110,7 +110,7 @@ HRESULT D3dCtxMap(D3dContext *c, ID3D11Resource *resource, UINT sub, D3D11_MAP t
     if (FAILED(hr = wait_idle(c, r, flags)))
         return hr;
     if (r->usage == D3D11_USAGE_DYNAMIC)
-        r->tex.dirty = TRUE;
+        r->tex.dirty++;
     if (mapped) {
         mapped->pData = r->tex.staging.mapped + r->tex.sub_offset[sub];
         mapped->RowPitch = r->tex.sub_row_pitch[sub];
@@ -149,7 +149,8 @@ void D3dCtxUnmap(D3dContext *c, ID3D11Resource *resource, UINT sub)
     D3dImageCopyRegions(r, sub, base, regions, &count);
     device->vk.vkCmdCopyBufferToImage(cmd, source, r->tex.image, VK_IMAGE_LAYOUT_GENERAL, count, regions);
     c->pending_barrier = TRUE;
-    r->tex.dirty = FALSE;
+    if (c->type != D3D11_DEVICE_CONTEXT_DEFERRED)
+        r->tex.dirty--;
     D3dContextUse(c, r);
 }
 
