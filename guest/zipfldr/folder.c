@@ -728,6 +728,12 @@ static HRESULT STDMETHODCALLTYPE folder_get_display_name_of(IShellFolder2 *This,
     if (!id_valid(pidl))
         return E_INVALIDARG;
     LPCWSTR own = id_name(pidl);
+    SHFILEINFOW shown = {};
+    /* a file shows the name it has in a directory, with no extension for a known type. measured on windows 11. */
+    BOOL plain = !(flags & SHGDN_FORPARSING) && !id_folder(pidl) && wcslen(own) < MAX_PATH;
+    if (plain && SHGetFileInfoW(own, FILE_ATTRIBUTE_NORMAL, &shown, sizeof(shown),
+                                SHGFI_DISPLAYNAME | SHGFI_USEFILEATTRIBUTES) && shown.szDisplayName[0])
+        own = shown.szDisplayName;
     SIZE_T own_length = wcslen(own), full = 0;
     BOOL path = (flags & SHGDN_FORPARSING) && !(flags & SHGDN_INFOLDER);
     if (path)

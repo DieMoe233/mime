@@ -8,6 +8,7 @@
 #define MIME_ZIPFLDR_PRIVATE_H
 
 #include <mime/win32/shlfolder.h>
+#include <mime/win32/shellapi.h>
 #include <rtl.h>
 
 #ifndef ERROR_FILE_CORRUPT
