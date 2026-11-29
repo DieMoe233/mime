@@ -673,7 +673,7 @@ list(APPEND MIME_EXTRA_DLLS sensapi:0x7FEBF0000000 verifier:0x7FEBE0000000 wldp:
     twinapi.appcore:0x7FEBC0000000 fwpuclnt:0x7FEBB0000000 cryptsvc:0x7FEBA0000000 nlansp_c:0x7FEB90000000 dosvc:0x7FEB80000000
     qmgr:0x7FEB70000000 netprofmsvc:0x7FEB20000000 bthserv:0x7FEB10000000 devmgr:0x7FEB00000000 newdev:0x7FEAF0000000
     ngcsvc:0x7FEAE0000000 dhcpcore:0x7FEAD0000000 dnsrslvr:0x7FEAC0000000 winbrand:0x7FEAB0000000
-    iertutil:0x7FEA80000000 windows.web:0x7FEAA0000000 windows.web.http:0x7FEA90000000)
+    iertutil:0x7FEA80000000 windows.web:0x7FEAA0000000 windows.web.http:0x7FEA90000000 certenroll:0x7FEA70000000)
 list(APPEND MIME_EXTRA_DLLS vaultcli:0x7FEA50000000)
 
 foreach(arch IN LISTS MIME_USER_ARCHS)
@@ -819,7 +819,11 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
     list(APPEND libs_windows.web ${MIME_LIB_${arch}}/ucrtbase.lib)
     # the settings, features and policy keys of the browser that wininet reads through iertutil are in the registry.
     list(APPEND libs_iertutil ${MIME_LIB_${arch}}/advapi32.lib)
-    list(APPEND libs_windows.web.http ${MIME_LIB_${arch}}/wininet.lib)
+    list(APPEND libs_windows.web.http ${MIME_LIB_${arch}}/wininet.lib ${MIME_LIB_${arch}}/crypt32.lib)
+    # the Certificate class of certenroll reads its certificates through crypt32, as windows' does.
+    set(objects_certenroll ${arch}-lib-winrt)
+    set(includes_certenroll guest/lib)
+    set(libs_certenroll ${MIME_LIB_${arch}}/combase.lib ${MIME_LIB_${arch}}/crypt32.lib)
     set(objects_vaultcli ${arch}-lib-winrt)
     set(includes_vaultcli guest/lib)
     set(libs_vaultcli ${MIME_LIB_${arch}}/combase.lib ${MIME_LIB_${arch}}/advapi32.lib)
@@ -917,6 +921,8 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
             set(file Windows.Web.dll)
         elseif(name STREQUAL "windows.web.http")
             set(file Windows.Web.Http.dll)
+        elseif(name STREQUAL "certenroll")
+            set(file CertEnroll.dll)
         endif()
         mime_glob(sources guest/${name}/*.c guest/${name}/*.cpp guest/${name}/${arch}/*.S)
         # the classes are those mime's combase had, each compiled into the library windows keeps it in.
@@ -1406,11 +1412,12 @@ foreach(runtime windows.media.devices windows.devices.enumeration windows.networ
 endforeach()
 # the runtime classes mime writes itself, for 32-bit programs as for the others.
 set(web_imports ntdll kernel32 user32 gdi32 win32u combase ucrtbase)
-set(web_http_imports ntdll kernel32 user32 gdi32 win32u combase wininet)
+set(web_http_imports ntdll kernel32 user32 gdi32 win32u combase wininet crypt32)
+set(certenroll_imports ntdll kernel32 user32 gdi32 win32u combase crypt32)
 set(iertutil_imports ntdll kernel32 user32 gdi32 win32u combase advapi32)
 list(APPEND MIME_X86_DLLS iertutil:0x1A000000:iertutil_imports windows.web:0x1A400000:web_imports
-    windows.web.http:0x1A800000:web_http_imports)
-foreach(runtime iertutil windows.web windows.web.http)
+    windows.web.http:0x1A800000:web_http_imports certenroll:0x1AC00000:certenroll_imports)
+foreach(runtime iertutil windows.web windows.web.http certenroll)
     set(objects_${runtime} x86-lib-winrt)
     set(includes_${runtime} guest/lib)
 endforeach()
@@ -1529,6 +1536,8 @@ foreach(entry IN LISTS MIME_X86_DLLS)
         set(file Windows.Web.dll)
     elseif(name STREQUAL "windows.web.http")
         set(file Windows.Web.Http.dll)
+    elseif(name STREQUAL "certenroll")
+        set(file CertEnroll.dll)
     endif()
     if(name STREQUAL "advapi32" AND cryptsp_x86_genuine)
         list(FILTER sources EXCLUDE REGEX "/advapi32/crypt\\.c$")
