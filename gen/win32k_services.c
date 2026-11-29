@@ -488,6 +488,8 @@ void NtUserGetKeyboardLayoutName(void);
 void NtUserGetKeyboardType(void);
 void NtUserGetPointerDevices(void);
 void NtUserLoadKeyboardLayoutEx(void);
+void NtUserSetImeHotKey(void);
+void NtUserGetImeHotKey(void);
 void NtUserUnloadKeyboardLayout(void);
 void NtUserGetWindowDisplayAffinity(void);
 void NtUserPostQuitMessage(void);
@@ -2832,6 +2834,16 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtUserUnloadKeyboardLayout & 0xFFF] = (SERVICE){(void *)NtUserUnloadKeyboardLayout, STACK_ARGS(1), 1, 0};
 #else
 #warning "NtUserUnloadKeyboardLayout has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserSetImeHotKey
+    table[MIME_SVC_NtUserSetImeHotKey & 0xFFF] = (SERVICE){(void *)NtUserSetImeHotKey, STACK_ARGS(5), 1, 0};
+#else
+#warning "NtUserSetImeHotKey has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserGetImeHotKey
+    table[MIME_SVC_NtUserGetImeHotKey & 0xFFF] = (SERVICE){(void *)NtUserGetImeHotKey, STACK_ARGS(4), 1, 0};
+#else
+#warning "NtUserGetImeHotKey has no syscall number"
 #endif
     table[MIME_SVC_NtUserGetPointerDevices & 0xFFF] = (SERVICE){(void *)NtUserGetPointerDevices, STACK_ARGS(2), 1, 0};
 #else

@@ -984,3 +984,152 @@ int LayoutToUnicode(const LAYOUT_TABLES *tables, UINT vk, const UCHAR *state, WC
     }
     return 1;
 }
+
+/* ------------------------------------------------------------------ the hot keys of input methods */
+
+#define ISHK_REMOVE 1
+#define ISHK_ADD 2
+#define ISHK_CLEAR 3
+
+#define MOD_IGNORE_ALL_MODIFIER 0x0400
+#define MOD_SIDES 0xC000
+
+typedef struct IME_HOT_KEY {
+    struct IME_HOT_KEY *Next;
+    ULONG Id;
+    UINT Vk;
+    UINT Modifiers;
+    HKL Layout;
+} IME_HOT_KEY;
+
+static IME_HOT_KEY *g_hot_keys;
+
+/* the language the hot keys of an identifier belong to: 0x10 to 0x8F are four ranges of 0x20, one per language. */
+static USHORT hot_key_language(ULONG id)
+{
+    static const USHORT languages[9] = {0, 0x0804, 0x0804, 0x0411, 0x0411, 0x0412, 0x0412, 0x0404, 0x0404};
+    return id - 0x10 <= 0x7F ? languages[id >> 4] : 0;
+}
+
+static IME_HOT_KEY *hot_key_by_id(ULONG id)
+{
+    for (IME_HOT_KEY *key = g_hot_keys; key; key = key->Next)
+        if (key->Id == id)
+            return key;
+    return nullptr;
+}
+
+/* a hot key of the same key and modifiers that the language would clash with, as FindImeHotKeyByKeyWithLang. */
+static IME_HOT_KEY *hot_key_by_key(UINT modifiers, UINT sides, UINT vk, USHORT language)
+{
+    for (IME_HOT_KEY *key = g_hot_keys; key; key = key->Next) {
+        if (key->Vk != vk)
+            continue;
+        BOOLEAN any = (key->Modifiers & MOD_IGNORE_ALL_MODIFIER) != 0;
+        if (!any && (key->Modifiers & 0xF) != modifiers)
+            continue;
+        if ((key->Modifiers & MOD_SIDES) != sides && !(sides & key->Modifiers & MOD_SIDES) && !any)
+            continue;
+        USHORT other = hot_key_language(key->Id);
+        if (other == language || !other)
+            return key;
+    }
+    return nullptr;
+}
+
+/*
+ * ImmSetHotKey and the hot keys user32 sets when a layout loads, as SetImeHotKey of win32kfull 26300 keeps them: a
+ * list in the order they were added, one hot key per identifier, and a key no two of one language share.
+ */
+BOOL NTAPI NtUserSetImeHotKey(ULONG id, UINT modifiers, UINT vk, HKL layout, ULONG action)
+{
+    BOOL result = FALSE;
+    ULONG error = 0;
+    UserEnter();
+    switch (action) {
+    case ISHK_REMOVE: {
+        IME_HOT_KEY **link = &g_hot_keys;
+        while (*link && (*link)->Id != id)
+            link = &(*link)->Next;
+        if (!*link) {
+            error = ERROR_INVALID_PARAMETER;
+            break;
+        }
+        IME_HOT_KEY *key = *link;
+        *link = key->Next;
+        W32Free(key);
+        result = TRUE;
+        break;
+    }
+    case ISHK_ADD: {
+        if ((USHORT)vk == VK_PACKET)
+            break;
+        IME_HOT_KEY *key = hot_key_by_key(modifiers & 0xF, modifiers & MOD_SIDES, vk, hot_key_language(id));
+        if (key && key->Id != id) {
+            error = ERROR_HOTKEY_ALREADY_REGISTERED;
+            break;
+        }
+        if (!key)
+            key = hot_key_by_id(id);
+        if (!key) {
+            key = W32Alloc(sizeof(*key));
+            if (!key) {
+                error = ERROR_OUTOFMEMORY;
+                break;
+            }
+            key->Id = id;
+            IME_HOT_KEY **link = &g_hot_keys;
+            while (*link)
+                link = &(*link)->Next;
+            *link = key;
+        }
+        key->Modifiers = modifiers;
+        key->Vk = vk;
+        key->Layout = layout;
+        result = TRUE;
+        break;
+    }
+    case ISHK_CLEAR:
+        while (g_hot_keys) {
+            IME_HOT_KEY *key = g_hot_keys;
+            g_hot_keys = key->Next;
+            W32Free(key);
+        }
+        result = TRUE;
+        break;
+    }
+    UserLeave();
+    if (error)
+        W32SetLastError(error);
+    return result;
+}
+
+BOOL NTAPI NtUserGetImeHotKey(ULONG id, UINT *user_modifiers, UINT *user_vk, HKL *user_layout)
+{
+    UINT modifiers = 0, vk = 0;
+    HKL layout = nullptr;
+    ULONG error = 0;
+    UserEnter();
+    IME_HOT_KEY *key = hot_key_by_id(id);
+    if (!key) {
+        error = ERROR_HOTKEY_NOT_REGISTERED;
+    } else if (!user_layout && key->Layout) {
+        error = ERROR_INVALID_PARAMETER;
+    } else {
+        modifiers = key->Modifiers;
+        vk = key->Vk;
+        layout = key->Layout;
+    }
+    UserLeave();
+    if (error) {
+        W32SetLastError(error);
+        return FALSE;
+    }
+    if (!NT_SUCCESS(MimeCopyToUser(user_modifiers, &modifiers, sizeof(modifiers))) ||
+        !NT_SUCCESS(MimeCopyToUser(user_vk, &vk, sizeof(vk))) ||
+        (user_layout && !NT_SUCCESS(MimeCopyToUser(user_layout, &layout, sizeof(layout))))) {
+        W32SetLastError(ERROR_NOACCESS);
+        return FALSE;
+    }
+    return TRUE;
+}
