@@ -15,6 +15,7 @@ typedef struct BudgetDevice {
     PFN_vkGetImageMemoryRequirements image_requirements;
     PFN_vkGetBufferMemoryRequirements buffer_requirements;
     bool budgets; /* the device reports VK_EXT_memory_budget. */
+    bool pageable; /* its video memory is memory of the host the kernel may swap out. */
     /* the types every image and buffer takes, in system memory and video memory without host access, or -1. */
     int32_t spill, promote;
 } BudgetDevice;
@@ -51,6 +52,22 @@ static bool has_budget_extension(VkPhysicalDevice physical)
     return found;
 }
 
+/*
+ * the video memory of an intel gpu that shares the host's memory is shmem of the kernel's i915 or xe driver, which
+ * swaps out what the gpu does not use when the host needs memory, so it fills the swap past the host's memory. memory
+ * imported from a file is pinned by the same drivers and never written out.
+ */
+static bool pageable_memory(MvkConnection *c)
+{
+    if (!c->fn.vkGetPhysicalDeviceProperties2)
+        return false;
+    VkPhysicalDeviceDriverProperties driver = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+    VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &driver};
+    c->fn.vkGetPhysicalDeviceProperties2(c->physical_device, &props);
+    return props.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU &&
+           driver.driverID == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA;
+}
+
 /* under g_lock. */
 static BudgetDevice *find_device(VkDevice device)
 {
@@ -60,8 +77,12 @@ static BudgetDevice *find_device(VkDevice device)
     return nullptr;
 }
 
-/* what the driver says the process may still take from each heap, the margin left out. */
-static bool read_room(VkPhysicalDevice physical, const VkPhysicalDeviceMemoryProperties *memory,
+/*
+ * what the driver says the process may still take from each heap, the margin left out. the driver's budget is what the
+ * host has free, and a pageable heap may also take the swap, as WDDM pages video memory out to the page file: the
+ * program goes on, slower, where windows would not fail it.
+ */
+static bool read_room(VkPhysicalDevice physical, const VkPhysicalDeviceMemoryProperties *memory, bool pageable,
                       VkDeviceSize room[VK_MAX_MEMORY_HEAPS])
 {
     VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
@@ -73,6 +94,11 @@ static bool read_room(VkPhysicalDevice physical, const VkPhysicalDeviceMemoryPro
         VkDeviceSize size = memory->memoryHeaps[i].size, limit = budget.heapBudget[i] ? budget.heapBudget[i] : size;
         limit = limit > margin_of(size) ? limit - margin_of(size) : 0;
         room[i] = limit > budget.heapUsage[i] ? limit - budget.heapUsage[i] : 0;
+        if (pageable && (memory->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)) {
+            /* the heap is this process's alone, the desktop's share is kept by the host's room. */
+            VkDeviceSize cap = size > budget.heapUsage[i] ? size - budget.heapUsage[i] : 0;
+            room[i] = MIME_MAX(room[i], MIME_MIN(cap, mime_memory_pageable_room()));
+        }
     }
     return true;
 }
@@ -91,7 +117,7 @@ static bool reserve(const BudgetDevice *d, uint32_t heap, VkDeviceSize size)
 {
     VkDeviceSize room[VK_MAX_MEMORY_HEAPS];
     bool fits;
-    if (d->budgets && read_room(d->physical, &d->memory, room))
+    if (d->budgets && read_room(d->physical, &d->memory, d->pageable, room))
         fits = g_pending[heap] + size <= room[heap];
     else
         fits = size <= d->memory.memoryHeaps[heap].size - MIME_MIN(margin_of(d->memory.memoryHeaps[heap].size),
@@ -360,6 +386,7 @@ void mvk_budget_hook(MvkConnection *c)
                       c->fn.vkGetBufferMemoryRequirements};
     c->fn.vkGetPhysicalDeviceMemoryProperties(c->physical_device, &d.memory);
     d.budgets = has_budget_extension(c->physical_device);
+    d.pageable = pageable_memory(c);
     place_types(c, &d.memory, &d.spill, &d.promote);
     pthread_mutex_lock(&g_lock);
     BudgetDevice *slot = find_device(c->device);

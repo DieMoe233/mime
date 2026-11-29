@@ -764,6 +764,11 @@ int mime_vmm_main(const MimePaths *paths, int lock_fd)
             mime_info("cannot raise the machine's oom score");
         close(oom);
     }
+    /*
+     * the intel driver fails a process past three quarters of the host's memory, while windows pages a program's video
+     * memory out to its page file. the vulkan budget holds the machine to what the host can take.
+     */
+    setenv("ANV_SYS_MEM_LIMIT", "100", 0);
 #endif
 
     if (!mime_paths_ensure(paths) || !listen_socket(paths))
