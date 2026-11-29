@@ -509,6 +509,7 @@ typedef struct SERVER {
     WCHAR Service[256], Parameters[512];
     WCHAR Command[1024];
     BOOL Surrogate;
+    BOOL Interactive;
     GUID AppId;
 } SERVER;
 
@@ -548,30 +549,35 @@ static BOOL server_in_view(const WCHAR *clsid, BOOL wow, HKEY user, SERVER *s)
         if (read_text(k, nullptr, L"AppID", appid, RTL_NUMBER_OF(appid))) {
             WCHAR a[128];
             _snwprintf(a, RTL_NUMBER_OF(a), L"Software\\Classes\\AppID\\%ls", appid);
+            /* RunAs "Interactive User" runs the server as the user of the console session, not as the caller. */
+            WCHAR run_as[64];
+            s->Interactive = read_text(HKEY_LOCAL_MACHINE, a, L"RunAs", run_as, RTL_NUMBER_OF(run_as)) &&
+                             !_wcsicmp(run_as, L"Interactive User");
             found = read_text(HKEY_LOCAL_MACHINE, a, L"LocalService", s->Service, RTL_NUMBER_OF(s->Service));
             if (found)
                 read_text(HKEY_LOCAL_MACHINE, a, L"ServiceParameters", s->Parameters, RTL_NUMBER_OF(s->Parameters));
             /*
              * a class of a library with DllSurrogate in its AppID runs in a surrogate: dllhost of the view of the class
-             * when the value is empty, told the AppID by /Processid, else the program it names.
+             * when the value is empty, told the AppID by /Processid, else the program it names, told the class and
+             * -Embedding.
              */
             DWORD bytes = 0;
             if (!found && !RegGetValueW(HKEY_LOCAL_MACHINE, a, L"DllSurrogate", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, nullptr,
                                         nullptr, &bytes) &&
                 !RegGetValueW(k, L"InprocServer32", nullptr, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, nullptr, nullptr, nullptr)) {
-                WCHAR custom[MAX_PATH] = {0};
+                WCHAR bare[40] = {0}, id[40], custom[MAX_PATH] = {0};
+                lstrcpynW(bare, appid[0] == L'{' ? appid + 1 : appid, 37);
+                s->Surrogate = UuidFromStringW((RPC_WSTR)bare, &s->AppId) == RPC_S_OK;
+                clsid_text(&s->AppId, id, RTL_NUMBER_OF(id));
                 if (read_text(HKEY_LOCAL_MACHINE, a, L"DllSurrogate", custom, RTL_NUMBER_OF(custom)))
-                    _snwprintf(s->Command, RTL_NUMBER_OF(s->Command), L"%ls /Processid:%ls", custom, appid);
+                    _snwprintf(s->Command, RTL_NUMBER_OF(s->Command), L"%ls %ls -Embedding", custom, clsid);
                 else
-                    _snwprintf(s->Command, RTL_NUMBER_OF(s->Command), L"%%SystemRoot%%\\%ls\\dllhost.exe /Processid:%ls",
-                               wow ? L"SysWOW64" : L"System32", appid);
+                    _snwprintf(s->Command, RTL_NUMBER_OF(s->Command), L"%%SystemRoot%%\\%ls\\DllHost.exe /Processid:%ls",
+                               wow ? L"SysWOW64" : L"system32", id);
                 s->Command[RTL_NUMBER_OF(s->Command) - 1] = 0;
                 WCHAR expanded[RTL_NUMBER_OF(s->Command)];
                 if (ExpandEnvironmentStringsW(s->Command, expanded, RTL_NUMBER_OF(expanded)))
                     lstrcpynW(s->Command, expanded, RTL_NUMBER_OF(s->Command));
-                WCHAR bare[40] = {0};
-                lstrcpynW(bare, appid[0] == L'{' ? appid + 1 : appid, 37);
-                s->Surrogate = UuidFromStringW((RPC_WSTR)bare, &s->AppId) == RPC_S_OK;
                 found = s->Surrogate;
             }
         }
@@ -722,13 +728,18 @@ static long activate(handle_t binding, ORPCTHAT *orpcthat, LOCALTHAT *localthat,
     RS_CLASS running;
     if (!RsScmFindClass(&clsid, &running)) {
         SERVER server;
+        /* combase gives the asked width in the activation flags, ACTVFLAGS_ACTIVATE_32_BIT_SERVER and _64_ of [MS-DCOM]. */
+        if (flags & 0x4)
+            clsctx |= CLSCTX_ACTIVATE_32_BIT_SERVER_;
+        if (flags & 0x8)
+            clsctx |= CLSCTX_ACTIVATE_64_BIT_SERVER_;
         if (!(clsctx & CLSCTX_LOCAL_SERVER_) || !find_server(binding, &clsid, clsctx, pid, &server))
             return REGDB_E_CLASSNOTREG;
         /* the surrogate of the AppID that runs already takes the class, the activator of its process loads it. */
         if (!server.Surrogate || !find_surrogate(&server.AppId, &running)) {
             HANDLE process = nullptr;
-            HRESULT hr = RsLaunch(pid, server.Service[0] ? server.Service : nullptr, server.Parameters,
-                                  server.Service[0] ? nullptr : server.Command, &process);
+            HRESULT hr = RsLaunch(server.Interactive ? 0 : pid, server.Service[0] ? server.Service : nullptr,
+                                  server.Parameters, server.Service[0] ? nullptr : server.Command, &process);
             if (FAILED(hr))
                 return hr;
             BOOL registered = server.Surrogate ? wait_surrogate(&server.AppId, process, &running)

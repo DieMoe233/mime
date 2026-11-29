@@ -56,14 +56,24 @@ static HRESULT start_service(const WCHAR *name, const WCHAR *parameters, DWORD *
     return S_OK;
 }
 
-/* a program serving a class runs as the process that activates it, in its session, with the command rpcss gives. */
+/*
+ * a program serving a class runs as the process that activates it, in its session, with the command rpcss gives. no
+ * client is the interactive user, the one logged on to the console with the token windows gives the session.
+ */
 static HRESULT start_program(DWORD client, const WCHAR *command, DWORD *pid)
 {
-    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, client);
     HANDLE token = nullptr, primary = nullptr;
-    BOOL opened = process && OpenProcessToken(process, TOKEN_ALL_ACCESS_, &token);
-    if (process)
-        CloseHandle(process);
+    BOOL opened = FALSE;
+    if (client) {
+        HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, client);
+        opened = process && OpenProcessToken(process, TOKEN_ALL_ACCESS_, &token);
+        if (process)
+            CloseHandle(process);
+    } else {
+        HMODULE wts = LoadLibraryW(L"wtsapi32.dll");
+        BOOL(WINAPI * query)(ULONG, PHANDLE) = wts ? (void *)GetProcAddress(wts, "WTSQueryUserToken") : nullptr;
+        opened = query && query(WTSGetActiveConsoleSessionId(), &token);
+    }
     if (!opened || !DuplicateTokenEx(token, TOKEN_ALL_ACCESS_, nullptr, SECURITY_IMPERSONATION_, TOKEN_PRIMARY_,
                                      &primary)) {
         if (token)
