@@ -39,6 +39,7 @@ EXPORTS
     GetStandardColorSpaceProfileW @55
     InstallColorProfileA @56
     InstallColorProfileW @57
+    InternalGetDeviceConfig @58
     IsColorProfileTagPresent @67
     IsColorProfileValid @68
     OpenColorProfileA @69

@@ -792,6 +792,18 @@ BOOL WINAPI WcsGetUsePerUserProfiles(const WCHAR *device, DWORD device_class, BO
     return TRUE;
 }
 
+/*
+ * InternalGetDeviceConfig, as gdi32full calls it when a dc turns color management on: a setting kept for a device,
+ * of which there is none here, so the caller goes on with its default.
+ */
+BOOL WINAPI InternalGetDeviceConfig(BOOL per_user_scope, const WCHAR *device, DWORD device_class, DWORD kind, void *value,
+                                    DWORD *size)
+{
+    (void)per_user_scope, (void)device, (void)device_class, (void)kind, (void)value, (void)size;
+    SetLastError(ERROR_FILE_NOT_FOUND);
+    return FALSE;
+}
+
 BOOL WINAPI WcsSetUsePerUserProfiles(const WCHAR *device, DWORD device_class, BOOL use)
 {
     if (!device) {
