@@ -27,8 +27,28 @@ struct KEYBOARD_LAYOUT {
     HKL Handle;
     ULONG Flags;
     ULONG Id; /* the number its name spells, 0x00000411. */
-    LAYOUT_TABLES *Tables;
+    LAYOUT_TABLES *Tables; /* the tables in use, of the file of the layout or of one of the others. */
+    LAYOUT_TABLES *Primary;
+    /* the files KbdLayerMultiDescriptor names for the keyboards that may be plugged, and the keyboard seen last. */
+    LAYOUT_TABLES *Extra[KBDTABLE_MULTI_MAX];
+    ULONG ExtraCount;
+    ULONG Type, Subtype;
+    ULONG OverrideType;
 };
+
+/* what user32 gives with a layout: the files of KbdLayerMultiDescriptor, each open, and the type the registry sets. */
+typedef struct LAYOUT_FILES {
+    KBDTABLE_MULTI Multi;
+    WCHAR Name[32];
+    struct {
+        HANDLE File;
+        ULONG TableOffset;
+        ULONG MakerOffset;
+    } Files[KBDTABLE_MULTI_MAX];
+    ULONG Flags;
+    ULONG OverrideType;
+    ULONG OverrideSubtype;
+} LAYOUT_FILES;
 
 /* the layout of the host: its handle and its keys follow the host, keyboard.c, and it has no tables. */
 static KEYBOARD_LAYOUT g_host;
@@ -367,7 +387,9 @@ static void layout_release(KEYBOARD_LAYOUT *layout)
     if (g_foreground == layout)
         g_foreground = &g_host;
     RemoveEntryList(&layout->Links);
-    tables_free(layout->Tables);
+    tables_free(layout->Primary);
+    for (ULONG i = 0; i < layout->ExtraCount; i++)
+        tables_free(layout->Extra[i]);
     W32Free(layout);
 }
 
@@ -497,7 +519,6 @@ static ULONG hex_number(const WCHAR *text)
 HKL NTAPI NtUserLoadKeyboardLayoutEx(HANDLE file, ULONG table_offset, ULONG maker_offset, PVOID user_tables,
                                      HKL replace, PUNICODE_STRING user_name, HKL handle, ULONG flags)
 {
-    (void)user_tables;
     if (flags & KLF_LOAD_INVALID) {
         W32SetLastError(ERROR_INVALID_FLAGS);
         return nullptr;
@@ -514,8 +535,21 @@ HKL NTAPI NtUserLoadKeyboardLayoutEx(HANDLE file, ULONG table_offset, ULONG make
     handle = (HKL)(LONG_PTR)(LONG)(ULONG_PTR)handle;
     if (!handle)
         return nullptr;
-    /* read before the lock is taken: the file is the caller's and reading it may wait. */
+    LAYOUT_FILES files = {};
+    if (user_tables && !NT_SUCCESS(MimeCopyFromUser(&files, user_tables, sizeof(files))))
+        return nullptr;
+    /* read before the lock is taken: the files are the caller's and reading them may wait. */
     LAYOUT_TABLES *tables = file ? tables_read(file, table_offset, maker_offset) : nullptr;
+    LAYOUT_TABLES *extra[KBDTABLE_MULTI_MAX] = {};
+    ULONG extras = 0;
+    for (ULONG i = 0; tables && i < min(files.Multi.nTables, KBDTABLE_MULTI_MAX); i++) {
+        if (!files.Files[i].File)
+            continue;
+        extra[extras] = tables_read(files.Files[i].File, files.Files[i].TableOffset, files.Files[i].MakerOffset);
+        if (!extra[extras])
+            break;
+        extras++;
+    }
     HKL result = nullptr;
     UserEnter();
     layouts_ready();
@@ -548,7 +582,14 @@ HKL NTAPI NtUserLoadKeyboardLayoutEx(HANDLE file, ULONG table_offset, ULONG make
             goto done;
         layout->Handle = handle;
         layout->Id = hex_number(text);
-        layout->Tables = tables;
+        layout->Tables = layout->Primary = tables;
+        layout->OverrideType = files.OverrideType;
+        layout->Type = files.OverrideType ? files.OverrideType : tables->Type;
+        layout->Subtype = files.OverrideSubtype ? files.OverrideSubtype : tables->Subtype;
+        for (ULONG i = 0; i < extras; i++)
+            layout->Extra[i] = extra[i];
+        layout->ExtraCount = extras;
+        extras = 0;
         tables = nullptr;
         InsertTailList(&g_layouts, &layout->Links);
     }
@@ -571,6 +612,8 @@ HKL NTAPI NtUserLoadKeyboardLayoutEx(HANDLE file, ULONG table_offset, ULONG make
 done:
     UserLeave();
     tables_free(tables);
+    for (ULONG i = 0; i < extras; i++)
+        tables_free(extra[i]);
     return result;
 }
 
@@ -683,11 +726,40 @@ const LAYOUT_TABLES *LayoutThreadTables(const W32THREAD *t)
     return thread_layout(t)->Tables;
 }
 
-/* the tables that answer for the keyboard, the ones of the foreground thread. the lock is held. */
-const LAYOUT_TABLES *LayoutForegroundTables(void)
+/*
+ * the tables that answer for the keyboard, the ones of the foreground thread: the ones in use, or the ones of the
+ * file of the layout whatever keyboard typed last. the lock is held.
+ */
+const LAYOUT_TABLES *LayoutForegroundTables(BOOLEAN primary)
 {
     layouts_ready();
-    return g_foreground->Tables;
+    return primary ? g_foreground->Primary : g_foreground->Tables;
+}
+
+/*
+ * a key came from the keyboard, for the layout of a thread. as SearchAndSetKbdTbl of win32kbase 26300: a layout
+ * with files for several keyboards goes to the one of the type and subtype of the keyboard that types, and back to
+ * its own when none is. a type the registry forces stops this.
+ */
+void LayoutKeyboardInput(W32THREAD *t)
+{
+    KEYBOARD_LAYOUT *layout = thread_layout(t);
+    if (!layout->ExtraCount || layout->OverrideType)
+        return;
+    const KEYBOARD_ATTRIBUTES *keyboard = KeyboardAttributes();
+    ULONG type = keyboard->KeyboardIdentifier.Type, subtype = keyboard->KeyboardIdentifier.Subtype;
+    if (layout->Type == type && layout->Subtype == subtype)
+        return;
+    LAYOUT_TABLES *tables = layout->Primary;
+    if (tables->Type != type || tables->Subtype != subtype)
+        for (ULONG i = 0; i < layout->ExtraCount; i++)
+            if (layout->Extra[i]->Type == type && layout->Extra[i]->Subtype == subtype) {
+                tables = layout->Extra[i];
+                break;
+            }
+    layout->Tables = tables;
+    layout->Type = type;
+    layout->Subtype = subtype;
 }
 
 HKL LayoutForegroundHandle(void)

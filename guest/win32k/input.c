@@ -1388,6 +1388,9 @@ static BOOLEAN translate_key(W32THREAD *t, QUEUED_MESSAGE *qm, MSG *out, HWND fi
      * a thread whose layout has tables reads the keyboard by them: a typing key has the virtual key of the layout,
      * and the characters the host typed for the press are not its own, TranslateMessage makes them.
      */
+    /* a key of the keyboard may move a layout to the tables of that keyboard. */
+    if (remove && ev->type != MIME_INPUT_CHAR && !(ev->flags & KEY_INJECTED))
+        LayoutKeyboardInput(owner ? owner : t);
     const LAYOUT_TABLES *tables = LayoutThreadTables(owner ? owner : t);
     if (tables && ev->type == MIME_INPUT_CHAR && (ev->flags & CHAR_OF_KEY)) {
         *consumed = remove;

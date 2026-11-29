@@ -216,8 +216,10 @@ static LAYOUT_FIELDS layout_fields(HKL layout)
 int NTAPI NtUserGetKeyboardType(int kind)
 {
     const KEYBOARD_ATTRIBUTES *device = KeyboardAttributes();
+    /* 0 and 1 ask the file of the layout, the two high kinds the tables in use, which follow the keyboard. */
+    BOOLEAN primary = (ULONG)kind < 0x7FFFFFFE;
     UserEnter();
-    const LAYOUT_TABLES *tables = LayoutForegroundTables();
+    const LAYOUT_TABLES *tables = LayoutForegroundTables(primary);
     HKL handle = LayoutForegroundHandle();
     LAYOUT_FIELDS layout = {};
     if (tables)
