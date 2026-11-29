@@ -1,0 +1,49 @@
+/*
+ * Windows.Web.Http.dll: the library genuine combase loads for the Windows.Web.Http classes, as the registry names
+ * it. the requests go through wininet like on windows.
+ */
+#include "windows_web_http_private.h"
+
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
+{
+    if (reason == DLL_PROCESS_ATTACH)
+        DisableThreadLibraryCalls(instance);
+    return TRUE;
+}
+
+static BOOL is(HSTRING class_id, const WCHAR *name)
+{
+    UINT32 length = 0;
+    const WCHAR *text = WindowsGetStringRawBuffer(class_id, &length);
+    return text && length == wcslen(name) && !memcmp(text, name, length * sizeof(WCHAR));
+}
+
+HRESULT WINAPI DllGetActivationFactory(HSTRING class_id, IActivationFactory **factory)
+{
+    if (!factory)
+        return E_POINTER;
+    *factory = nullptr;
+    if (is(class_id, L"Windows.Web.Http.HttpClient"))
+        return HttpClientFactory(factory);
+    if (is(class_id, L"Windows.Web.Http.Filters.HttpBaseProtocolFilter"))
+        return HttpFilterFactory(factory);
+    if (is(class_id, L"Windows.Web.Http.HttpMethod"))
+        return HttpMethodFactory(factory);
+    if (is(class_id, L"Windows.Web.Http.HttpRequestMessage"))
+        return HttpRequestFactory(factory);
+    if (is(class_id, L"Windows.Web.Http.HttpResponseMessage"))
+        return HttpResponseFactory(factory);
+    return CLASS_E_CLASSNOTAVAILABLE;
+}
+
+HRESULT WINAPI DllCanUnloadNow(void)
+{
+    return S_FALSE;
+}
+
+HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void **object)
+{
+    if (object)
+        *object = nullptr;
+    return CLASS_E_CLASSNOTAVAILABLE;
+}
