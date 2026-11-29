@@ -1408,10 +1408,6 @@ void MenuBarPaintIcon(WND *w, SURFACE *s, const REGION *clip, const RECT *area);
 ULONG_PTR MenuBarCall(WND *w, PVOID user_request);
 extern WND *MenuBarCalcWindow;               /* the window a WM_NCCALCSIZE from the window manager is for. */
 void MenuWindowSetMenu(WND *w, HMENU menu); /* a top level window's menu bar, with the count of its users. */
-void MenuRefreshWindowState(WND *w);
-void ClipboardWindowDestroyed(WND *w);
-void ClipboardDisown(WND *w);
-void ClipboardThreadDestroyed(W32THREAD *t);
 /* menuloop.c: the popup menus and the loop that tracks them. */
 LRESULT MenuWindowProc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam);
 BOOLEAN MenuDefault(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, LRESULT *result);
