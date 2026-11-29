@@ -3,6 +3,12 @@
 
 #include <winrt/winrt.h>
 #include <mime/win32/roapi.h>
+#include <mime/win32/winbase.h>
+#include <mime/win32/winnls.h>
+#include <mime/win32/winuser.h>
+#include <mime/win32/shlobj.h>
+#include <rtl.h>
+#include <stdarg.h>
 
 MIME_DEFINE_GUID(IID_IUriRuntimeClass, 0x9E365E57, 0x48B2, 0x4160, 0x95, 0x6F, 0xC7, 0x38, 0x51, 0x20, 0xBB, 0xFC);
 MIME_DEFINE_GUID(IID_IUriRuntimeClassWithAbsoluteCanonicalUri, 0x758D9661, 0x221C, 0x480F, 0xA3, 0x39, 0x50, 0x65,
@@ -26,6 +32,75 @@ MIME_DEFINE_GUID(IID_IIterator_WwwFormUrlDecoderEntry, 0x32E54295, 0x373C, 0x50C
                  0xA7, 0x80);
 
 #define E_BOUNDS_ ((HRESULT)0x8000000BL)
+
+/* the setting store of the browser settings wininet reads, after the schema of windows' iertutil. */
+typedef struct IE_DEFAULT {
+    DWORD Mask;
+    DWORD Number;
+    const char *Data;
+    DWORD Size;
+} IE_DEFAULT;
+
+typedef struct IE_PATH {
+    const char *Format;
+    BYTE Hives;
+    USHORT FirstDefault, DefaultCount;
+} IE_PATH;
+
+typedef struct IE_VALUE {
+    GUID Id;
+    DWORD Word;
+    USHORT FirstPath, PathCount;
+} IE_VALUE;
+
+typedef struct IE_VALUE_PATH {
+    const char *Path;
+    USHORT Value;
+} IE_VALUE_PATH;
+
+typedef struct IE_FILE_PATH {
+    DWORD Environment, Flags;
+    GUID Folder;
+    DWORD FolderFlags;
+    const WCHAR *Path;
+} IE_FILE_PATH;
+
+typedef struct IE_FILE {
+    GUID Id;
+    BYTE AppRoot;
+    USHORT First, Count;
+} IE_FILE;
+
+typedef struct IE_FEATURE {
+    GUID Id;
+    const WCHAR *Name;
+    DWORD Flags;
+    BYTE Defaults[54];
+} IE_FEATURE;
+
+typedef struct IE_MIME {
+    const char *Type;
+    DWORD Length;
+    const char *Extension;
+    DWORD ExtensionSize, Flag;
+} IE_MIME;
+
+#define IE_TYPE_BOOL 0
+#define IE_TYPE_DWORD 1
+#define IE_TYPE_STRING 2
+#define IE_TYPE_EXPAND 3
+#define IE_TYPE_MULTI 4
+#define IE_TYPE_BINARY 5
+
+#define IE_CONFIG_PROCESS_KIND 0x1000002D
+#define IE_CONFIG_APP_CONTAINER 0x20000003
+#define IE_CONFIG_LOW 0x20000004
+#define IE_CONFIG_MEDIUM 0x20000005
+#define IE_CONFIG_HIGH 0x20000006
+
+DWORD WINAPI IeConfigDword(DWORD id);
+BOOLEAN WINAPI IeConfigBool(DWORD id);
+HRESULT IeFromWin32(LONG status);
 
 HRESULT IeUriFactory(IActivationFactory **out);
 HRESULT IeDecoderFactory(IActivationFactory **out);

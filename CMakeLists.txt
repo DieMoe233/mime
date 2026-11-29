@@ -816,6 +816,8 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
     endforeach()
     # json numbers are read and written by the universal c runtime, as windows' library does.
     list(APPEND libs_windows.web ${MIME_LIB_${arch}}/ucrtbase.lib)
+    # the settings, features and policy keys of the browser that wininet reads through iertutil are in the registry.
+    list(APPEND libs_iertutil ${MIME_LIB_${arch}}/advapi32.lib)
     list(APPEND libs_windows.web.http ${MIME_LIB_${arch}}/wininet.lib)
     set(objects_windows.graphics ${arch}-lib-winrt)
     set(includes_windows.graphics guest/lib)
@@ -1401,7 +1403,8 @@ endforeach()
 # the runtime classes mime writes itself, for 32-bit programs as for the others.
 set(web_imports ntdll kernel32 user32 gdi32 win32u combase ucrtbase)
 set(web_http_imports ntdll kernel32 user32 gdi32 win32u combase wininet)
-list(APPEND MIME_X86_DLLS iertutil:0x1A000000:runtime_imports windows.web:0x1A400000:web_imports
+set(iertutil_imports ntdll kernel32 user32 gdi32 win32u combase advapi32)
+list(APPEND MIME_X86_DLLS iertutil:0x1A000000:iertutil_imports windows.web:0x1A400000:web_imports
     windows.web.http:0x1A800000:web_http_imports)
 foreach(runtime iertutil windows.web windows.web.http)
     set(objects_${runtime} x86-lib-winrt)

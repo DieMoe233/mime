@@ -1,6 +1,6 @@
 /*
  * iertutil.dll: the library genuine combase loads for Windows.Foundation.Uri and WwwFormUrlDecoder, as the registry
- * names it. the other exports of windows' iertutil serve its browser and are not here.
+ * names it, and genuine wininet for the settings, features, profile files and public suffixes of the browser.
  */
 #include "iertutil_private.h"
 

@@ -1,6 +1,27 @@
 ; the exports of iertutil.dll of windows that are served, with their ordinals.
 LIBRARY iertutil.dll
 EXPORTS
+    IeCompatLogEvent @16 NONAME
+    IeCompatLoggingEnabled @17 NONAME
+    IeCoCreateUserBroker @58 NONAME
     DllCanUnloadNow @120 PRIVATE
     DllGetActivationFactory @121 PRIVATE
     DllGetClassObject @131 PRIVATE
+    FastMimeGetFileExtension @132
+    IeRegReleaseKeys @169 NONAME
+    IeIsPolicyKeyPresentA @173 NONAME
+    IeGetValue @650 NONAME
+    IeGetExtValue @651 NONAME
+    IeSetValue @654 NONAME
+    IeSetExtValue @655 NONAME
+    IeDeleteValue @656 NONAME
+    IeGetKeyPath @690 NONAME
+    IeFeatureValue @700 NONAME
+    IeIsFeatureEnabled @701 NONAME
+    IeIsFeatureEnabledEx @702 NONAME
+    IeQueryFeatureDword @703 NONAME
+    IeInternetIsSuffixTld @706 NONAME
+    IeConfigBool @791 NONAME
+    IeConfigDword @793 NONAME
+    IeGetBrowserProfileDataFilePath @820 NONAME
+    IeGetBrowserElevationBroker @855 NONAME
