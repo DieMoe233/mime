@@ -91,7 +91,10 @@ static int resolve(PCWSTR name, PCWSTR service, DWORD space, const ADDRINFOEXW *
         if (hints->ai_addrlen || hints->ai_canonname || hints->ai_addr || hints->ai_next || hints->ai_blob ||
             hints->ai_bloblen)
             return WSANO_RECOVERY;
-        plain.ai_flags = hints->ai_flags;
+        /* the extended hints say which fields follow; with a canonical name asked the fully qualified one is the same. */
+        plain.ai_flags = hints->ai_flags & ~0xC0000000;
+        if ((plain.ai_flags & (AI_CANONNAME | AI_FQDN)) == (AI_CANONNAME | AI_FQDN))
+            plain.ai_flags &= ~AI_FQDN;
         plain.ai_family = hints->ai_family;
         plain.ai_socktype = hints->ai_socktype;
         plain.ai_protocol = hints->ai_protocol;
