@@ -4,6 +4,7 @@
 #include <winrt/winrt.h>
 #include <mime/win32/roapi.h>
 #include <mime/win32/wininet.h>
+#include "values_iids.h"
 
 MIME_DEFINE_GUID(IID_IHttpBaseProtocolFilter, 0x71C89B09, 0xE131, 0x4B54, 0xA5, 0x3C, 0xEB, 0x43, 0xFF, 0x37, 0xE9,
                  0xBB);
@@ -160,6 +161,8 @@ HRESULT HttpHeadersNew(HEADERS_KIND kind, HEADERS **out);
 /* the default interface of the collection, which holds its reference. */
 IInspectable *HttpHeadersIface(HEADERS *h);
 HEADERS *HttpHeadersOf(void *iface);
+/* a header set to that value, or removed for nullptr. */
+HRESULT HttpHeadersSet(HEADERS *h, const WCHAR *name, const WCHAR *value);
 /* a value added to a name already there joins its values with ", ". */
 HRESULT HttpHeadersAppend(HEADERS *h, const WCHAR *name, SIZE_T name_length, const WCHAR *value, SIZE_T value_length);
 /* the value of a name, a heap string, nullptr when the name is not there. */
@@ -169,6 +172,8 @@ WCHAR *HttpHeadersText(HEADERS *h);
 /* the names of one collection that another does not have yet. */
 HRESULT HttpHeadersMerge(HEADERS *to, HEADERS *from);
 HRESULT HttpBoxUInt64(UINT64 value, void **out);
+HRESULT HttpRangeFactory(IActivationFactory **out);
+HRESULT HttpContentHeadersFactory(IActivationFactory **out);
 /* IReference<DateTime>, IReference<TimeSpan>, IReference<UInt32> and IReference<Double> of the PropertyValue class. */
 HRESULT HttpBoxDateTime(INT64 ticks, void **out);
 HRESULT HttpBoxTimeSpan(INT64 ticks, void **out);
@@ -177,6 +182,74 @@ HRESULT HttpBoxDouble(double value, void **out);
 /* the value of an IReference of a 64-bit or a 32-bit type. */
 HRESULT HttpUnbox64(IUnknown *reference, INT64 *out);
 HRESULT HttpUnbox32(IUnknown *reference, UINT32 *out);
+
+/* ------------------------------------------------------------------ values.c and bound.c */
+
+/* the kinds of the typed header values; methods and languages are kinds of elements of collections. */
+typedef enum VALUE_KIND {
+    KIND_NAME_VALUE,
+    KIND_MEDIA_TYPE,
+    KIND_MEDIA_TYPE_QUALITY,
+    KIND_CODING,
+    KIND_CODING_QUALITY,
+    KIND_LANGUAGE_QUALITY,
+    KIND_CREDENTIALS,
+    KIND_CHALLENGE,
+    KIND_CONNECTION,
+    KIND_COOKIE_PAIR,
+    KIND_EXPECTATION,
+    KIND_TRANSFER,
+    KIND_PRODUCT,
+    KIND_PRODUCT_INFO,
+    KIND_DISPOSITION,
+    KIND_DATE_OR_DELTA,
+    KIND_LANGUAGE,
+    KIND_HOST,
+    KIND_METHOD,
+} VALUE_KIND;
+
+typedef struct VALUE VALUE;
+typedef struct VECTOR VECTOR;
+
+typedef struct VECTOR_TYPE {
+    const IID *Vector, *View, *Iterable, *Iterator, *Element;
+    LPCWSTR VectorName, ViewName, IteratorName;
+} VECTOR_TYPE;
+
+/* the header a collection is bound to. */
+typedef struct VECTOR_BINDING {
+    HEADERS *Headers;
+    const WCHAR *Name;
+    BOOL CacheDirectives;
+} VECTOR_BINDING;
+
+VALUE *HttpValueNew(VALUE_KIND kind, const WCHAR *a, const WCHAR *b);
+VALUE *HttpValueParse(const WCHAR *text, SIZE_T length, VALUE_KIND kind);
+HRESULT HttpValueParseList(const WCHAR *text, SIZE_T length, VALUE_KIND kind, VALUE ***out, UINT32 *count);
+/* the text of a value, a heap string. */
+WCHAR *HttpValueText(VALUE *v);
+IInspectable *HttpValueIface(VALUE *v);
+/* our value of that kind behind an interface, nullptr for another. */
+VALUE *HttpValueOf(void *iface, VALUE_KIND kind);
+/* a value of ours for any object of that kind, referenced: another program's is read through its text. */
+VALUE *HttpValueFrom(IUnknown *object, VALUE_KIND kind);
+const WCHAR *HttpValueName(VALUE *v);
+/* the callback a value calls after it changes, one at a time. */
+void HttpValueWatch(VALUE *v, void (*callback)(void *context), void *context);
+HRESULT HttpValueFactory(const WCHAR *name, IActivationFactory **out);
+const VECTOR_TYPE *HttpValueVectorType(VALUE_KIND kind);
+const IID *HttpValueIid(VALUE_KIND kind);
+WCHAR HttpValueSeparator(VALUE_KIND kind);
+void HttpFormatDate(INT64 ticks, WCHAR text[32]);
+BOOL HttpParseDate(const WCHAR *text, INT64 *ticks);
+
+/* a vector of values of that kind, bound to a header when a binding is given. */
+HRESULT HttpValueVectorNew(VALUE_KIND kind, const VECTOR_BINDING *binding, void (*changed)(void *context),
+                           void *context, IUnknown **out);
+/* the values of a vector, each referenced, in a heap array. */
+HRESULT HttpValueVectorItems(IUnknown *vector, VALUE ***items, UINT32 *count);
+HRESULT HttpValueVectorAppend(IUnknown *vector, VALUE *value);
+HRESULT HttpValueVectorRemove(IUnknown *vector, VALUE *value);
 
 /* ------------------------------------------------------------------ message.c */
 

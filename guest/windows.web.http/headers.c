@@ -131,6 +131,22 @@ HRESULT HttpHeadersAppend(HEADERS *h, const WCHAR *name, SIZE_T name_length, con
     return hr;
 }
 
+HRESULT HttpHeadersSet(HEADERS *h, const WCHAR *name, const WCHAR *value)
+{
+    SIZE_T n = wcslen(name);
+    AcquireSRWLockExclusive(&h->Lock);
+    INT32 at = find(h, name, n);
+    if (at >= 0) {
+        HeapFree(GetProcessHeap(), 0, h->Entries[at].Name);
+        HeapFree(GetProcessHeap(), 0, h->Entries[at].Value);
+        memmove(h->Entries + at, h->Entries + at + 1, (h->Count - (UINT32)at - 1) * sizeof(ENTRY));
+        h->Count--;
+    }
+    HRESULT hr = value ? put_value(h, name, n, value, wcslen(value), FALSE, nullptr) : S_OK;
+    ReleaseSRWLockExclusive(&h->Lock);
+    return hr;
+}
+
 WCHAR *HttpHeadersFind(HEADERS *h, const WCHAR *name)
 {
     AcquireSRWLockShared(&h->Lock);
@@ -392,6 +408,115 @@ static HRESULT range_parse(const WCHAR *text, void **out)
     return S_OK;
 }
 
+static HRESULT range_new(BOOL has_first, UINT64 first, UINT64 last, BOOL has_length, UINT64 length, void **out)
+{
+    *out = nullptr;
+    if ((has_first && first > last) || (has_first && has_length && last >= length))
+        return E_INVALIDARG;
+    RANGE *r = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*r));
+    if (!r)
+        return E_OUTOFMEMORY;
+    const void *vtables[] = {g_range_vtbl, g_range_string_vtbl};
+    WrtAgileInit(&r->Object, &g_range_class, vtables);
+    r->HasFirst = r->HasLast = has_first;
+    r->First = first;
+    r->Last = last;
+    r->HasLength = has_length;
+    r->Length = length;
+    HRESULT hr = HttpString(L"bytes", 5, &r->Unit);
+    if (FAILED(hr)) {
+        WrtAgileRelease((WRT_IFACE *)WrtAgileIface(&r->Object));
+        return hr;
+    }
+    *out = WrtAgileIface(&r->Object);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE range_from_length(void *This, UINT64 length, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    return range_new(FALSE, 0, 0, TRUE, length, out);
+}
+
+static HRESULT STDMETHODCALLTYPE range_from_range(void *This, UINT64 from, UINT64 to, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    return range_new(TRUE, from, to, FALSE, 0, out);
+}
+
+static HRESULT STDMETHODCALLTYPE range_from_range_length(void *This, UINT64 from, UINT64 to, UINT64 length,
+                                                         void **out)
+{
+    if (!out)
+        return E_POINTER;
+    return range_new(TRUE, from, to, TRUE, length, out);
+}
+
+static HRESULT STDMETHODCALLTYPE range_parse_static(void *This, HSTRING input, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    UINT32 n;
+    const WCHAR *text = WindowsGetStringRawBuffer(input, &n);
+    WCHAR *copy = HeapAlloc(GetProcessHeap(), 0, (n + 1) * sizeof(WCHAR));
+    if (!copy)
+        return E_OUTOFMEMORY;
+    memcpy(copy, text, n * sizeof(WCHAR));
+    copy[n] = 0;
+    HRESULT hr = range_parse(copy, out);
+    HeapFree(GetProcessHeap(), 0, copy);
+    if (SUCCEEDED(hr) && !*out)
+        hr = E_INVALIDARG;
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE range_try_parse(void *This, HSTRING input, void **out, BOOLEAN *succeeded)
+{
+    if (!out || !succeeded)
+        return E_POINTER;
+    HRESULT hr = range_parse_static(This, input, out);
+    *succeeded = SUCCEEDED(hr);
+    return hr == E_OUTOFMEMORY ? hr : S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE range_activate(void *This, IInspectable **out)
+{
+    if (out)
+        *out = nullptr;
+    return E_NOTIMPL;
+}
+
+static const void *const g_range_activate_vtbl[] = {WRT_SLOTS_INSPECTABLE, range_activate};
+static const void *const g_range_factory_vtbl[] = {WRT_SLOTS_INSPECTABLE, range_from_length, range_from_range,
+                                                   range_from_range_length};
+static const void *const g_range_statics_vtbl[] = {WRT_SLOTS_INSPECTABLE, range_parse_static, range_try_parse};
+
+static void range_factory_destroy(WRT_OBJECT *object)
+{
+    HeapFree(GetProcessHeap(), 0, object);
+}
+
+static const WRT_CLASS g_range_factory = {nullptr,
+                                          3,
+                                          {&IID_IActivationFactory, &IID_IHttpContentRangeHeaderValueFactory,
+                                           &IID_IHttpContentRangeHeaderValueStatics},
+                                          0,
+                                          range_factory_destroy};
+
+HRESULT HttpRangeFactory(IActivationFactory **out)
+{
+    WRT_AGILE *f = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*f));
+    if (!f)
+        return E_OUTOFMEMORY;
+    const void *vtables[] = {g_range_activate_vtbl, g_range_factory_vtbl, g_range_statics_vtbl};
+    WrtAgileInit(f, &g_range_factory, vtables);
+    *out = (IActivationFactory *)WrtAgileIface(f);
+    return S_OK;
+}
+
 /* ------------------------------------------------------------------ typed interfaces */
 
 static HRESULT STDMETHODCALLTYPE headers_append(void *This, HSTRING name, HSTRING value)
@@ -458,23 +583,381 @@ static HRESULT STDMETHODCALLTYPE content_get_range(void *This, void **out)
     return hr;
 }
 
-#define NONE WRT_SLOT_NONE
-static const void *const g_content_vtbl[] = {WRT_SLOTS_INSPECTABLE,
-                                             NONE, NONE, NONE, NONE, /* disposition, encoding, language */
-                                             content_get_length, content_put_length,
-                                             NONE, NONE, NONE, NONE, /* location, md5 */
-                                             content_get_range, NONE, NONE, NONE, /* range, type */
-                                             NONE, NONE, NONE, NONE, /* expires, last modified */
-                                             headers_append,     headers_try_append};
-/* the request collection serves only its Append and TryAppendWithoutValidation, after 27 properties. */
-static const void *const g_request_vtbl[] = {WRT_SLOTS_INSPECTABLE,
-                                             NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE,
-                                             NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE,
-                                             NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE,
-                                             headers_append, headers_try_append};
-static const void *const g_response_vtbl[] = {WRT_SLOTS_INSPECTABLE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE,
-                                              NONE, NONE, NONE, NONE, NONE, NONE, headers_append, headers_try_append};
-#undef NONE
+/* ------------------------------------------------------------------ typed properties */
+
+MIME_DEFINE_GUID(IID_IUriRuntimeClassFactory_, 0x44A9796F, 0x723E, 0x4FDF, 0xA2, 0x18, 0x03, 0x3E, 0x75, 0xB0, 0xC0,
+                 0x84);
+
+static HRESULT bound(void *This, const WCHAR *name, VALUE_KIND kind, BOOL cache, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    VECTOR_BINDING binding = {headers_of(This), name, cache};
+    return HttpValueVectorNew(kind, &binding, nullptr, nullptr, (IUnknown **)out);
+}
+
+/* the value of a header, nullptr when it is not there or not one of that kind. */
+static HRESULT get_typed(void *This, const WCHAR *name, VALUE_KIND kind, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    WCHAR *text = HttpHeadersFind(headers_of(This), name);
+    VALUE *v = text ? HttpValueParse(text, wcslen(text), kind) : nullptr;
+    HeapFree(GetProcessHeap(), 0, text);
+    *out = v ? HttpValueIface(v) : nullptr;
+    return S_OK;
+}
+
+static HRESULT put_typed(void *This, const WCHAR *name, VALUE_KIND kind, IUnknown *value)
+{
+    if (!value)
+        return HttpHeadersSet(headers_of(This), name, nullptr);
+    VALUE *v = HttpValueFrom(value, kind);
+    if (!v)
+        return E_INVALIDARG;
+    WCHAR *text = HttpValueText(v);
+    HRESULT hr = text ? HttpHeadersSet(headers_of(This), name, text) : E_OUTOFMEMORY;
+    HeapFree(GetProcessHeap(), 0, text);
+    HttpRelease(HttpValueIface(v));
+    return hr;
+}
+
+static HRESULT get_date_header(void *This, const WCHAR *name, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    WCHAR *text = HttpHeadersFind(headers_of(This), name);
+    INT64 ticks;
+    BOOL ok = text && HttpParseDate(text, &ticks);
+    HeapFree(GetProcessHeap(), 0, text);
+    return ok ? HttpBoxDateTime(ticks, out) : S_OK;
+}
+
+static HRESULT put_date_header(void *This, const WCHAR *name, IUnknown *value)
+{
+    if (!value)
+        return HttpHeadersSet(headers_of(This), name, nullptr);
+    INT64 ticks;
+    HRESULT hr = HttpUnbox64(value, &ticks);
+    if (FAILED(hr))
+        return hr;
+    WCHAR text[32];
+    HttpFormatDate(ticks, text);
+    return HttpHeadersSet(headers_of(This), name, text);
+}
+
+static HRESULT get_text_header(void *This, const WCHAR *name, HSTRING *out)
+{
+    if (!out)
+        return E_POINTER;
+    WCHAR *text = HttpHeadersFind(headers_of(This), name);
+    HRESULT hr = HttpString(text, text ? wcslen(text) : 0, out);
+    HeapFree(GetProcessHeap(), 0, text);
+    return hr;
+}
+
+static HRESULT put_text_header(void *This, const WCHAR *name, HSTRING value)
+{
+    UINT32 n;
+    const WCHAR *text = WindowsGetStringRawBuffer(value, &n);
+    if (!n)
+        return HttpHeadersSet(headers_of(This), name, nullptr);
+    WCHAR *copy = HeapAlloc(GetProcessHeap(), 0, (n + 1) * sizeof(WCHAR));
+    if (!copy)
+        return E_OUTOFMEMORY;
+    memcpy(copy, text, n * sizeof(WCHAR));
+    copy[n] = 0;
+    HRESULT hr = HttpHeadersSet(headers_of(This), name, copy);
+    HeapFree(GetProcessHeap(), 0, copy);
+    return hr;
+}
+
+/* a Windows.Foundation.Uri of the text of the header. */
+static HRESULT get_uri_header(void *This, const WCHAR *name, void **out)
+{
+    static const WCHAR uri_class[] = L"Windows.Foundation.Uri";
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    WCHAR *text = HttpHeadersFind(headers_of(This), name);
+    if (!text)
+        return S_OK;
+    HSTRING_HEADER header, text_header;
+    HSTRING class_id, input;
+    void *factory = nullptr;
+    HRESULT hr = WindowsCreateStringReference(uri_class, RTL_NUMBER_OF(uri_class) - 1, &header, &class_id);
+    if (SUCCEEDED(hr))
+        hr = RoGetActivationFactory(class_id, &IID_IUriRuntimeClassFactory_, &factory);
+    if (SUCCEEDED(hr))
+        hr = WindowsCreateStringReference(text, (UINT32)wcslen(text), &text_header, &input);
+    if (SUCCEEDED(hr))
+        ((HRESULT(STDMETHODCALLTYPE *)(void *, HSTRING, void **))SLOT(factory, 6))(factory, input, out);
+    HttpRelease(factory);
+    HeapFree(GetProcessHeap(), 0, text);
+    return S_OK;
+}
+
+static HRESULT put_uri_header(void *This, const WCHAR *name, IUnknown *value)
+{
+    if (!value)
+        return HttpHeadersSet(headers_of(This), name, nullptr);
+    HSTRING text = nullptr;
+    HRESULT hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, HSTRING *))SLOT(value, 6))(value, &text);
+    if (SUCCEEDED(hr))
+        hr = put_text_header(This, name, text);
+    WindowsDeleteString(text);
+    return hr;
+}
+
+static HRESULT get_number_header(void *This, const WCHAR *name, BOOL timespan, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    WCHAR *text = HttpHeadersFind(headers_of(This), name);
+    UINT64 value;
+    BOOL ok = text && parse_uint64(text, wcslen(text), &value) && (timespan || value <= 0xFFFFFFFFu);
+    HeapFree(GetProcessHeap(), 0, text);
+    if (!ok)
+        return S_OK;
+    return timespan ? HttpBoxTimeSpan((INT64)value * 10000000, out) : HttpBoxUInt32((UINT32)value, out);
+}
+
+static HRESULT put_number_header(void *This, const WCHAR *name, BOOL timespan, IUnknown *value)
+{
+    if (!value)
+        return HttpHeadersSet(headers_of(This), name, nullptr);
+    UINT64 number;
+    HRESULT hr;
+    if (timespan) {
+        INT64 ticks;
+        hr = HttpUnbox64(value, &ticks);
+        number = (UINT64)(ticks < 0 ? 0 : ticks / 10000000);
+    } else {
+        UINT32 n;
+        hr = HttpUnbox32(value, &n);
+        number = n;
+    }
+    if (FAILED(hr))
+        return hr;
+    WCHAR text[24];
+    _snwprintf(text, RTL_NUMBER_OF(text), L"%I64u", number);
+    return HttpHeadersSet(headers_of(This), name, text);
+}
+
+/* Host as a HostName; any IHostName handed in gives its raw name, slot 7. */
+static HRESULT get_host_header(void *This, void **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    WCHAR *text = HttpHeadersFind(headers_of(This), L"Host");
+    VALUE *v = text ? HttpValueNew(KIND_HOST, text, nullptr) : nullptr;
+    HeapFree(GetProcessHeap(), 0, text);
+    *out = v ? HttpValueIface(v) : nullptr;
+    return S_OK;
+}
+
+static HRESULT put_host_header(void *This, IUnknown *value)
+{
+    if (!value)
+        return HttpHeadersSet(headers_of(This), L"Host", nullptr);
+    IUnknown *host = nullptr;
+    HRESULT hr = value->lpVtbl->QueryInterface(value, &IID_IHostName, (void **)&host);
+    HSTRING text = nullptr;
+    if (SUCCEEDED(hr))
+        hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, HSTRING *))SLOT(host, 7))(host, &text);
+    HttpRelease(host);
+    if (SUCCEEDED(hr))
+        hr = put_text_header(This, L"Host", text);
+    WindowsDeleteString(text);
+    return hr;
+}
+
+/* Content-MD5 as the bytes its base64 text stands for. */
+static HRESULT get_md5_header(void *This, void **out)
+{
+    static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    WCHAR *text = HttpHeadersFind(headers_of(This), L"Content-MD5");
+    if (!text)
+        return S_OK;
+    SIZE_T n = wcslen(text);
+    BYTE *bytes = HeapAlloc(GetProcessHeap(), 0, n + 1);
+    SIZE_T count = 0;
+    UINT32 bits = 0;
+    int have = 0;
+    for (SIZE_T i = 0; bytes && i < n; i++) {
+        const char *at = text[i] < 0x80 ? strchr(alphabet, (char)text[i]) : nullptr;
+        if (!at || !text[i])
+            continue;
+        bits = bits << 6 | (UINT32)(at - alphabet);
+        have += 6;
+        if (have >= 8) {
+            have -= 8;
+            bytes[count++] = (BYTE)(bits >> have);
+        }
+    }
+    HRESULT hr = bytes ? HttpNewBuffer(bytes, count, (IUnknown **)out) : E_OUTOFMEMORY;
+    HeapFree(GetProcessHeap(), 0, bytes);
+    HeapFree(GetProcessHeap(), 0, text);
+    return hr;
+}
+
+static HRESULT put_md5_header(void *This, IUnknown *value)
+{
+    static const WCHAR alphabet[] = L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    if (!value)
+        return HttpHeadersSet(headers_of(This), L"Content-MD5", nullptr);
+    BYTE *bytes;
+    UINT32 length;
+    HRESULT hr = HttpBufferBytes(value, &bytes, nullptr, &length);
+    if (FAILED(hr))
+        return hr;
+    WCHAR *text = HeapAlloc(GetProcessHeap(), 0, ((SIZE_T)length / 3 * 4 + 8) * sizeof(WCHAR));
+    if (!text)
+        return E_OUTOFMEMORY;
+    SIZE_T n = 0;
+    for (UINT32 i = 0; i < length; i += 3) {
+        UINT32 chunk = (UINT32)bytes[i] << 16 | (i + 1 < length ? (UINT32)bytes[i + 1] << 8 : 0) |
+                       (i + 2 < length ? bytes[i + 2] : 0);
+        text[n++] = alphabet[chunk >> 18 & 63];
+        text[n++] = alphabet[chunk >> 12 & 63];
+        text[n++] = i + 1 < length ? alphabet[chunk >> 6 & 63] : L'=';
+        text[n++] = i + 2 < length ? alphabet[chunk & 63] : L'=';
+    }
+    text[n] = 0;
+    hr = HttpHeadersSet(headers_of(This), L"Content-MD5", text);
+    HeapFree(GetProcessHeap(), 0, text);
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE content_put_range(void *This, IUnknown *value)
+{
+    if (!value)
+        return HttpHeadersSet(headers_of(This), L"Content-Range", nullptr);
+    IUnknown *stringable = nullptr;
+    HSTRING text = nullptr;
+    HRESULT hr = value->lpVtbl->QueryInterface(value, &IID_IWrtStringable, (void **)&stringable);
+    if (SUCCEEDED(hr))
+        hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, HSTRING *))SLOT(stringable, 6))(stringable, &text);
+    HttpRelease(stringable);
+    if (SUCCEEDED(hr))
+        hr = put_text_header(This, L"Content-Range", text);
+    WindowsDeleteString(text);
+    return hr;
+}
+
+#define BOUND(fn, header, kind, cache)                                                                                \
+    static HRESULT STDMETHODCALLTYPE fn(void *This, void **out)                                                        \
+    {                                                                                                                  \
+        return bound(This, header, kind, cache, out);                                                                  \
+    }
+#define TYPED(get, put, header, kind)                                                                                  \
+    static HRESULT STDMETHODCALLTYPE get(void *This, void **out)                                                       \
+    {                                                                                                                  \
+        return get_typed(This, header, kind, out);                                                                     \
+    }                                                                                                                  \
+    static HRESULT STDMETHODCALLTYPE put(void *This, IUnknown *value)                                                  \
+    {                                                                                                                  \
+        return put_typed(This, header, kind, value);                                                                   \
+    }
+#define DATE(get, put, header)                                                                                         \
+    static HRESULT STDMETHODCALLTYPE get(void *This, void **out)                                                       \
+    {                                                                                                                  \
+        return get_date_header(This, header, out);                                                                     \
+    }                                                                                                                  \
+    static HRESULT STDMETHODCALLTYPE put(void *This, IUnknown *value)                                                  \
+    {                                                                                                                  \
+        return put_date_header(This, header, value);                                                                   \
+    }
+#define URI(get, put, header)                                                                                          \
+    static HRESULT STDMETHODCALLTYPE get(void *This, void **out)                                                       \
+    {                                                                                                                  \
+        return get_uri_header(This, header, out);                                                                      \
+    }                                                                                                                  \
+    static HRESULT STDMETHODCALLTYPE put(void *This, IUnknown *value)                                                  \
+    {                                                                                                                  \
+        return put_uri_header(This, header, value);                                                                    \
+    }
+
+BOUND(req_accept, L"Accept", KIND_MEDIA_TYPE_QUALITY, FALSE)
+BOUND(req_accept_encoding, L"Accept-Encoding", KIND_CODING_QUALITY, FALSE)
+BOUND(req_accept_language, L"Accept-Language", KIND_LANGUAGE_QUALITY, FALSE)
+TYPED(req_get_authorization, req_put_authorization, L"Authorization", KIND_CREDENTIALS)
+BOUND(any_cache_control, L"Cache-Control", KIND_NAME_VALUE, TRUE)
+BOUND(any_connection, L"Connection", KIND_CONNECTION, FALSE)
+BOUND(req_cookie, L"Cookie", KIND_COOKIE_PAIR, FALSE)
+DATE(any_get_date, any_put_date, L"Date")
+BOUND(req_expect, L"Expect", KIND_EXPECTATION, FALSE)
+DATE(req_get_if_modified, req_put_if_modified, L"If-Modified-Since")
+DATE(req_get_if_unmodified, req_put_if_unmodified, L"If-Unmodified-Since")
+TYPED(req_get_proxy_authorization, req_put_proxy_authorization, L"Proxy-Authorization", KIND_CREDENTIALS)
+URI(req_get_referer, req_put_referer, L"Referer")
+BOUND(any_transfer_encoding, L"Transfer-Encoding", KIND_TRANSFER, FALSE)
+BOUND(req_user_agent, L"User-Agent", KIND_PRODUCT_INFO, FALSE)
+BOUND(resp_allow, L"Allow", KIND_METHOD, FALSE)
+URI(resp_get_location, resp_put_location, L"Location")
+BOUND(resp_proxy_authenticate, L"Proxy-Authenticate", KIND_CHALLENGE, FALSE)
+TYPED(resp_get_retry_after, resp_put_retry_after, L"Retry-After", KIND_DATE_OR_DELTA)
+BOUND(resp_www_authenticate, L"WWW-Authenticate", KIND_CHALLENGE, FALSE)
+TYPED(content_get_disposition, content_put_disposition, L"Content-Disposition", KIND_DISPOSITION)
+BOUND(content_encoding, L"Content-Encoding", KIND_CODING, FALSE)
+BOUND(content_language, L"Content-Language", KIND_LANGUAGE, FALSE)
+URI(content_get_location, content_put_location, L"Content-Location")
+TYPED(content_get_type, content_put_type, L"Content-Type", KIND_MEDIA_TYPE)
+DATE(content_get_expires, content_put_expires, L"Expires")
+DATE(content_get_last_modified, content_put_last_modified, L"Last-Modified")
+
+static HRESULT STDMETHODCALLTYPE req_get_from(void *This, HSTRING *out) { return get_text_header(This, L"From", out); }
+static HRESULT STDMETHODCALLTYPE req_put_from(void *This, HSTRING v) { return put_text_header(This, L"From", v); }
+static HRESULT STDMETHODCALLTYPE req_get_host(void *This, void **out) { return get_host_header(This, out); }
+static HRESULT STDMETHODCALLTYPE req_put_host(void *This, IUnknown *v) { return put_host_header(This, v); }
+static HRESULT STDMETHODCALLTYPE req_get_max_forwards(void *This, void **out)
+{
+    return get_number_header(This, L"Max-Forwards", FALSE, out);
+}
+static HRESULT STDMETHODCALLTYPE req_put_max_forwards(void *This, IUnknown *v)
+{
+    return put_number_header(This, L"Max-Forwards", FALSE, v);
+}
+static HRESULT STDMETHODCALLTYPE resp_get_age(void *This, void **out)
+{
+    return get_number_header(This, L"Age", TRUE, out);
+}
+static HRESULT STDMETHODCALLTYPE resp_put_age(void *This, IUnknown *v)
+{
+    return put_number_header(This, L"Age", TRUE, v);
+}
+static HRESULT STDMETHODCALLTYPE content_get_md5(void *This, void **out) { return get_md5_header(This, out); }
+static HRESULT STDMETHODCALLTYPE content_put_md5(void *This, IUnknown *v) { return put_md5_header(This, v); }
+
+static const void *const g_content_vtbl[] = {
+    WRT_SLOTS_INSPECTABLE,   content_get_disposition, content_put_disposition, content_encoding,
+    content_language,        content_get_length,      content_put_length,      content_get_location,
+    content_put_location,    content_get_md5,         content_put_md5,         content_get_range,
+    content_put_range,       content_get_type,        content_put_type,        content_get_expires,
+    content_put_expires,     content_get_last_modified, content_put_last_modified, headers_append,
+    headers_try_append};
+static const void *const g_request_vtbl[] = {
+    WRT_SLOTS_INSPECTABLE,     req_accept,            req_accept_encoding,   req_accept_language,
+    req_get_authorization,     req_put_authorization, any_cache_control,     any_connection,
+    req_cookie,                any_get_date,          any_put_date,          req_expect,
+    req_get_from,              req_put_from,          req_get_host,          req_put_host,
+    req_get_if_modified,       req_put_if_modified,   req_get_if_unmodified, req_put_if_unmodified,
+    req_get_max_forwards,      req_put_max_forwards,  req_get_proxy_authorization, req_put_proxy_authorization,
+    req_get_referer,           req_put_referer,       any_transfer_encoding, req_user_agent,
+    headers_append,            headers_try_append};
+static const void *const g_response_vtbl[] = {
+    WRT_SLOTS_INSPECTABLE, resp_get_age,         resp_put_age,          resp_allow,
+    any_cache_control,     any_connection,       any_get_date,          any_put_date,
+    resp_get_location,     resp_put_location,    resp_proxy_authenticate, resp_get_retry_after,
+    resp_put_retry_after,  any_transfer_encoding, resp_www_authenticate, headers_append,
+    headers_try_append};
 
 /* ------------------------------------------------------------------ IMap<String, String> */
 
@@ -847,4 +1330,38 @@ HEADERS *HttpHeadersOf(void *iface)
         return nullptr;
     const void *vtbl = ((WRT_IFACE *)iface)->Vtbl;
     return vtbl == g_request_vtbl || vtbl == g_response_vtbl || vtbl == g_content_vtbl ? headers_of(iface) : nullptr;
+}
+
+/* ------------------------------------------------------------------ the content collection made by a program */
+
+static HRESULT STDMETHODCALLTYPE content_collection_activate(void *This, IInspectable **out)
+{
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    HEADERS *h;
+    HRESULT hr = HttpHeadersNew(HEADERS_CONTENT, &h);
+    if (SUCCEEDED(hr))
+        *out = HttpHeadersIface(h);
+    return hr;
+}
+
+static const void *const g_collection_activate_vtbl[] = {WRT_SLOTS_INSPECTABLE, content_collection_activate};
+
+static void collection_factory_destroy(WRT_OBJECT *object)
+{
+    HeapFree(GetProcessHeap(), 0, object);
+}
+
+static const WRT_CLASS g_collection_factory = {nullptr, 1, {&IID_IActivationFactory}, 0, collection_factory_destroy};
+
+HRESULT HttpContentHeadersFactory(IActivationFactory **out)
+{
+    WRT_AGILE *f = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*f));
+    if (!f)
+        return E_OUTOFMEMORY;
+    const void *vtables[] = {g_collection_activate_vtbl};
+    WrtAgileInit(f, &g_collection_factory, vtables);
+    *out = (IActivationFactory *)WrtAgileIface(f);
+    return S_OK;
 }
