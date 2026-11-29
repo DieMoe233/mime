@@ -102,6 +102,12 @@ NTSTATUS CmpMapRegistryView(CM_KEY_BODY *root, ULONG view, PWCHAR path, ULONG *l
 
     static const WCHAR marker[] = L"\\Wow6432Node";
     const ULONG marker_length = RTL_NUMBER_OF(marker) - 1;
+    /* SOFTWARE\Wow6432Node\Classes is the node of the classes, SOFTWARE\Classes\Wow6432Node. measured on windows. */
+    static const WCHAR node_classes[] = L"\\Machine\\Software\\Wow6432Node\\Classes";
+    if (prefix(full, chars, node_classes)) {
+        static const WCHAR classes_node[] = L"\\Machine\\Software\\Classes\\Wow6432Node";
+        memcpy(full, classes_node, (RTL_NUMBER_OF(classes_node) - 1) * sizeof(WCHAR));
+    }
     ULONG point = classes_root(full, chars);
     BOOLEAN classes = point && prefix(full + point, chars - point, marker);
     if (!classes)
@@ -113,10 +119,19 @@ NTSTATUS CmpMapRegistryView(CM_KEY_BODY *root, ULONG view, PWCHAR path, ULONG *l
      * leaves the rest to the kernel. measured on windows. the classes have a node of their own.
      */
     BOOLEAN link = FALSE;
+    PCWSTR below = full + point + marker_length;
+    ULONG below_length = named ? chars - point - marker_length : 0;
     if (named && !classes) {
-        PCWSTR below = full + point + marker_length;
-        ULONG below_length = chars - point - marker_length;
         link = !prefix(below, below_length, L"\\Classes") && shared_software(below, below_length);
+    } else if (named && below_length) {
+        /* below the node of the classes, a key that is not redirected is the one key of Classes. */
+#define CM_WIDE_CLASS(name) L"\\" name,
+        static const PCWSTR redirected[] = {CM_REDIRECTED_CLASSES(CM_WIDE_CLASS)};
+#undef CM_WIDE_CLASS
+        link = TRUE;
+        for (ULONG i = 0; i < RTL_NUMBER_OF(redirected) && link; i++)
+            if (prefix(below, below_length, redirected[i]))
+                link = FALSE;
     }
     /* a path that names the node, or goes on from a key reached by such a path, is taken as written. */
     if (!link && (*physical || (named && point >= root_length))) {
