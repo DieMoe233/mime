@@ -56,7 +56,7 @@ static HRESULT start_service(const WCHAR *name, const WCHAR *parameters, DWORD *
     return S_OK;
 }
 
-/* a program serving a class runs as the process that activates it, in its session, told by -Embedding why it runs. */
+/* a program serving a class runs as the process that activates it, in its session, with the command rpcss gives. */
 static HRESULT start_program(DWORD client, const WCHAR *command, DWORD *pid)
 {
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, client);
@@ -72,8 +72,7 @@ static HRESULT start_program(DWORD client, const WCHAR *command, DWORD *pid)
     }
     CloseHandle(token);
     WCHAR line[1100];
-    _snwprintf(line, RTL_NUMBER_OF(line), L"%ls -Embedding", command);
-    line[RTL_NUMBER_OF(line) - 1] = 0;
+    lstrcpynW(line, command, RTL_NUMBER_OF(line));
     HMODULE userenv = LoadLibraryW(L"userenv.dll");
     BOOL(WINAPI * create_environment)(LPVOID *, HANDLE, BOOL) =
         userenv ? (void *)GetProcAddress(userenv, "CreateEnvironmentBlock") : nullptr;

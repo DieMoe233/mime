@@ -17,15 +17,73 @@ typedef struct RS_WINDOW_PROP {
     OXID_INFO Info;
 } RS_WINDOW_PROP;
 
+/* a surrogate that serves the classes of an AppID through the activator it marshaled. */
+typedef struct RS_SURROGATE {
+    struct RS_SURROGATE *Next;
+    GUID AppId;
+    RS_CLASS Activator;
+} RS_SURROGATE;
+
 static SRWLOCK g_scm_lock = SRWLOCK_INIT;
 static RS_CLASS_ENTRY *g_classes;
+static RS_SURROGATE *g_surrogates;
 static RS_WINDOW_PROP *g_props;
 static ULONG g_next_key = 1;
 static UINT_PTR g_next_cookie = 1;
 
+static void surrogates_of_pid_gone(DWORD pid)
+{
+    for (RS_SURROGATE **q = &g_surrogates; *q;) {
+        RS_SURROGATE *e = *q;
+        if (e->Activator.Pid == pid) {
+            *q = e->Next;
+            RsFree(e);
+        } else {
+            q = &e->Next;
+        }
+    }
+}
+
+void RsScmSurrogateStarted(DWORD pid, UINT64 oxid, const GUID *appid, const GUID *activator)
+{
+    RS_SURROGATE *e = RsAllocZero(sizeof(*e));
+    if (!e)
+        return;
+    e->AppId = *appid;
+    e->Activator.Oxid = oxid;
+    e->Activator.Ipid = *activator;
+    e->Activator.Pid = pid;
+    AcquireSRWLockExclusive(&g_scm_lock);
+    surrogates_of_pid_gone(pid);
+    e->Next = g_surrogates;
+    g_surrogates = e;
+    ReleaseSRWLockExclusive(&g_scm_lock);
+}
+
+void RsScmSurrogateStopped(DWORD pid)
+{
+    AcquireSRWLockExclusive(&g_scm_lock);
+    surrogates_of_pid_gone(pid);
+    ReleaseSRWLockExclusive(&g_scm_lock);
+}
+
+static BOOL find_surrogate(const GUID *appid, RS_CLASS *out)
+{
+    BOOL found = FALSE;
+    AcquireSRWLockShared(&g_scm_lock);
+    for (RS_SURROGATE *e = g_surrogates; e && !found; e = e->Next)
+        if (!memcmp(&e->AppId, appid, sizeof(GUID))) {
+            *out = e->Activator;
+            found = TRUE;
+        }
+    ReleaseSRWLockShared(&g_scm_lock);
+    return found;
+}
+
 void RsProcessGone(DWORD pid)
 {
     AcquireSRWLockExclusive(&g_scm_lock);
+    surrogates_of_pid_gone(pid);
     for (RS_CLASS_ENTRY **q = &g_classes; *q;) {
         RS_CLASS_ENTRY *e = *q;
         if (e->Class.Pid == pid) {
@@ -450,6 +508,8 @@ long WINAPI ILocalSystemActivator_CreateInstance_s(handle_t hRpc, ORPCTHIS *orpc
 typedef struct SERVER {
     WCHAR Service[256], Parameters[512];
     WCHAR Command[1024];
+    BOOL Surrogate;
+    GUID AppId;
 } SERVER;
 
 static void clsid_text(const GUID *g, WCHAR *out, SIZE_T chars)
@@ -491,10 +551,36 @@ static BOOL server_in_view(const WCHAR *clsid, BOOL wow, HKEY user, SERVER *s)
             found = read_text(HKEY_LOCAL_MACHINE, a, L"LocalService", s->Service, RTL_NUMBER_OF(s->Service));
             if (found)
                 read_text(HKEY_LOCAL_MACHINE, a, L"ServiceParameters", s->Parameters, RTL_NUMBER_OF(s->Parameters));
+            /*
+             * a class of a library with DllSurrogate in its AppID runs in a surrogate: dllhost of the view of the class
+             * when the value is empty, told the AppID by /Processid, else the program it names.
+             */
+            DWORD bytes = 0;
+            if (!found && !RegGetValueW(HKEY_LOCAL_MACHINE, a, L"DllSurrogate", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, nullptr,
+                                        nullptr, &bytes) &&
+                !RegGetValueW(k, L"InprocServer32", nullptr, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, nullptr, nullptr, nullptr)) {
+                WCHAR custom[MAX_PATH] = {0};
+                if (read_text(HKEY_LOCAL_MACHINE, a, L"DllSurrogate", custom, RTL_NUMBER_OF(custom)))
+                    _snwprintf(s->Command, RTL_NUMBER_OF(s->Command), L"%ls /Processid:%ls", custom, appid);
+                else
+                    _snwprintf(s->Command, RTL_NUMBER_OF(s->Command), L"%%SystemRoot%%\\%ls\\dllhost.exe /Processid:%ls",
+                               wow ? L"SysWOW64" : L"System32", appid);
+                s->Command[RTL_NUMBER_OF(s->Command) - 1] = 0;
+                WCHAR expanded[RTL_NUMBER_OF(s->Command)];
+                if (ExpandEnvironmentStringsW(s->Command, expanded, RTL_NUMBER_OF(expanded)))
+                    lstrcpynW(s->Command, expanded, RTL_NUMBER_OF(s->Command));
+                WCHAR bare[40] = {0};
+                lstrcpynW(bare, appid[0] == L'{' ? appid + 1 : appid, 37);
+                s->Surrogate = UuidFromStringW((RPC_WSTR)bare, &s->AppId) == RPC_S_OK;
+                found = s->Surrogate;
+            }
         }
-        if (!found)
-            found = read_text(k, L"LocalServer32", nullptr, s->Command, RTL_NUMBER_OF(s->Command)) ||
-                    read_text(k, L"LocalServer", nullptr, s->Command, RTL_NUMBER_OF(s->Command));
+        /* a program serving a class is told by -Embedding why it runs. */
+        if (!found && (read_text(k, L"LocalServer32", nullptr, s->Command, RTL_NUMBER_OF(s->Command) - 12) ||
+                       read_text(k, L"LocalServer", nullptr, s->Command, RTL_NUMBER_OF(s->Command) - 12))) {
+            lstrcatW(s->Command, L" -Embedding");
+            found = TRUE;
+        }
         RegCloseKey(k);
         if (found)
             return TRUE;
@@ -545,6 +631,20 @@ static BOOL wait_registration(const GUID *clsid, HANDLE process, RS_CLASS *out)
             return TRUE;
         if (process && !WaitForSingleObject(process, 25))
             return RsScmFindClass(clsid, out);
+        if (!process)
+            Sleep(25);
+    }
+    return FALSE;
+}
+
+/* the surrogate started for an AppID, or none once it ended or the time ran out. */
+static BOOL wait_surrogate(const GUID *appid, HANDLE process, RS_CLASS *out)
+{
+    for (ULONG waited = 0; waited < LAUNCH_WAIT_MS; waited += 25) {
+        if (find_surrogate(appid, out))
+            return TRUE;
+        if (process && !WaitForSingleObject(process, 25))
+            return find_surrogate(appid, out);
         if (!process)
             Sleep(25);
     }
@@ -624,17 +724,21 @@ static long activate(handle_t binding, ORPCTHAT *orpcthat, LOCALTHAT *localthat,
         SERVER server;
         if (!(clsctx & CLSCTX_LOCAL_SERVER_) || !find_server(binding, &clsid, clsctx, pid, &server))
             return REGDB_E_CLASSNOTREG;
-        HANDLE process = nullptr;
-        HRESULT hr = RsLaunch(pid, server.Service[0] ? server.Service : nullptr, server.Parameters,
-                              server.Service[0] ? nullptr : server.Command, &process);
-        if (FAILED(hr))
-            return hr;
-        BOOL registered = wait_registration(&clsid, process, &running);
-        if (process)
-            CloseHandle(process);
-        if (!registered) {
-            RsLog("%s: the server of {%08lx-...} did not register it", what, clsid.Data1);
-            return CO_E_SERVER_EXEC_FAILURE;
+        /* the surrogate of the AppID that runs already takes the class, the activator of its process loads it. */
+        if (!server.Surrogate || !find_surrogate(&server.AppId, &running)) {
+            HANDLE process = nullptr;
+            HRESULT hr = RsLaunch(pid, server.Service[0] ? server.Service : nullptr, server.Parameters,
+                                  server.Service[0] ? nullptr : server.Command, &process);
+            if (FAILED(hr))
+                return hr;
+            BOOL registered = server.Surrogate ? wait_surrogate(&server.AppId, process, &running)
+                                               : wait_registration(&clsid, process, &running);
+            if (process)
+                CloseHandle(process);
+            if (!registered) {
+                RsLog("%s: the server of {%08lx-...} did not register it", what, clsid.Data1);
+                return CO_E_SERVER_EXEC_FAILURE;
+            }
         }
     }
     HRESULT hr = forward(binding, &running, create, outer, props, out);

@@ -27,6 +27,8 @@ RPC_STATUS RsRegisterInterface(RPC_IF_HANDLE spec);
 DWORD RsCallerOf(handle_t binding, void *process); /* the pid of the caller when it holds that context, else 0. */
 ULONG RsNextThreadId(void);
 BOOL RsOxidBinding(UINT64 oxid, WCHAR *out, SIZE_T chars);
+/* the primary apartment of the caller when it holds that context, else 0. */
+UINT64 RsPrimaryOxidOf(handle_t binding, void *process);
 
 /* scm.c */
 
@@ -43,6 +45,9 @@ typedef struct RS_CLASS {
 RPC_STATUS RsStartScm(void);
 void RsProcessGone(DWORD pid);
 BOOL RsScmFindClass(const GUID *clsid, RS_CLASS *out);
+/* a surrogate of an AppID that told it started, with the activator it marshaled, and when it stops. */
+void RsScmSurrogateStarted(DWORD pid, UINT64 oxid, const GUID *appid, const GUID *activator);
+void RsScmSurrogateStopped(DWORD pid);
 
 /* activate.c */
 BOOL RsActivationRequest(const BYTE *objref, ULONG size, GUID *clsid, ULONG *clsctx, ULONG *flags);
