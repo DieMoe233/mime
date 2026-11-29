@@ -1046,7 +1046,6 @@ GpStatus gp_plus_record(GPlayer *p, UINT type, UINT flags, UINT size, const BYTE
     case EmfPlusRecordTypeSetTSGraphics:
     case EmfPlusRecordTypeSetTSClip:
     case EmfPlusRecordTypeSerializableObject:
-    case EmfPlusRecordTypeSetGammaValue:
         return Ok;
     case EmfPlusRecordTypeGetDC:
         p->gdi_enabled = TRUE;
