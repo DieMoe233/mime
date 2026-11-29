@@ -1303,8 +1303,9 @@ static void raster_metrics(FONT_INSTANCE *fi)
     tm->tmExternalLeading = fnt->ExternalLeading * ky;
     /* a bold face leaning is a pixel wider on average as well, as System is on windows 11. */
     LONG lean_bold = fi->SimItalic && fi->Face->Weight >= FW_SEMIBOLD ? 1 : 0;
-    tm->tmAveCharWidth = fnt->AvgWidth * kx + bold + lean_bold;
-    tm->tmMaxCharWidth = fnt->MaxWidth * kx + bold + lean_bold;
+    /* measured on windows 11: the pixel a bold or a leaning bold face adds is stretched with the face. */
+    tm->tmAveCharWidth = (fnt->AvgWidth + bold + lean_bold) * kx;
+    tm->tmMaxCharWidth = (fnt->MaxWidth + bold + lean_bold) * kx;
     tm->tmWeight = fi->SimBold ? FW_BOLD : fi->Face->Weight;
     tm->tmOverhang = bold + (fi->SimItalic ? (tm->tmHeight - 1) / 2 : 0);
     tm->tmDigitizedAspectX = fnt->HorizRes;
