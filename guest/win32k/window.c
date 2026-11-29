@@ -3193,10 +3193,19 @@ static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR ver
     *WndEdit(w, ExStyle) = ex_style;
     if (style & WS_CHILD) {
         *WndEdit(w, Id) = (UINT_PTR)menu;
+        /* measured on windows 11: a child starts with the keyboard cues of its parent. */
+        if (parent && parent != desktop)
+            *WndEdit(w, UiState) = parent->UiState;
     } else {
+        /* xxxCreateWindowEx has user32 load the menu the class names when the window is given none. */
+        if (!menu && cls->MenuName) {
+            menu = ClientLoadMenu(cls->Instance, cls->MenuName);
+            if (!alive(w))
+                goto fail;
+        }
         MenuWindowSetMenu(w, menu);
         /* the keyboard cues of a top level window are hidden until the keyboard is used. */
-        w->UiState = MetricsKeyboardCues() ? 0 : UISF_HIDEFOCUS | UISF_HIDEACCEL;
+        *WndEdit(w, UiState) = MetricsKeyboardCues() ? 0 : UISF_HIDEFOCUS | UISF_HIDEACCEL;
     }
     /*
      * a name that is 0xffff and the number of a resource reaches WM_CREATE and is not the text of the window. the

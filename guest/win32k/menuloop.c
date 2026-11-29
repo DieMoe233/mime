@@ -390,6 +390,9 @@ static void level_measure(LOOP *l, LEVEL *lv)
     LONG total = border, tallest = 0;
     for (LONG c = 0; c <= column; c++) {
         width[c] = lv->Gutter + label_width[c] + accel_width[c] + scale(92, l->Dpi);
+        /* measured on windows 11: 4 pixels between two columns at 96 dpi. */
+        if (c)
+            total += scale(4, l->Dpi);
         left[c] = total;
         total += width[c];
         tallest = W32Max(tallest, column_height[c]);
@@ -922,6 +925,8 @@ static void level_close(LOOP *l)
         return;
     LEVEL *lv = &l->Levels[--l->Depth];
     HMENU menu = lv->Menu;
+    if (in_range(lv->Hot, lv->Count))
+        MenuSetItemHilite(menu, (UINT)lv->Hot, TRUE, FALSE);
     BOOLEAN system = lv->System;
     HWND window = lv->Window;
     BOOLEAN drop_target = lv->DropTarget;
@@ -941,6 +946,19 @@ static void level_close(LOOP *l)
         WndDestroy(w);
     if (l->Notify)
         notify(l, WM_UNINITMENUPOPUP, (WPARAM)menu, MAKELPARAM(0, system ? MF_SYSMENU : 0));
+    /* xxxMNCloseHierarchy tells the window again of the item the loop goes back to, measured on windows 11. */
+    if (!l->Notify || l->Done)
+        return;
+    if (l->Depth > 0) {
+        LEVEL *parent = &l->Levels[l->Depth - 1];
+        if (in_range(parent->Hot, parent->Count))
+            send_select(l, parent->Menu, parent->Hot, &parent->Items[parent->Hot], parent->System);
+    } else if (l->BarSel == SYSTEM_ICON) {
+        notify(l, WM_MENUSELECT, MAKEWPARAM(0, MF_POPUP | MF_SYSMENU | MF_HILITE | (l->ByMouse ? MF_MOUSESELECT : 0)),
+               (LPARAM)l->SystemMenu);
+    } else if (in_range(l->BarSel, l->BarCount)) {
+        send_select(l, l->BarMenu, l->BarSel, &l->BarItems[l->BarSel], FALSE);
+    }
 }
 
 static void close_to_depth(LOOP *l, LONG depth)
@@ -1086,6 +1104,11 @@ static void select_level_item(LOOP *l, LONG level, LONG item, BOOLEAN mouse)
         close_to_depth(l, level + 1);
     if (level >= l->Depth)
         return;
+    /* xxxMNSelectItem keeps the selection in the state of the item too, which GetMenuState reads. */
+    if (in_range(lv->Hot, lv->Count))
+        MenuSetItemHilite(lv->Menu, (UINT)lv->Hot, TRUE, FALSE);
+    if (in_range(item, lv->Count))
+        MenuSetItemHilite(lv->Menu, (UINT)item, TRUE, TRUE);
     lv->Hot = item;
     if (!mouse)
         show_item(l, lv, item);
@@ -1386,7 +1409,8 @@ static void handle_char(LOOP *l, WCHAR ch)
         }
         return;
     }
-    LRESULT r = l->Notify ? notify(l, WM_MENUCHAR, MAKEWPARAM(upper, (l->Depth > 0 ? MF_POPUP : 0) | (system ? MF_SYSMENU : 0)),
+    /* measured on windows 11: the window is given the character as it was typed. */
+    LRESULT r = l->Notify ? notify(l, WM_MENUCHAR, MAKEWPARAM(ch, (l->Depth > 0 ? MF_POPUP : 0) | (system ? MF_SYSMENU : 0)),
                                    (LPARAM)menu)
                           : 0;
     /* the window may have changed the menus in its answer. */
@@ -1433,19 +1457,9 @@ static void show_cues(LOOP *l)
         redraw_level(l, &l->Levels[d]);
 }
 
-/* a popup closed from the keys: the window is told the item it hung from again, as selected by the keys. */
-static void reselect_parent(LOOP *l)
-{
-    if (l->Depth <= 0)
-        return;
-    LEVEL *lv = &l->Levels[l->Depth - 1];
-    l->ByMouse = FALSE;
-    if (in_range(lv->Hot, lv->Count))
-        send_select(l, lv->Menu, lv->Hot, &lv->Items[lv->Hot], lv->System);
-}
-
 static void key_down(LOOP *l, UINT vk)
 {
+    l->ByMouse = FALSE;
     show_cues(l);
     /* the two arrows change places where the submenus open at the left. */
     if ((vk == VK_LEFT || vk == VK_RIGHT) && (l->Depth > 0 ? l->Levels[l->Depth - 1].Rtl : l->Rtl))
@@ -1454,7 +1468,6 @@ static void key_down(LOOP *l, UINT vk)
     case VK_ESCAPE:
         if (l->Depth > 0) {
             close_to_depth(l, l->Depth - 1);
-            reselect_parent(l);
             if (l->Depth == 0 && !l->BarWindow)
                 end_loop(l);
             else if (l->Depth == 0) {
@@ -1481,20 +1494,9 @@ static void key_down(LOOP *l, UINT vk)
         }
         break;
     }
-    case VK_HOME:
-    case VK_END:
-        if (l->Depth > 0) {
-            LEVEL *lv = &l->Levels[l->Depth - 1];
-            LONG pick = vk == VK_HOME ? first_valid(lv->Items, lv->Count, 0, 1)
-                                      : first_valid(lv->Items, lv->Count, lv->Count - 1, -1);
-            if (pick != NO_ITEM)
-                select_level_item(l, l->Depth - 1, pick, FALSE);
-        }
-        break;
     case VK_LEFT:
         if (l->Depth > 1) {
             close_to_depth(l, l->Depth - 1);
-            reselect_parent(l);
         } else if (l->BarWindow) {
             bar_to(l, bar_step(l, l->BarSel, -1), l->Depth > 0);
         }
@@ -1653,7 +1655,8 @@ static void mouse_message(LOOP *l, const MSG *msg)
         l->PressItem = NO_ITEM;
         if (!was_down || l->Done)
             break;
-        if (right && l->Track && !(l->Flags & TPM_RIGHTBUTTON))
+        /* measured on windows 11: the right button chooses only in a popup tracked with TPM_RIGHTBUTTON. */
+        if (right && (!l->Track || !(l->Flags & TPM_RIGHTBUTTON)))
             break;
         if (hit == HIT_NONE) {
             /* the button that opened the menu comes up next to where it went down, which leaves the menu there. */
@@ -1944,7 +1947,8 @@ static void post_command(LOOP *l)
         QueuePost(owner->Thread, l->Owner, WM_SYSCOMMAND, l->ResultId, MAKELPARAM(l->ResultPos.x, l->ResultPos.y));
         return;
     }
-    MENU *m = MenuLookup(l->ResultMenu);
+    /* measured on windows 11: the menu at the top, the one of the bar or the popup tracked, asks for the position. */
+    MENU *m = MenuLookup(!l->Track && l->BarMenu ? l->BarMenu : l->Levels[0].Menu);
     if (m && (m->Style & MNS_NOTIFYBYPOS))
         QueuePost(owner->Thread, l->Owner, WM_MENUCOMMAND, (WPARAM)l->ResultIndex, (LPARAM)l->ResultMenu);
     else
@@ -2273,6 +2277,26 @@ BOOLEAN MenuDefault(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, LRESULT *res
                    (msg == WM_KEYUP && (wparam == VK_MENU || wparam == VK_F10)) ||
                    (msg == WM_SYSCOMMAND && (wparam & 0xFFF0) == SC_KEYMENU);
     if (keys && (w->Style & WS_CHILD) && w->Parent && w->Parent != WndDesktop()) {
+        /*
+         * measured on windows 11: a child is sent the command of a mnemonic typed in it, and the menu of its top level
+         * window opens for it. Alt and F10 go up to the parent.
+         */
+        *result = 0;
+        if (msg == WM_SYSCOMMAND) {
+            WND *top = WndTopLevel(w);
+            if (top && top != w)
+                return menu_command(top, wparam, lparam);
+            return FALSE;
+        }
+        if (msg == WM_SYSCHAR) {
+            WCHAR ch = (WCHAR)wparam;
+            if (ch < 0x20 && ch != L' ')
+                return FALSE;
+            MsgSend(w, WM_SYSCOMMAND, SC_KEYMENU, (LPARAM)ch);
+            return TRUE;
+        }
+        if (msg == WM_SYSKEYDOWN && wparam != VK_MENU && wparam != VK_F10)
+            return FALSE;
         *result = MsgSend(w->Parent, msg, wparam, lparam);
         return TRUE;
     }
@@ -2368,10 +2392,11 @@ BOOLEAN MenuDefault(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, LRESULT *res
 
 /* ------------------------------------------------------------------ questions about the menus on show */
 
+/* measured on windows 11: the rectangle of an item is the one it has before the list scrolls. */
 static RECT level_item_rect(const LEVEL *lv, LONG item)
 {
     const ITEM *it = &lv->Items[item];
-    LONG top = item_top(lv, it);
+    LONG top = it->Top + lv->Arrow;
     return (RECT){lv->Left + it->Left, lv->Top + top, lv->Left + it->Left + it->Cx, lv->Top + top + it->Height};
 }
 
@@ -2493,11 +2518,12 @@ BOOL NTAPI NtUserGetMenuItemRect(HWND hwnd, HMENU menu, UINT item, LPRECT user_r
 }
 
 /* the item at a point of the screen, in the bar of the window or an open popup of the menu. */
-int NTAPI NtUserMenuItemFromPoint(HWND hwnd, HMENU menu, LONG x, LONG y)
+/* the point comes as one POINT by value, its two coordinates in one register. */
+int NTAPI NtUserMenuItemFromPoint(HWND hwnd, HMENU menu, ULONG64 packed)
 {
     int result = -1;
     UserEnter();
-    POINT pt = {x, y};
+    POINT pt = {(LONG)(ULONG)packed, (LONG)(ULONG)(packed >> 32)};
     WND *w = hwnd ? WndLookup(hwnd) : nullptr;
     LEVEL *lv = nullptr;
     if (loop_matching(nullptr, menu, &lv) && lv) {

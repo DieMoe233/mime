@@ -138,7 +138,6 @@ static void item_size(WND *w, const MENU_ITEM *it, UINT dpi, FONT_INSTANCE *fi, 
 {
     *cx = 0;
     *cy = row;
-    BOOLEAN pad = TRUE;
     if (item_owner_drawn(it)) {
         MEASUREITEMSTRUCT mi = {ODT_MENU, 0, it->Id, 0, 0, it->Data};
         MsgSendKernel(w, WM_MEASUREITEM, 0, (LPARAM)&mi, MIME_LPARAM_INOUT, sizeof(mi));
@@ -152,14 +151,26 @@ static void item_size(WND *w, const MENU_ITEM *it, UINT dpi, FONT_INSTANCE *fi, 
             MenuItemBitmapSize(w, it, dpi, &bw, &bh);
         if (n && fi)
             tw = FontTextWidth(fi, label, n, 0);
-        /* xxxMNItemSize gives a text of the bar two pixels more than its extent. */
-        *cx = bw + tw + (tw ? 2 : 0);
+        /*
+         * measured on windows 11: the buttons user32 gives the bar of a maximized mdi child, marked 0x1000, are as
+         * wide as their bitmap. a button of the bar the program made takes no room of its own.
+         */
+        ULONG_PTR system = (ULONG_PTR)it->Bitmap;
+        if (system >= 2 && system <= 7 && (it->Type & 0x1000)) {
+            *cx = bw;
+            if (bh > *cy)
+                *cy = bh;
+            return;
+        }
+        if (system >= 2 && system <= 7)
+            bw = bh = 0;
+        /* a bitmap and a text are 4 pixels apart. */
+        *cx = bw + (bw && tw ? 4 : 0) + tw;
         if (bh > *cy)
             *cy = bh;
-        pad = !bw || tw;
     }
-    if (pad)
-        *cx += 2 * char_width;
+    /* every other item of the bar, an owner drawn one too, has 2 pixels and a character on each side. */
+    *cx += 2 + 2 * char_width;
 }
 
 static void layout(WND *w, MENU *m, LONG x, LONG y, LONG width)

@@ -828,6 +828,8 @@ scan_posted:
                                                                   : IMDT_UNAVAILABLE;
                 t->InputOrigin = t->InputDevice ? (UCHAR)qm->Origin : IMO_UNAVAILABLE;
                 t->ExtraInfo = qm->ExtraInfo;
+                if (t->InputDevice == IMDT_MOUSE && (t->Process->MouseInPointer & 4))
+                    InputMousePointer(t, out);
             }
             if (consumed || (got && remove)) {
                 RemoveEntryList(&qm->Links);
@@ -882,8 +884,12 @@ scan_posted:
         }
 
         PaintFlushThread(t);
-        if (!wait)
+        /* measured on windows 11: once the queue is empty no input message is being handled. */
+        if (!wait) {
+            if (remove)
+                t->InputDevice = t->InputOrigin = 0;
             return FALSE;
+        }
 
         LONG64 due = TimerNextDue(t);
         LARGE_INTEGER timeout, *pt = nullptr;
@@ -2175,9 +2181,19 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
         UINT action = LOWORD(wparam), bits = HIWORD(wparam) & (UISF_HIDEFOCUS | UISF_HIDEACCEL);
         UCHAR now = action == UIS_SET ? (w->UiState | bits) : action == UIS_CLEAR ? (w->UiState & ~bits) : w->UiState;
         if (now != w->UiState) {
-            w->UiState = now;
+            *WndEdit(w, UiState) = now;
             if (w->MenuBarHeight)
                 MenuBarRedraw(w);
+            /* the children follow, as windows tells them. */
+            HWND children[64];
+            ULONG n = 0;
+            for (WND *c = w->FirstChild; c && n < RTL_NUMBER_OF(children); c = c->Next)
+                children[n++] = WndHandle(c);
+            for (ULONG i = 0; i < n; i++) {
+                WND *c = WndLookup(children[i]);
+                if (c && !c->Header.Destroyed)
+                    MsgSend(c, WM_UPDATEUISTATE, wparam, lparam);
+            }
         }
         return 0;
     }

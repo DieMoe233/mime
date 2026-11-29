@@ -35,6 +35,7 @@
 enum {
     FI_CLIENTCOPYIMAGE = 64,
     FI_CLIENTLOADLIBRARY = 75,
+    FI_CLIENTLOADMENU = 76,
     FI_COPYDATA = 0,
     FI_DWORD = 2,
     FI_NCDESTROY = 3,
@@ -44,6 +45,7 @@ enum {
     FI_INLPCREATESTRUCT = 10,
     FI_INLPDELETEITEMSTRUCT = 11,
     FI_INLPDRAWITEMSTRUCT = 12,
+    FI_INLPHLPSTRUCT = 14,
     FI_INOUTLPMEASUREITEMSTRUCT = 16,
     FI_INLPWINDOWPOS = 17,
     FI_INOUTLPPOINT5 = 18,
@@ -85,6 +87,7 @@ enum {
     SFN_INLPCOMPAREITEMSTRUCT = 12,
     SFN_INOUTLPWINDOWPOS = 13,
     SFN_INLPWINDOWPOS = 14,
+    SFN_INLPHLPSTRUCT = 17,
     SFN_COPYDATA = 16,
     SFN_INOUTSTYLECHANGE = 19,
     SFN_INOUTNCCALCSIZE = 20,
@@ -409,6 +412,35 @@ HMODULE ClientLoadLibrary(PCWSTR library, PCWSTR init)
     return module;
 }
 
+/*
+ * xxxClientLoadMenu of win32kfull 26300: user32 loads the menu a class names from the module. the module and a counted
+ * string follow the capture buffer, the string a resource number when it has no length.
+ */
+HMENU ClientLoadMenu(HINSTANCE module, PCWSTR name)
+{
+    enum { MODULE = 40, NAME = 48, HEAD = 64 };
+    BOOLEAN number = IS_INTRESOURCE(name);
+    ULONG bytes = number ? 0 : (ULONG)(wcslen(name) + 1) * sizeof(WCHAR);
+    CAPTURE c;
+    if (!capture_begin(&c, HEAD, number ? 0 : 1, bytes))
+        return nullptr;
+    PUCHAR m = c.Message;
+    *(PULONG64)(m + MODULE) = (ULONG64)(ULONG_PTR)module;
+    *(PUSHORT)(m + NAME) = (USHORT)(number ? 0 : bytes - sizeof(WCHAR));
+    *(PUSHORT)(m + NAME + 2) = (USHORT)bytes;
+    BOOLEAN ok = TRUE;
+    if (number)
+        *(PULONG64)(m + NAME + 8) = (ULONG64)(ULONG_PTR)name;
+    else
+        ok = capture_put(&c, NAME + 8, name, bytes);
+    HMENU menu = nullptr;
+    CALLBACK_RESULT r;
+    if (ok && NT_SUCCESS(call_client(nullptr, FI_CLIENTLOADMENU, m, c.Length, &r)))
+        menu = (HMENU)(ULONG_PTR)r.Result;
+    capture_end(&c);
+    return menu;
+}
+
 /* ------------------------------------------------------------------ window procedures */
 
 typedef struct MSG_HEAD {
@@ -663,6 +695,30 @@ static LRESULT call_instring(WND *w, ULONG index, ULONG64 pwnd, UINT msg, WPARAM
     LRESULT result = 0;
     CALLBACK_RESULT r;
     if (ok && NT_SUCCESS(call_client(w, index, m, c.Length, &r)))
+        result = (LRESULT)r.Result;
+    capture_end(&c);
+    return result;
+}
+
+/* SfnINLPHLPSTRUCT: the HELPINFO of WM_HELP goes as captured data, as large as it says it is. */
+static LRESULT call_inhelp(WND *w, ULONG64 pwnd, UINT msg, WPARAM wparam, PVOID data, ULONG size, ULONG64 xparam,
+                           ULONG64 xpfn)
+{
+    enum { LPARAM = 64, XPARAM = 72, XPFN = 80, HEAD = 88 };
+    USHORT declared = 0;
+    if (size >= sizeof(declared))
+        memcpy(&declared, data, sizeof(declared));
+    ULONG bytes = declared && declared < size ? declared : size;
+    CAPTURE c;
+    if (!capture_begin(&c, HEAD, 1, bytes))
+        return 0;
+    PUCHAR m = c.Message;
+    head_of((MSG_HEAD *)(m + 40), pwnd, msg, wparam);
+    *(PULONG64)(m + XPARAM) = xparam;
+    *(PULONG64)(m + XPFN) = xpfn;
+    LRESULT result = 0;
+    CALLBACK_RESULT r;
+    if (capture_put(&c, LPARAM, data, bytes) && NT_SUCCESS(call_client(w, FI_INLPHLPSTRUCT, m, c.Length, &r)))
         result = (LRESULT)r.Result;
     capture_end(&c);
     return result;
@@ -956,6 +1012,8 @@ static LRESULT call_message(WND *w, ULONG64 xparam, ULONG64 xpfn, BOOLEAN ansi, 
     case SFN_INOUTLPSIZE:
         return data ? call_struct(w, FI_INOUTLPSIZE, pwnd, msg, wparam, data, size, 8, TRUE, xparam, xpfn)
                     : unsupported(msg, kind);
+    case SFN_INLPHLPSTRUCT:
+        return data ? call_inhelp(w, pwnd, msg, wparam, data, size, xparam, xpfn) : unsupported(msg, kind);
     case SFN_INLPDRAWITEMSTRUCT:
         return data ? call_struct(w, FI_INLPDRAWITEMSTRUCT, pwnd, msg, wparam, data, size, 64, FALSE, xparam, xpfn)
                     : unsupported(msg, kind);

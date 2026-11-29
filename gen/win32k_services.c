@@ -188,6 +188,14 @@ void NtGdiSetVirtualResolution(void);
 void NtGdiSetSizeDevice(void);
 void NtGdiGetDeviceCapsAll(void);
 void NtGdiConvertMetafileRect(void);
+void NtUserEnableMouseInPointer(void);
+void NtUserIsMouseInPointerEnabled(void);
+void NtUserGetCurrentInputMessageSource(void);
+void NtUserBlockInput(void);
+void NtUserDragDetect(void);
+void NtUserGetPointerInfoList(void);
+void NtUserGetPointerInputTransform(void);
+void NtUserSetMenuContextHelpId(void);
 void NtGdiSetWindowOrgEx(void);
 void NtGdiStretchBlt(void);
 void NtGdiStretchDIBitsInternal(void);
@@ -1348,6 +1356,46 @@ void Win32kInitializeServices(SERVICE *table)
 #else
 #warning "NtGdiConvertMetafileRect has no syscall number"
 #endif
+#ifdef MIME_SVC_NtUserEnableMouseInPointer
+    table[MIME_SVC_NtUserEnableMouseInPointer & 0xFFF] = (SERVICE){(void *)NtUserEnableMouseInPointer, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserEnableMouseInPointer has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserIsMouseInPointerEnabled
+    table[MIME_SVC_NtUserIsMouseInPointerEnabled & 0xFFF] = (SERVICE){(void *)NtUserIsMouseInPointerEnabled, STACK_ARGS(0), 1, 0};
+#else
+#warning "NtUserIsMouseInPointerEnabled has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserGetCurrentInputMessageSource
+    table[MIME_SVC_NtUserGetCurrentInputMessageSource & 0xFFF] = (SERVICE){(void *)NtUserGetCurrentInputMessageSource, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserGetCurrentInputMessageSource has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserBlockInput
+    table[MIME_SVC_NtUserBlockInput & 0xFFF] = (SERVICE){(void *)NtUserBlockInput, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserBlockInput has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserDragDetect
+    table[MIME_SVC_NtUserDragDetect & 0xFFF] = (SERVICE){(void *)NtUserDragDetect, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtUserDragDetect has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserGetPointerInfoList
+    table[MIME_SVC_NtUserGetPointerInfoList & 0xFFF] = (SERVICE){(void *)NtUserGetPointerInfoList, STACK_ARGS(8), 1, 0};
+#else
+#warning "NtUserGetPointerInfoList has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserGetPointerInputTransform
+    table[MIME_SVC_NtUserGetPointerInputTransform & 0xFFF] = (SERVICE){(void *)NtUserGetPointerInputTransform, STACK_ARGS(3), 1, 0};
+#else
+#warning "NtUserGetPointerInputTransform has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserSetMenuContextHelpId
+    table[MIME_SVC_NtUserSetMenuContextHelpId & 0xFFF] = (SERVICE){(void *)NtUserSetMenuContextHelpId, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtUserSetMenuContextHelpId has no syscall number"
+#endif
 #ifdef MIME_SVC_NtGdiSetWindowOrgEx
     table[MIME_SVC_NtGdiSetWindowOrgEx & 0xFFF] = (SERVICE){(void *)NtGdiSetWindowOrgEx, STACK_ARGS(4), 1, 0};
 #else
@@ -1609,7 +1657,7 @@ void Win32kInitializeServices(SERVICE *table)
 #warning "NtUserGetMenuItemRect has no syscall number"
 #endif
 #ifdef MIME_SVC_NtUserMenuItemFromPoint
-    table[MIME_SVC_NtUserMenuItemFromPoint & 0xFFF] = (SERVICE){(void *)NtUserMenuItemFromPoint, STACK_ARGS(4), 1, 0};
+    table[MIME_SVC_NtUserMenuItemFromPoint & 0xFFF] = (SERVICE){(void *)NtUserMenuItemFromPoint, STACK_ARGS(3), 1, 0};
 #else
 #warning "NtUserMenuItemFromPoint has no syscall number"
 #endif

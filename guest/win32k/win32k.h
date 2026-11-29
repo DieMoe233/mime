@@ -622,6 +622,7 @@ typedef struct W32PROCESS {
     HICON ExeIcon;      /* the first icon of the program's file, for a window that has none. */
     BOOLEAN ExeIconTried;
     BOOLEAN ApiHookTried, ApiHookLoaded; /* the api hook of the themes, usershared.c. */
+    UCHAR MouseInPointer; /* EnableMouseInPointer: 4 on, 8 once it was set, as win32kbase keeps them. */
     ULONG RotationPreference; /* ORIENTATION_PREFERENCE of SetDisplayAutoRotationPreferences, display.c. */
     struct W32GPU *Gpu; /* gpu.c. */
     struct W32VK *Vk;   /* vulkan.c. */
@@ -791,6 +792,9 @@ typedef struct W32THREAD {
     ULONG_PTR ExtraInfo;
     /* IMDT_* and IMO_* of the input message the thread retrieved last, for GetCurrentInputMessageSource. */
     UCHAR InputDevice, InputOrigin;
+    /* the mouse as pointer 1 for GetPointerInfo, from the mouse message the thread retrieved last. */
+    POINTER_INFO MousePointer;
+    BOOLEAN MousePointerValid;
     const HWND Focus;  /* these two through ThreadEdit. */
     const HWND Active;
     BOOLEAN AppActive;       /* WM_ACTIVATEAPP told the thread's windows that the thread is the active one. */
@@ -907,6 +911,7 @@ void DeskClassFreed(struct WND_CLASS *c);
 void ClientThreadSetup(void);
 ULONG ClientDpiHosting(ULONG fallback);
 ULONG ClientDpiContext(void);
+HMENU ClientLoadMenu(HINSTANCE module, PCWSTR name);
 ULONG64 ClientPfn(ULONG index);
 WPARAM ClientCharFromAnsi(UINT msg, WPARAM wparam);
 LRESULT ClientCallCbtCreate(HOOKPROC proc, BOOLEAN ansi, HWND hwnd, PUCHAR data, ULONG size);
@@ -1149,6 +1154,7 @@ typedef struct WND {
     UCHAR CaptionTracking; /* button pressed at mouse-down. */
     DWORD ContextHelpId;
     HMENU SystemMenu;
+    struct MENU *HeldMenu; /* a menu another window destroyed while this one had it, kept until this one goes. */
     struct MENUBAR *MenuBar; /* layout of the menu bar, menubar.c. */
     LONG MenuBarHeight;      /* pixels the last WM_NCCALCSIZE reserved for the bar and its line, 0 without a bar. */
     LONG MenuHot;            /* bar item selected by the menu loop, plus one. */
@@ -1487,6 +1493,7 @@ extern WND *InputForeground;
 extern W32THREAD *InputFocusOwner;
 void InputSetForeground(WND *w);
 void InputSetCapture(W32THREAD *t, WND *w, ULONG nc_hit);
+void InputMousePointer(W32THREAD *t, const MSG *m);
 extern BOOLEAN InputCursorHidden; /* the host shows no cursor. */
 /* rawinput.c. */
 POINT InputClampCursor(POINT pt);

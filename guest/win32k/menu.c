@@ -61,13 +61,18 @@ static void free_item(MENU_ITEM *it)
     it->TextLength = 0;
 }
 
-static void menu_destroy(MENU *m)
+static void menu_destroy(MENU *m);
+
+/* the handle of the menu goes: it is no menu any more for the programs, though a window may still hold it. */
+static void menu_unlist(MENU *m)
 {
-    if (!m || m->Header.Destroyed)
-        return;
     m->Header.Destroyed = TRUE;
     DeskTouchAll();
     RemoveEntryList(&m->Links);
+}
+
+static void menu_free_items(MENU *m)
+{
     for (ULONG i = 0; i < m->Count; i++) {
         MENU_ITEM *it = &m->Items[i];
         if (it->SubMenu)
@@ -80,6 +85,14 @@ static void menu_destroy(MENU *m)
     if (m->SystemOf && m->SystemOf->SystemMenu == (HMENU)m->Header.Handle)
         m->SystemOf->SystemMenu = nullptr;
     UserDereference(&m->Header);
+}
+
+static void menu_destroy(MENU *m)
+{
+    if (!m || m->Header.Destroyed)
+        return;
+    menu_unlist(m);
+    menu_free_items(m);
 }
 
 /* the system menu decides whether the caption close button is enabled. */
@@ -260,11 +273,28 @@ void MenuWindowDestroyed(WND *w)
         }
     }
     if (!(w->Style & WS_CHILD) && w->Id) {
-        /* the menu goes with the last window that has it. */
+        /*
+         * measured on windows 11: the window destroys its menu, whose handle goes at once. another window that has
+         * it holds it, and its popups with it, until that window goes too.
+         */
         MENU *m = menu_lookup((HMENU)w->Id);
         *WndEdit(w, Id) = 0;
-        if (m && m->Users > 0 && --m->Users == 0)
+        if (m && m->Users > 0 && --m->Users == 0) {
             menu_destroy(m);
+        } else if (m) {
+            menu_unlist(m);
+            for (WND *o = WndDesktop() ? WndDesktop()->FirstChild : nullptr; o; o = o->Next)
+                if (o != w && o->Id == (UINT_PTR)m->Header.Handle && !(o->Style & WS_CHILD)) {
+                    *WndEdit(o, Id) = 0;
+                    o->HeldMenu = m;
+                }
+        }
+    }
+    if (w->HeldMenu) {
+        MENU *m = w->HeldMenu;
+        w->HeldMenu = nullptr;
+        if (m->Users > 0 && --m->Users == 0)
+            menu_free_items(m);
     }
     MenuBarFree(w);
 }
@@ -416,6 +446,8 @@ BOOL NTAPI NtUserThunkedMenuItemInfo(HMENU menu, UINT item, BOOL by_position, BO
         W32SetLastError(ERROR_NOACCESS);
         return FALSE;
     }
+    /* ModifyMenuW passes its MF_BYPOSITION bit, 0x400, which a BOOLEAN would lose. */
+    by_position = by_position != 0;
     PWSTR text = nullptr;
     SIZE_T chars = 0;
     if (user_text && !NT_SUCCESS(W32CaptureString(user_text, &text, &chars))) {
@@ -884,4 +916,17 @@ ULONG MenuFlattenForHost(HMENU handle, MimeTrayItem *items, ULONG *ids, ULONG ma
     ULONG count = 0;
     flatten_menu(menu_lookup(handle), 0, items, ids, &count, max, 0);
     return count;
+}
+
+/* SetMenuContextHelpId: the help context of a menu, which WM_HELP gives for its items. */
+BOOL NTAPI NtUserSetMenuContextHelpId(HMENU menu, DWORD id)
+{
+    UserEnter();
+    MENU *m = menu_lookup(menu);
+    if (m)
+        *MenuEdit(m, HelpId) = id;
+    else
+        W32SetLastError(ERROR_INVALID_MENU_HANDLE);
+    UserLeave();
+    return m != nullptr;
 }

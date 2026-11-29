@@ -507,7 +507,12 @@ static void write_window(WND *w)
     }
     *(PULONG)(image + WND_STATE) = state;
     *(PULONG)(image + WND_STATE2) = STATE2_COMMON | (w->Style & WS_CHILD ? STATE2_CHILD : 0);
-    *(PULONG)(image + WND_EXSTYLE) = w->ExStyle;
+    /*
+     * the two top bits of the extended style are the hidden keyboard cues, WEFPUIFOCUSHIDDEN and WEFPUIACCELHIDDEN,
+     * which DefWindowProc of user32 answers WM_QUERYUISTATE from. mime marks a message window with the first.
+     */
+    *(PULONG)(image + WND_EXSTYLE) = (w->ExStyle & ~0xC0000000u) | (w->UiState & UISF_HIDEFOCUS ? 0x80000000u : 0) |
+                                     (w->UiState & UISF_HIDEACCEL ? 0x40000000u : 0);
     *(PULONG)(image + WND_STYLE) = w->Style;
     *(PULONG64)(image + WND_INSTANCE) = (ULONG64)(ULONG_PTR)w->Instance;
     *(PUSHORT)(image + WND_FNID) = desktop ? FNID_DESKTOP : w->Fnid;
