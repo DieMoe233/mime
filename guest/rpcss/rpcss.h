@@ -51,6 +51,7 @@ void RsScmSurrogateStopped(DWORD pid);
 
 /* activate.c */
 BOOL RsActivationRequest(const BYTE *objref, ULONG size, GUID *clsid, ULONG *clsctx, ULONG *flags);
+BOOL RsActivationProperty(const BYTE *objref, ULONG size, const GUID *property, const BYTE **data, ULONG *bytes);
 BOOL RsClassHasLocalServer(const GUID *clsid);
 
 /* launch.c */

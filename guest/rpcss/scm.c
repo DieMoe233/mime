@@ -36,6 +36,10 @@ static void runtime_class_free(RS_RUNTIME_CLASS *e)
     RsFree(e);
 }
 
+/* the property of an activation that names the windows runtime class combase asks the factory of. */
+static const GUID CLSID_ComWinRTActivationProperties = {0x9fc104cb, 0x0379, 0x43b5,
+                                                       {0xa1, 0xa0, 0xce, 0x12, 0x60, 0x70, 0x0e, 0x0a}};
+
 /* a surrogate that serves the classes of an AppID through the activator it marshaled. */
 typedef struct RS_SURROGATE {
     struct RS_SURROGATE *Next;
@@ -49,6 +53,37 @@ static RS_SURROGATE *g_surrogates;
 static RS_WINDOW_PROP *g_props;
 static ULONG g_next_key = 1;
 static UINT_PTR g_next_cookie = 1;
+
+/*
+ * the registered runtime class an activation names. its name is an HSTRING of the serialized property, whose characters
+ * follow their size in bytes: a registered name found there with its size before it is the class.
+ */
+static BOOL find_runtime_class(const BYTE *data, ULONG bytes, RS_CLASS *out)
+{
+    BOOL found = FALSE;
+    AcquireSRWLockShared(&g_scm_lock);
+    for (RS_RUNTIME_CLASS *e = g_runtime_classes; e && !found; e = e->Next) {
+        ULONG size = (ULONG)wcslen(e->Name) * sizeof(WCHAR);
+        for (ULONG at = 8; size && at + size <= bytes && !found; at += 2) {
+            if (memcmp(data + at, e->Name, size))
+                continue;
+            ULONG before, earlier;
+            memcpy(&before, data + at - 4, 4);
+            memcpy(&earlier, data + at - 8, 4);
+            if (before != size && earlier != size)
+                continue;
+            memset(out, 0, sizeof(*out));
+            out->Oxid = e->Oxid;
+            out->Ipid = e->Ipid;
+            out->Flags = e->Flags;
+            out->Pid = e->Pid;
+            out->Key = e->Key;
+            found = TRUE;
+        }
+    }
+    ReleaseSRWLockShared(&g_scm_lock);
+    return found;
+}
 
 static void surrogates_of_pid_gone(DWORD pid)
 {
@@ -794,7 +829,14 @@ static long activate(handle_t binding, ORPCTHAT *orpcthat, LOCALTHAT *localthat,
         return E_INVALIDARG;
     }
     RS_CLASS running;
-    if (!RsScmFindClass(&clsid, &running)) {
+    /* a windows runtime class is served by the process that registered it, which makes its factory. */
+    const BYTE *runtime;
+    ULONG runtime_bytes;
+    if (RsActivationProperty(props->abData, props->ulCntData, &CLSID_ComWinRTActivationProperties, &runtime,
+                             &runtime_bytes)) {
+        if (!find_runtime_class(runtime, runtime_bytes, &running))
+            return REGDB_E_CLASSNOTREG;
+    } else if (!RsScmFindClass(&clsid, &running)) {
         SERVER server;
         /* combase gives the asked width in the activation flags, ACTVFLAGS_ACTIVATE_32_BIT_SERVER and _64_ of [MS-DCOM]. */
         if (flags & 0x4)

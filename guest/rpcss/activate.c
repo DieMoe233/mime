@@ -51,7 +51,8 @@ static BOOL blob_of(const BYTE *objref, ULONG size, READER *blob)
  * the class and the context of an activation come from the InstantiationInfoData property: the classId, classCtx and
  * actvflags that open it, after the serialization headers.
  */
-BOOL RsActivationRequest(const BYTE *objref, ULONG size, GUID *clsid, ULONG *clsctx, ULONG *flags)
+/* the serialized data of one property of an activation, after its serialization headers. */
+BOOL RsActivationProperty(const BYTE *objref, ULONG size, const GUID *property, const BYTE **data, ULONG *bytes)
 {
     READER blob;
     if (!blob_of(objref, size, &blob))
@@ -84,15 +85,26 @@ BOOL RsActivationRequest(const BYTE *objref, ULONG size, GUID *clsid, ULONG *cls
     for (ULONG i = 0; i < count; i++) {
         if (at > blob.Size || sizes[i] > blob.Size - at)
             return FALSE;
-        if (!memcmp(&clsids[i], &CLSID_InstantiationInfo, sizeof(GUID))) {
-            READER p = {blob.Data + at + SERIALIZATION_HEADERS, sizes[i] - SERIALIZATION_HEADERS, 0};
+        if (!memcmp(&clsids[i], property, sizeof(GUID))) {
             if (sizes[i] < SERIALIZATION_HEADERS)
                 return FALSE;
-            return take(&p, clsid, 16) && u32(&p, clsctx) && u32(&p, flags);
+            *data = blob.Data + at + SERIALIZATION_HEADERS;
+            *bytes = sizes[i] - SERIALIZATION_HEADERS;
+            return TRUE;
         }
         at += sizes[i];
     }
     return FALSE;
+}
+
+BOOL RsActivationRequest(const BYTE *objref, ULONG size, GUID *clsid, ULONG *clsctx, ULONG *flags)
+{
+    const BYTE *data;
+    ULONG bytes;
+    if (!RsActivationProperty(objref, size, &CLSID_InstantiationInfo, &data, &bytes))
+        return FALSE;
+    READER p = {data, bytes, 0};
+    return take(&p, clsid, 16) && u32(&p, clsctx) && u32(&p, flags);
 }
 
 /* whether the classes of the machine or of the caller register a server outside the caller's process for a class. */
