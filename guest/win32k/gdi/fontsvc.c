@@ -95,6 +95,16 @@ ULONG NTAPI NtGdiGetFontData(HDC hdc, DWORD table, DWORD offset, PVOID buffer, U
 
 static ULONG name_chars(FONT_FACE *f, unsigned id, PWSTR out, ULONG capacity)
 {
+    /* measured on windows 11: a named instance of a variable font gives the names of its face, not those of the file. */
+    PCWSTR own = !f->Instance ? nullptr : id == 1 ? f->Family : id == 2 ? f->Style : id == 3 || id == 4 ? f->FullName : nullptr;
+    if (own) {
+        ULONG n = (ULONG)wcslen(own);
+        if (n >= capacity)
+            n = capacity - 1;
+        memcpy(out, own, n * sizeof(WCHAR));
+        out[n] = 0;
+        return n;
+    }
     size_t length = 0;
     if (!mime_ttf_name(&f->Ttf, id, (uint16_t *)out, capacity, &length))
         return 0;

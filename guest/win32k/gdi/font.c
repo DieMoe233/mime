@@ -1093,8 +1093,15 @@ static FONT_FACE *match_family(PCWSTR name, LONG weight, BOOLEAN italic)
             }
             if (!!f->Italic != italic)
                 score += 1000;
-            /* of two faces as far, the first by its full name, the order windows has loaded them in. */
-            if (score < best_score || (score == best_score && best && _wcsicmp(f->FullName, best->FullName) < 0)) {
+            /*
+             * of two faces as far, the first in the order windows has loaded them in: by the full name, and the
+             * instances of one variable font as the font lists them.
+             */
+            BOOLEAN first = FALSE;
+            if (score == best_score && best)
+                first = f->Instance && best->Instance && f->File == best->File ? f->Instance < best->Instance
+                                                                                : _wcsicmp(f->FullName, best->FullName) < 0;
+            if (score < best_score || first) {
                 best_score = score;
                 best = f;
             }
