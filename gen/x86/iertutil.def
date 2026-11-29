@@ -1,0 +1,26 @@
+LIBRARY iertutil.dll
+EXPORTS
+    IeCompatLogEvent=_IeCompatLogEvent@28 @16 NONAME
+    IeCompatLoggingEnabled=_IeCompatLoggingEnabled@0 @17 NONAME
+    IeCoCreateUserBroker=_IeCoCreateUserBroker@4 @58 NONAME
+    DllCanUnloadNow=_DllCanUnloadNow@0 @120 PRIVATE
+    DllGetActivationFactory=_DllGetActivationFactory@8 @121 PRIVATE
+    DllGetClassObject=_DllGetClassObject@12 @131 PRIVATE
+    FastMimeGetFileExtension=_FastMimeGetFileExtension@20 @132
+    IeRegReleaseKeys=_IeRegReleaseKeys@0 @169 NONAME
+    IeIsPolicyKeyPresentA=_IeIsPolicyKeyPresentA@12 @173 NONAME
+    IeGetValue=_IeGetValue@28 @650 NONAME
+    IeGetExtValue=IeGetExtValue @651 NONAME
+    IeSetValue=_IeSetValue@20 @654 NONAME
+    IeSetExtValue=IeSetExtValue @655 NONAME
+    IeDeleteValue=_IeDeleteValue@8 @656 NONAME
+    IeGetKeyPath=_IeGetKeyPath@16 @690 NONAME
+    IeFeatureValue=_IeFeatureValue@8 @700 NONAME
+    IeIsFeatureEnabled=_IeIsFeatureEnabled@4 @701 NONAME
+    IeIsFeatureEnabledEx=_IeIsFeatureEnabledEx@8 @702 NONAME
+    IeQueryFeatureDword=_IeQueryFeatureDword@12 @703 NONAME
+    IeInternetIsSuffixTld=_IeInternetIsSuffixTld@8 @706 NONAME
+    IeConfigBool=_IeConfigBool@4 @791 NONAME
+    IeConfigDword=_IeConfigDword@4 @793 NONAME
+    IeGetBrowserProfileDataFilePath=_IeGetBrowserProfileDataFilePath@16 @820 NONAME
+    IeGetBrowserElevationBroker=_IeGetBrowserElevationBroker@12 @855 NONAME

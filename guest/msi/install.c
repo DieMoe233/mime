@@ -1426,6 +1426,7 @@ static void *extract_begin(void *context, const MIME_CAB_FILE *file)
         if (plan->Done || !plan->Cabinet || wcscmp(plan->Cabinet, extract->Cabinet) || !plan->Key || _wcsicmp(plan->Key, name))
             continue;
         plan->Done = TRUE;
+        MimeMsiDialogFileProgress(FALSE, plan->Size);
         EXTRACT_FILE *entry = MimeMsiAllocate(sizeof(*entry));
         if (!entry) {
             extract->Error = ERROR_NOT_ENOUGH_MEMORY;
@@ -1614,6 +1615,10 @@ static UINT execute_files(MIME_MSI_PACKAGE *package)
             if (!file->ParentTarget)
                 error = keeps_existing(file, &keep);
         }
+        ULONGLONG bytes = 0;
+        for (MIME_MSI_FILE_PLAN *file = package->Files; file; file = file->Next)
+            bytes += file->Size;
+        MimeMsiDialogFileProgress(TRUE, bytes);
         /* each cabinet is read once, in the order the plan first names it. */
         for (MIME_MSI_FILE_PLAN *file = package->Files; file && !error; file = file->Next) {
             if (!file->Cabinet || file->Done)
@@ -1633,6 +1638,7 @@ static UINT execute_files(MIME_MSI_PACKAGE *package)
             if (file->Cabinet)
                 continue;
             error = copy_planned_file(package, file);
+            MimeMsiDialogFileProgress(FALSE, file->Size);
             if (error)
                 DbgPrint("msi: copying %ws to %ws failed with error %u\n", file->Source ? file->Source : L"(data)", file->Target, error);
         }

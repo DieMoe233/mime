@@ -216,6 +216,9 @@ typedef struct MIME_MSI_PACKAGE {
     BOOL Removing, RebootAtEnd, RebootNow;
     BOOL NoRollback;
     BOOL FirstSequenceDone;
+    /* the sequence ExecuteAction runs, and whether it ran. */
+    PCWSTR ExecuteSequence;
+    BOOL Executed;
     UINT LastCustomActionError;
     PWSTR LaunchMessage;
     BYTE *ComponentInstalled;
@@ -247,7 +250,19 @@ UINT MimeMsiCustomActionLookup(MIME_MSI_PACKAGE *package, PCWSTR name, MIME_MSI_
 void MimeMsiCustomActionFree(MIME_MSI_CA_ROW *row);
 UINT MimeMsiRunCustomAction(MSIHANDLE handle, MIME_MSI_PACKAGE *package, MIME_MSI_CA_ROW *row, PWSTR *message);
 UINT MimeMsiRunScript(MSIHANDLE handle, MIME_MSI_PACKAGE *package);
+UINT MimeMsiServerCachePackage(MIME_MSI_PACKAGE *package, PCWSTR product, PCWSTR source);
+UINT MimeMsiServerRemovePackage(MIME_MSI_PACKAGE *package, PCWSTR product);
+UINT MimeMsiResolveScope(MIME_MSI_PACKAGE *package);
 UINT MimeMsiRunInterfaceSequence(MSIHANDLE handle, PCWSTR name);
+/* the dialogs a package authors: shown as actions of the interface sequence, fed by the messages of the installation. */
+BOOL MimeMsiDialogExists(MIME_MSI_PACKAGE *package, PCWSTR name);
+UINT MimeMsiDialogAction(MSIHANDLE handle, MIME_MSI_PACKAGE *package, PCWSTR name);
+void MimeMsiDialogBegin(UINT level, HWND owner);
+void MimeMsiDialogEnd(void);
+HWND MimeMsiDialogOwner(void);
+int MimeMsiDialogMessage(MSIHANDLE install, UINT kind, UINT type, MSIHANDLE record, PCWSTR text);
+HWND MimeMsiInterfaceOwner(void);
+void MimeMsiDialogFileProgress(BOOL start, ULONGLONG bytes);
 BOOL MimeMsiComponentKeyPathMissing(MIME_MSI_PACKAGE *package, PCWSTR name);
 void MimeMsiClearScript(MIME_MSI_PACKAGE *package);
 UINT MimeMsiRunRollback(MIME_MSI_PACKAGE *package);

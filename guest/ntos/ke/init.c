@@ -286,6 +286,7 @@ static void KiPhase1Initialization(PVOID context)
 {
     KiBootStamp("phase1");
     PspStartReaper();
+    ExpStartEtw();
     MiInitializeLoadedModules();
     IoInitialize();
     KiBootStamp("io");

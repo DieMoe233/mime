@@ -1106,11 +1106,22 @@ static HRESULT STDMETHODCALLTYPE map_has_key(void *This, HSTRING key, BOOLEAN *o
     return S_OK;
 }
 
+static HRESULT view_new(JSON *j, void **out);
+
 static HRESULT STDMETHODCALLTYPE map_get_view(void *This, void **out)
 {
-    if (out)
-        *out = nullptr;
-    return E_NOTIMPL;
+    if (!out)
+        return E_POINTER;
+    return view_new(json_of(This), out);
+}
+
+/* a view too small to split gives no halves, as the collections of windows do. */
+static HRESULT STDMETHODCALLTYPE map_split(void *This, void **first, void **second)
+{
+    if (!first || !second)
+        return E_POINTER;
+    *first = *second = nullptr;
+    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE map_insert(void *This, HSTRING key, IUnknown *value, BOOLEAN *replaced)
@@ -1262,9 +1273,9 @@ static HRESULT STDMETHODCALLTYPE vector_get_size(void *This, UINT32 *out)
 
 static HRESULT STDMETHODCALLTYPE vector_get_view(void *This, void **out)
 {
-    if (out)
-        *out = nullptr;
-    return E_NOTIMPL;
+    if (!out)
+        return E_POINTER;
+    return view_new(json_of(This), out);
 }
 
 static IUnknown *identity(void *p)
@@ -1467,6 +1478,62 @@ static const WRT_CLASS g_array_class = {L"Windows.Data.Json.JsonArray",
                                         json_destroy};
 const void *const JsonArrayVtbls[] = {g_array_vtbl,      JsonValueVtbl,      g_vector_vtbl,
                                             g_elements_vtbl,   g_stringable_vtbl, &WrtWeakSourceVtbl};
+
+/* ------------------------------------------------------------------ views */
+
+static const void *const g_map_view_vtbl[] = {WRT_SLOTS_INSPECTABLE, map_lookup, map_get_size, map_has_key, map_split};
+static const void *const g_vector_view_vtbl[] = {WRT_SLOTS_INSPECTABLE, vector_get_at, vector_get_size,
+                                                 vector_index_of, vector_get_many};
+
+static const WRT_CLASS g_map_view_class = {
+    L"Windows.Foundation.Collections.IMapView`2<String, Windows.Data.Json.IJsonValue>",
+    2,
+    {&IID_IMapView_String_IJsonValue, &IID_IIterable_Pair_String_IJsonValue},
+    0,
+    json_destroy};
+static const WRT_CLASS g_vector_view_class = {
+    L"Windows.Foundation.Collections.IVectorView`1<Windows.Data.Json.IJsonValue>",
+    2,
+    {&IID_IVectorView_IJsonValue, &IID_IIterable_IJsonValue},
+    0,
+    json_destroy};
+
+/* a copy of the members or elements as they are now, which no change to the container reaches. */
+static HRESULT view_new(JSON *j, void **out)
+{
+    *out = nullptr;
+    JSON *v = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*v));
+    if (!v)
+        return E_OUTOFMEMORY;
+    BOOL object = j->Type == JSON_OBJECT;
+    const void *vtables[] = {object ? g_map_view_vtbl : g_vector_view_vtbl, object ? g_pairs_vtbl : g_elements_vtbl};
+    WrtAgileInit(&v->Object, object ? &g_map_view_class : &g_vector_view_class, vtables);
+    InitializeSRWLock(&v->Lock);
+    v->Type = j->Type;
+    HRESULT hr = S_OK;
+    AcquireSRWLockShared(&j->Lock);
+    for (UINT32 i = 0; i < j->Count && SUCCEEDED(hr); i++) {
+        if (!grow(v)) {
+            hr = E_OUTOFMEMORY;
+        } else if (object) {
+            hr = WindowsDuplicateString(j->Members[i].Name, &v->Members[v->Count].Name);
+            if (SUCCEEDED(hr)) {
+                v->Members[v->Count].Value = j->Members[i].Value;
+                add_ref(v->Members[v->Count++].Value);
+            }
+        } else {
+            v->Items[v->Count] = j->Items[i];
+            add_ref(v->Items[v->Count++]);
+        }
+    }
+    ReleaseSRWLockShared(&j->Lock);
+    if (FAILED(hr)) {
+        WrtAgileRelease((WRT_IFACE *)WrtAgileIface(&v->Object));
+        return hr;
+    }
+    *out = WrtAgileIface(&v->Object);
+    return S_OK;
+}
 
 /* ------------------------------------------------------------------ factories */
 

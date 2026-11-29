@@ -364,6 +364,15 @@ DWORD RsCallerOf(handle_t binding, void *handle)
     return pid;
 }
 
+UINT64 RsPrimaryOxidOf(handle_t binding, void *handle)
+{
+    AcquireSRWLockShared(&g_rs_lock);
+    RS_PROCESS *p = check_caller(binding, handle);
+    UINT64 oxid = p && p->Primary ? p->Primary->Id : 0;
+    ReleaseSRWLockShared(&g_rs_lock);
+    return oxid;
+}
+
 ULONG RsNextThreadId(void)
 {
     return (ULONG)InterlockedExchangeAdd(&g_next_thread_id, 1);
@@ -962,8 +971,8 @@ error_status_t WINAPI ILocalObjectExporter_GetUpdatedResolverBindings_s(handle_t
 /* ------------------------------------------------------------------ IMachineActivatorControl */
 
 /*
- * a surrogate, dllhost.exe, tells the activator how far it got. DcomLaunch watches them to know when one can take a
- * class; mime starts no surrogate yet, so the calls are only checked.
+ * a surrogate, dllhost.exe, tells the activator how far it got. once started it gives the ILocalSystemActivator it
+ * marshaled in its primary apartment, which takes the activations of the classes of its AppID; stopped, it takes none.
  */
 static long surrogate_notice(handle_t binding, PHPROCESS handle, error_status_t *prpcstat)
 {
@@ -975,7 +984,15 @@ long WINAPI IMachineActivatorControl_NotifySurrogateStarted_s(handle_t hRpc, PHP
                                                              unsigned long cPackages, RPCSS_HSTRING *packages,
                                                              PROCESS_ACTIVATOR_TOKEN *pToken, error_status_t *prpcstat)
 {
-    return surrogate_notice(hRpc, phProcess, prpcstat);
+    *prpcstat = RPC_S_OK;
+    DWORD pid = RsCallerOf(hRpc, phProcess);
+    UINT64 oxid = RsPrimaryOxidOf(hRpc, phProcess);
+    if (!pid || !pToken)
+        return E_ACCESSDENIED;
+    if (!oxid)
+        return E_UNEXPECTED;
+    RsScmSurrogateStarted(pid, oxid, &pToken->processGuid, &pToken->activatorGuid);
+    return S_OK;
 }
 
 long WINAPI IMachineActivatorControl_NotifySurrogateInitializing_s(handle_t hRpc, PHPROCESS phProcess,
@@ -993,7 +1010,10 @@ long WINAPI IMachineActivatorControl_NotifySurrogateReady_s(handle_t hRpc, PHPRO
 long WINAPI IMachineActivatorControl_NotifySurrogateStopped_s(handle_t hRpc, PHPROCESS phProcess,
                                                              error_status_t *prpcstat)
 {
-    return surrogate_notice(hRpc, phProcess, prpcstat);
+    long hr = surrogate_notice(hRpc, phProcess, prpcstat);
+    if (SUCCEEDED(hr))
+        RsScmSurrogateStopped(RsCallerOf(hRpc, phProcess));
+    return hr;
 }
 
 long WINAPI IMachineActivatorControl_NotifySurrogatePaused_s(handle_t hRpc, PHPROCESS phProcess,

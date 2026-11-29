@@ -2433,7 +2433,7 @@ MimeTtfHinter *mime_ttf_hinter_new(const MimeTtfFont *font, const MimeAllocator 
     h->scan_type = h->defaults.scan_type;
     /* the compatible widths take the advance of the glyph fitted without cleartype. */
     if ((flags & MIME_TTF_HINT_CLEARTYPE) && (flags & MIME_TTF_HINT_COMPAT_WIDTHS) && h->glyph_hinting)
-        h->plain = mime_ttf_hinter_new(font, alloc, ppem_x, ppem_y, 0);
+        h->plain = mime_ttf_hinter_new(font, alloc, ppem_x, ppem_y, flags & MIME_TTF_HINT_KEEP_CVT);
     return h;
 }
 
@@ -2565,6 +2565,12 @@ static void run_glyph_program(const MimeTtfHinter *hc, HGlyph *g, Code program, 
     bool ok = run_program(&ex, program, PROGRAM_GLYPH);
     if (ok && ex.links && !ex.phase_done)
         phase_run(&ex);
+    /*
+     * measured on windows 11: the truetype driver runs the glyph programs on the control values of the size, so what
+     * one writes the next reads. Symbol sets the bearing of a glyph from a value another glyph left there.
+     */
+    if (h->flags & MIME_TTF_HINT_KEEP_CVT)
+        memcpy(h->cvt, cvt, cvt_bytes);
     mime_free(&h->alloc, scratch);
     g->hinted_ok = ok;
     /* a program that fails leaves the glyph as scaled, not half fitted. */

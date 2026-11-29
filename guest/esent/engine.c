@@ -255,6 +255,9 @@ ULONG64 ese_next_stamp(INSTANCE *inst)
 
 JET_ERR ese_commit(SESSION *sess, JET_GRBIT grbit)
 {
+    /* outside a transaction, waiting for the commits of level 0 to reach the log only flushes it. */
+    if (!sess->level && (grbit & (JET_bitWaitLastLevel0Commit | JET_bitWaitAllLevel0Commit)))
+        return JET_errSuccess;
     if (!sess->level)
         return JET_errNotInTransaction;
     if (sess->level > 1) {

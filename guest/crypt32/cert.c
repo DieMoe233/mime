@@ -357,6 +357,22 @@ BOOL WINAPI CertGetCertificateContextProperty(PCCERT_CONTEXT pCertContext, DWORD
             return CrFail(CRYPT_E_NOT_FOUND);
         return CrReturnData(&spec, sizeof(spec), pvData, pcbData);
     }
+    case CERT_SIGN_HASH_CNG_ALG_PROP_ID: {
+        /* measured on windows 11: made from the signature algorithm when asked, the key's name then the hash's. */
+        PCCRYPT_OID_INFO info = CryptFindOIDInfo(CRYPT_OID_INFO_OID_KEY,
+                                                 pCertContext->pCertInfo->SignatureAlgorithm.pszObjId,
+                                                 CRYPT_SIGN_ALG_OID_GROUP_ID);
+        if (!info || !info->pwszCNGAlgid)
+            return CrFail(CRYPT_E_NOT_FOUND);
+        WCHAR text[64] = {0};
+        if (info->pwszCNGExtraAlgid && *info->pwszCNGExtraAlgid && wcslen(info->pwszCNGExtraAlgid) < 31) {
+            lstrcpyW(text, info->pwszCNGExtraAlgid);
+            lstrcatW(text, L"/");
+        }
+        if (wcslen(info->pwszCNGAlgid) < 31)
+            lstrcatW(text, info->pwszCNGAlgid);
+        return CrReturnData(text, ((DWORD)wcslen(text) + 1) * sizeof(WCHAR), pvData, pcbData);
+    }
     }
     if (!CrCertHash(pCertContext, dwPropId, hash, &size))
         return CrFail(CRYPT_E_NOT_FOUND);

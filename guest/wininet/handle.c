@@ -827,6 +827,7 @@ DECLSPEC_EXPORT BOOL WINAPI InternetQueryOptionW(HINTERNET handle, DWORD option,
                               option == INTERNET_OPTION_SECURITY_CERTIFICATE_STRUCT ||
                               option == INTERNET_OPTION_SECURITY_CERTIFICATE ||
                               option == INTERNET_OPTION_SECURITY_KEY_BITNESS ||
+                              option == INTERNET_OPTION_SERVER_CERT_CHAIN_CONTEXT ||
                               option == INTERNET_OPTION_DATAFILE_NAME || option == INTERNET_OPTION_KEEP_CONNECTION
                           ? ERROR_INTERNET_INCORRECT_HANDLE_TYPE
                           : ERROR_INTERNET_INVALID_OPTION);
@@ -850,6 +851,21 @@ DECLSPEC_EXPORT BOOL WINAPI InternetQueryOptionW(HINTERNET handle, DWORD option,
         ok = QueryCertificate(object, buffer, length);
     } else if (option == INTERNET_OPTION_SECURITY_CERTIFICATE) {
         ok = QueryCertificateText(object, buffer, length);
+    } else if (option == INTERNET_OPTION_SERVER_CERT_CHAIN_CONTEXT) {
+        /* the caller frees the chain with CertFreeCertificateChain. */
+        PCCERT_CHAIN_CONTEXT chain = nullptr;
+        if (*length < sizeof(chain) || !buffer) {
+            *length = sizeof(chain);
+            ok = InetFail(ERROR_INSUFFICIENT_BUFFER);
+        } else if (!object->Certificate) {
+            ok = InetFail(ERROR_INTERNET_INCORRECT_HANDLE_STATE);
+        } else if (!(chain = InetCertificateChain(object->Certificate))) {
+            ok = InetFail(ERROR_INTERNET_SEC_INVALID_CERT);
+        } else {
+            *(PCCERT_CHAIN_CONTEXT *)buffer = chain;
+            *length = sizeof(chain);
+            ok = TRUE;
+        }
     } else if (option == INTERNET_OPTION_DATAFILE_NAME) {
         /* without a cache, responses have no backing file. */
         ok = InetFail(ERROR_INTERNET_ITEM_NOT_FOUND);

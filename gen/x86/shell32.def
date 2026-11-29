@@ -74,6 +74,7 @@ EXPORTS
     SHQueryRecycleBinA=_SHQueryRecycleBinA@8
     SHQueryRecycleBinW=_SHQueryRecycleBinW@8
     SHFileOperationW=_SHFileOperationW@4
+    SHGetDataFromIDListA=_SHGetDataFromIDListA@20 @491
     SHGetDataFromIDListW=_SHGetDataFromIDListW@20 @492
     SHGetDesktopFolder=_SHGetDesktopFolder@4
     SHGetFileInfoA=_SHGetFileInfoA@20

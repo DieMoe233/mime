@@ -500,6 +500,9 @@ typedef struct FONT_INSTANCE {
     UCHAR Smooth; /* FONT_SMOOTH_*. */
     float ScaleX;
     float ScaleY;
+    LONG CellScale;               /* 16.16 pixels to a unit for the leading and the widths of a cell height, 0 for the size. */
+    LONG Scale16;                 /* 16.16 pixels to a unit, of the cell height or else of the size. */
+    LONG CellAscent, CellDescent; /* of a cell height the size does not say, -1 for those of the size. */
     TEXTMETRICW Metrics;
     LONG UnderlinePos;
     LONG UnderlineSize;
@@ -703,6 +706,7 @@ typedef struct W32THREAD {
     ULONG CaptureNc;  /* nc hit code of a capture held by the frame. */
     UCHAR KeyState[256]; /* bit 7 down, bit 0 toggled, as seen by this thread. */
     BOOLEAN SendAnsi; /* the NtUserMessageCall under way gave ansi strings. */
+    WNDPROC CallProc;  /* the procedure user32 asked the send under way to run in place of the window's, as unicode. */
     DWORD StateFlags; /* NtUserSetThreadState. */
     struct {
         HWND Hwnd;
@@ -737,7 +741,7 @@ typedef struct W32THREAD {
     struct KEY_CHARS {
         ULONG Scan;
         ULONG Time;
-        BOOLEAN Used, Translated;
+        BOOLEAN Used, Translated, Injected;
         UCHAR Count;
         struct {
             USHORT Message;
@@ -806,6 +810,9 @@ HMODULE ClientLoadLibrary(PCWSTR library, PCWSTR init);
 HANDLE ClientCopyImage(HANDLE image, UINT type, int cx, int cy, UINT flags);
 PVOID ClientAllocExtraBytes(ULONG size);
 void ClientFreeExtraBytes(struct WND *w, PVOID bytes);
+BOOLEAN ClientLoadOle(void);
+BOOLEAN ClientRegisterDragDrop(HWND hwnd);
+void ClientRevokeDragDrop(HWND hwnd);
 BOOL ClientMonitorEnumProc(HMONITOR monitor, HDC dc, const RECT *rect, LPARAM lparam, ULONG64 proc);
 void WndExtraChanged(struct WND *w, ULONG offset, ULONG size);
 LRESULT ClientCallWindowProc(struct WND *w, WNDPROC proc, BOOLEAN ansi, UINT msg, WPARAM wparam, LPARAM lparam,
@@ -990,6 +997,9 @@ typedef struct WND {
     const ULONG Flags;
     DWORD CreateStyle; /* the style CreateWindowEx was asked for. */
     BOOLEAN ShownInactive; /* shown without activation: the focus the host gives it next is not the program's. */
+    BOOLEAN SyncPaint;     /* SetWindowPos invalidated it: its frame and background are drawn before the call returns. */
+    PWSTR CreateName;      /* the name it was made with, its text once DefWindowProc handles WM_NCCREATE. */
+    ULONG CreateNameChars;
     const USHORT Fnid; /* FNID_* of the procedure user32 runs it with, from its class or NtUserSetWindowFNID. */
     const RECT WindowRect; /* screen coordinates of the window's DPI awareness. */
     const RECT ClientRect; /* screen coordinates of the window's DPI awareness. */
@@ -1172,12 +1182,14 @@ void FrameAdjustRect(RECT *r, DWORD style, DWORD ex_style, UINT dpi);
 void FrameClientFromWindow(RECT *r, DWORD style, DWORD ex_style, UINT dpi);
 LRESULT FrameHitTest(WND *w, POINT pt);
 void FramePaint(WND *w);
+void FramePrint(WND *w, DC *dc);
 BOOLEAN FrameIsDark(WND *w);
 BOOLEAN FrameThemed(void);
 BOOLEAN FrameDrawScrollPart(SURFACE *s, const REGION *clip, const RECT *r, int part, int state, UINT dpi);
 
 /* scrollbar.c: the scroll bars of a frame, drawn and tracked as DefWindowProc does. */
 void ScrollPaint(WND *w, SURFACE *s, const REGION *clip);
+void ScrollPaintAt(WND *w, SURFACE *s, const REGION *clip, POINT origin);
 void ScrollRedraw(WND *w);
 void ScrollMouse(WND *w, UINT msg, LONG hit, POINT pt);
 void ScrollTrack(WND *w, int bar, POINT pt);
@@ -1401,6 +1413,13 @@ void MenuBarPaintIcon(WND *w, SURFACE *s, const REGION *clip, const RECT *area);
 ULONG_PTR MenuBarCall(WND *w, PVOID user_request);
 extern WND *MenuBarCalcWindow;               /* the window a WM_NCCALCSIZE from the window manager is for. */
 void MenuWindowSetMenu(WND *w, HMENU menu); /* a top level window's menu bar, with the count of its users. */
+/* menuloop.c: the popup menus and the loop that tracks them. */
+LRESULT MenuWindowProc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam);
+BOOLEAN MenuDefault(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, LRESULT *result);
+void MenuCancel(WND *w);
+void MenuForegroundChanged(void);
+void MenuThreadGone(W32THREAD *t);
+WND *WndCreateMenuWindow(HWND owner, BOOLEAN rtl);
 void MenuRefreshWindowState(WND *w);
 void ClipboardWindowDestroyed(WND *w);
 void ClipboardDisown(WND *w);
@@ -1465,6 +1484,8 @@ ULONG MonitorGeneration(void);
 
 /* the handle of the host's layout, the one layout every thread has. */
 HKL KeyboardCurrentLayout(void);
+/* the character a virtual key types with a key state, as ToUnicode of the layout gives it. */
+WCHAR KeyboardChar(UINT vk, const BYTE *state);
 RECT MonitorVirtualScreen(void);
 BOOLEAN MonitorCoveredBy(const RECT *rect);
 LONG MonitorFromDeviceName(PCWSTR name);

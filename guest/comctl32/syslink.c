@@ -55,6 +55,7 @@ typedef struct LHITTESTINFO_ {
 typedef struct PIECE {
     int Start, Length;
     int Link; /* -1 outside links. */
+    BOOL Spaced; /* white space comes before it. */
     RECT Rect;
 } PIECE;
 
@@ -179,6 +180,8 @@ static BOOL parse(SYSLINK *s, PCWSTR markup)
             memset(p, 0, sizeof(*p));
             p->Start = (int)count;
             p->Link = link;
+            p->Spaced = count && (s->Text[count - 1] == L' ' || s->Text[count - 1] == L'\t' ||
+                                  s->Text[count - 1] == L'\r' || s->Text[count - 1] == L'\n');
             in_word = TRUE;
         }
         if (space)
@@ -219,10 +222,11 @@ static int layout(SYSLINK *s, HDC dc, int width)
         BOOL forced = FALSE;
         for (int k = i ? s->Pieces[i - 1].Start + s->Pieces[i - 1].Length : 0; k < p->Start && !forced; k++)
             forced = s->Text[k] == L'\n';
-        if (!first && (forced || x + space.cx + size.cx > width)) {
+        /* a piece that starts where a link starts or ends, with no space before it, stays against the one before. */
+        if (!first && (forced || (p->Spaced && x + space.cx + size.cx > width))) {
             x = 0;
             y += tm.tmHeight;
-        } else if (!first) {
+        } else if (!first && p->Spaced) {
             x += space.cx;
         }
         p->Rect.left = x;
@@ -276,8 +280,13 @@ static void paint(SYSLINK *s, HDC dc)
 {
     RECT client;
     GetClientRect(s->Hwnd, &client);
+    /* the parent gives the brush and the color of the plain text, as it does for a static control. */
+    HBRUSH brush = (HBRUSH)SendMessageW(GetParent(s->Hwnd), WM_CTLCOLORSTATIC, (WPARAM)dc, (LPARAM)s->Hwnd);
+    COLORREF plain_color = GetTextColor(dc);
+    if (!brush)
+        brush = GetSysColorBrush(COLOR_BTNFACE);
     if ((s->Style & LWS_TRANSPARENT) == 0 || FAILED(DrawThemeParentBackground(s->Hwnd, dc, &client)))
-        FillRect(dc, &client, GetSysColorBrush(COLOR_BTNFACE));
+        FillRect(dc, &client, brush);
     HGDIOBJ old = SelectObject(dc, s->Font ? s->Font : GetStockObject(DEFAULT_GUI_FONT));
     layout(s, dc, client.right - client.left);
     LOGFONTW lf;
@@ -292,7 +301,7 @@ static void paint(SYSLINK *s, HDC dc)
         BOOL link = p->Link >= 0;
         SelectObject(dc, link ? underlined : plain);
         SetTextColor(dc, !enabled ? GetSysColor(COLOR_GRAYTEXT)
-                                  : link ? GetSysColor(COLOR_HOTLIGHT) : GetSysColor(COLOR_WINDOWTEXT));
+                                  : link ? GetSysColor(COLOR_HOTLIGHT) : plain_color);
         int x = p->Rect.left;
         if (s->Style & LWS_RIGHT) {
             int used = 0;
@@ -302,6 +311,10 @@ static void paint(SYSLINK *s, HDC dc)
             x += client.right - client.left - used;
         }
         TextOutW(dc, x, p->Rect.top, s->Text + p->Start, p->Length);
+        /* the underline of a link runs under the spaces between its words. */
+        if (link && i + 1 < s->PieceCount && s->Pieces[i + 1].Link == p->Link && s->Pieces[i + 1].Spaced &&
+            s->Pieces[i + 1].Rect.top == p->Rect.top)
+            TextOutW(dc, x + p->Rect.right - p->Rect.left, p->Rect.top, L" ", 1);
         if (link && s->Focus == p->Link && GetFocus() == s->Hwnd) {
             RECT focus = {x, p->Rect.top, x + p->Rect.right - p->Rect.left, p->Rect.bottom};
             DrawFocusRect(dc, &focus);

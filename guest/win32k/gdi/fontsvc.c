@@ -117,6 +117,12 @@ static ULONG ansi_bytes(PCWSTR text)
     return n;
 }
 
+/* a font unit value at the scale of the instance, as the driver of windows multiplies it. */
+static LONG scaled(const FONT_INSTANCE *fi, LONG units)
+{
+    return fi->ScaleX == fi->ScaleY ? FontFixMul(fi->Scale16, units) : round_f((float)units * fi->ScaleY);
+}
+
 /*
  * as win32kfull's GrepGetOutlineTextMetrics: a size of 232 bytes or less takes that much of the structure alone, a
  * size short of the strings gives 0, and a larger one gets everything with the rest zeroed. on success the TMDIFF
@@ -138,13 +144,46 @@ ULONG NTAPI NtGdiGetOutlineTextMetricsInternalW(HDC hdc, ULONG size, OUTLINETEXT
     UserEnter();
     DC *dc = DcLookup(hdc);
     FONT_INSTANCE *fi = dc ? DcGetFont(dc) : nullptr;
-    /* a raster font has no outline metrics. */
-    if (fi && fi->Face->Raster)
-        fi = nullptr;
-    if (fi) {
+    BOOLEAN raster = fi && fi->Face->Raster;
+    if (raster) {
+        /*
+         * a raster font has outline metrics on windows 11, made by vBmfdFill_IFIMETRICS of the bitmap driver from the
+         * face before it is stretched: the em is the height less the internal leading, the lines are a twelfth of the
+         * height thick, the strikeout sits a third up the em. the family is both names, the other two are empty.
+         */
+        const FNT_INFO *fnt = &fi->Face->Fnt;
+        const TEXTMETRICW *tm = &fi->Metrics;
+        LONG kx = (LONG)fi->ScaleX, ky = (LONG)fi->ScaleY;
+        LONG tall = fnt->PixHeight, lead = W32Max(0, (LONG)fnt->InternalLeading), em = tall - lead;
+        LONG thick = tall <= 12 ? 1 : tall / 12, descent = tall - fnt->Ascent;
+        LONG under = (thick + 1) / 2 - descent;
+        if (under + thick / 2 + 1 <= 0)
+            under = -(thick / 2) - 1;
+        wcscpy(family, fi->Face->Family);
+        wcscpy(face_name, fi->Face->Family);
+        style[0] = full[0] = 0;
+        otm.otmTextMetrics = *tm;
+        BOOLEAN swiss = (fnt->PitchAndFamily & 0xF0) == FF_SWISS;
+        UCHAR panose[10] = {swiss ? 2 : 4, swiss ? 11 : 0, fi->Face->Weight > FW_NORMAL ? 8 : 5,
+                            fnt->PitchAndFamily & 1 ? 0 : 9};
+        memcpy(&otm.otmPanoseNumber, panose, sizeof(PANOSE));
+        otm.otmfsSelection = (tm->tmItalic ? 1 : 0) | (tm->tmWeight > FW_NORMAL ? 0x20 : 0);
+        otm.otmsCharSlopeRise = 1;
+        otm.otmEMSquare = (UINT)em;
+        otm.otmAscent = tm->tmAscent;
+        otm.otmDescent = -tm->tmDescent;
+        otm.otmsCapEmHeight = (UINT)(em / 2 * ky);
+        otm.otmsXHeight = (UINT)(em / 4 * ky);
+        otm.otmrcFontBox = (RECT){0, tm->tmAscent, fnt->MaxWidth * kx, -tm->tmDescent};
+        otm.otmMacAscent = tm->tmAscent;
+        otm.otmMacDescent = -tm->tmDescent;
+        otm.otmsStrikeoutSize = (UINT)(thick * ky);
+        otm.otmsStrikeoutPosition = (fnt->Ascent - lead + 2) / 3 * ky;
+        otm.otmsUnderscoreSize = thick * ky;
+        otm.otmsUnderscorePosition = under * ky;
+    } else if (fi) {
         FONT_FACE *f = fi->Face;
         const MimeTtfMetrics *m = &f->Metrics;
-        float sy = fi->ScaleY, sx = fi->ScaleX;
         ULONG nf = name_chars(f, 1, family, LF_FACESIZE);
         if (!nf)
             nf = (ULONG)wcslen(wcscpy(family, f->Family));
@@ -164,12 +203,15 @@ ULONG NTAPI NtGdiGetOutlineTextMetricsInternalW(HDC hdc, ULONG size, OUTLINETEXT
         if (os2) {
             memcpy(&otm.otmPanoseNumber, os2 + 32, sizeof(PANOSE));
             otm.otmfsSelection = be16(os2 + 62);
+            /* a face made bold or italic says so, and is no longer the regular one. */
+            if (fi->SimBold || fi->SimItalic)
+                otm.otmfsSelection = (otm.otmfsSelection & ~0x40u) | (fi->SimBold ? 0x20 : 0) | (fi->SimItalic ? 1 : 0);
             otm.otmfsType = be16(os2 + 8);
-            otm.otmptSubscriptSize = (POINT){round_f((SHORT)be16(os2 + 10) * sx), round_f((SHORT)be16(os2 + 12) * sy)};
-            otm.otmptSubscriptOffset = (POINT){round_f((SHORT)be16(os2 + 14) * sx), round_f((SHORT)be16(os2 + 16) * sy)};
-            otm.otmptSuperscriptSize = (POINT){round_f((SHORT)be16(os2 + 18) * sx), round_f((SHORT)be16(os2 + 20) * sy)};
+            otm.otmptSubscriptSize = (POINT){scaled(fi, (SHORT)be16(os2 + 10)), scaled(fi, (SHORT)be16(os2 + 12))};
+            otm.otmptSubscriptOffset = (POINT){scaled(fi, (SHORT)be16(os2 + 14)), scaled(fi, (SHORT)be16(os2 + 16))};
+            otm.otmptSuperscriptSize = (POINT){scaled(fi, (SHORT)be16(os2 + 18)), scaled(fi, (SHORT)be16(os2 + 20))};
             otm.otmptSuperscriptOffset =
-                (POINT){round_f((SHORT)be16(os2 + 22) * sx), round_f((SHORT)be16(os2 + 24) * sy)};
+                (POINT){scaled(fi, (SHORT)be16(os2 + 22)), scaled(fi, (SHORT)be16(os2 + 24))};
         }
         otm.otmsCharSlopeRise = 1;
         otm.otmsCharSlopeRun = 0;
@@ -178,33 +220,38 @@ ULONG NTAPI NtGdiGetOutlineTextMetricsInternalW(HDC hdc, ULONG size, OUTLINETEXT
             otm.otmsCharSlopeRun = (SHORT)be16(hhea + 20);
         }
         /* post italicAngle is 16.16 degrees, otmItalicAngle tenths of a degree. */
-        otm.otmItalicAngle = (int)(((LONG64)m->italic_angle * 10) / 65536);
+        /* rounded down, as windows has -164 for the 16.33 degrees of Times New Roman Italic. */
+        otm.otmItalicAngle = (int)(((LONG64)m->italic_angle * 10) >> 16);
         otm.otmEMSquare = (UINT)m->units_per_em;
-        otm.otmAscent = round_f(m->typo_ascender * sy);
-        otm.otmDescent = round_f(m->typo_descender * sy);
-        otm.otmLineGap = (UINT)W32Max(0, round_f(m->typo_line_gap * sy));
-        otm.otmsCapEmHeight = (UINT)W32Max(0, round_f(m->cap_height * sy));
-        otm.otmsXHeight = (UINT)W32Max(0, round_f(m->x_height * sy));
-        otm.otmrcFontBox = (RECT){round_f(m->x_min * sx), round_f(m->y_max * sy), round_f(m->x_max * sx),
-                                  round_f(m->y_min * sy)};
-        otm.otmMacAscent = round_f(m->ascender * sy);
-        otm.otmMacDescent = round_f(m->descender * sy);
-        otm.otmMacLineGap = (UINT)W32Max(0, round_f(m->line_gap * sy));
+        otm.otmAscent = scaled(fi, m->typo_ascender);
+        otm.otmDescent = scaled(fi, m->typo_descender);
+        otm.otmLineGap = (UINT)W32Max(0, scaled(fi, m->typo_line_gap));
+        /* measured on windows 11: half and a quarter of the em, whatever the font says of its capitals. */
+        otm.otmsCapEmHeight = (UINT)W32Max(0, FontFixMul(fi->Scale16, m->units_per_em / 2));
+        otm.otmsXHeight = (UINT)W32Max(0, FontFixMul(fi->Scale16, m->units_per_em / 4));
+        otm.otmrcFontBox = (RECT){scaled(fi, m->x_min), scaled(fi, m->y_max), scaled(fi, m->x_max),
+                                  scaled(fi, m->y_min)};
+        otm.otmMacAscent = scaled(fi, m->ascender);
+        otm.otmMacDescent = scaled(fi, m->descender);
+        otm.otmMacLineGap = (UINT)W32Max(0, scaled(fi, m->line_gap));
         otm.otmusMinimumPPEM = head ? be16(head + 46) : 0;
-        otm.otmsStrikeoutSize = (UINT)W32Max(1, round_f(m->strikeout_size * sy));
-        otm.otmsStrikeoutPosition = round_f(m->strikeout_position * sy);
-        otm.otmsUnderscoreSize = W32Max(1, round_f(m->underline_thickness * sy));
-        otm.otmsUnderscorePosition = round_f(m->underline_position * sy);
+        /* a thin line at a small size is 0 here, as on windows, though it is drawn a pixel thick. */
+        otm.otmsStrikeoutSize = (UINT)W32Max(0, FontFixMul(fi->Scale16, m->strikeout_size));
+        otm.otmsStrikeoutPosition = FontFixMul(fi->Scale16, m->strikeout_position);
+        otm.otmsUnderscoreSize = W32Max(0, FontFixMul(fi->Scale16, m->underline_thickness));
+        otm.otmsUnderscorePosition = FontFixMul(fi->Scale16, m->underline_position);
+    }
+    if (fi) {
         /* the strings follow the structure; the name fields hold their byte offsets. */
         ULONG offset = sizeof(OUTLINETEXTMETRICW);
         otm.otmpFamilyName = (PSTR)(ULONG_PTR)offset;
-        offset += (nf + 1) * sizeof(WCHAR);
+        offset += ((ULONG)wcslen(family) + 1) * sizeof(WCHAR);
         otm.otmpFaceName = (PSTR)(ULONG_PTR)offset;
-        offset += (nface + 1) * sizeof(WCHAR);
+        offset += ((ULONG)wcslen(face_name) + 1) * sizeof(WCHAR);
         otm.otmpStyleName = (PSTR)(ULONG_PTR)offset;
-        offset += (ns + 1) * sizeof(WCHAR);
+        offset += ((ULONG)wcslen(style) + 1) * sizeof(WCHAR);
         otm.otmpFullName = (PSTR)(ULONG_PTR)offset;
-        offset += (nfull + 1) * sizeof(WCHAR);
+        offset += ((ULONG)wcslen(full) + 1) * sizeof(WCHAR);
         otm.otmSize = offset;
         *(ULONG *)diff = 236 + ansi_bytes(family) + ansi_bytes(face_name) + ansi_bytes(style) + ansi_bytes(full);
         memcpy(diff + 4, FontAnsiChars(fi), 4);
@@ -328,6 +375,16 @@ DWORD NTAPI NtGdiGetGlyphIndicesW(HDC hdc, LPCWSTR user_text, int count, LPWORD 
                 USHORT g = FontGlyphIndex(fi, text[i]);
                 /* a raster face has no glyph 0: a character out of its code page is the one missing. */
                 BOOLEAN missing = fi->Face->Raster ? !raster_has(fi->Face, text[i]) : !g;
+                /*
+                 * measured on windows 11: a symbol face has every character of code page 1252 but the unmapped ones
+                 * from 80 to 9f, and f020 to f0ff, whether it has a glyph for it or not.
+                 */
+                if (!fi->Face->Raster && fi->Face->Symbol) {
+                    WCHAR c = text[i];
+                    int byte = FntFromUnicode(1252, c);
+                    missing = !(c < 0x80 || (c >= 0xA0 && c <= 0xFF) || (c >= 0xF020 && c <= 0xF0FF) ||
+                                (c > 0xFF && byte >= 0x80 && byte <= 0x9F));
+                }
                 indices[i] = missing && (flags & GGI_MARK_NONEXISTING_GLYPHS) ? 0xFFFF : g;
             }
             result = (DWORD)count;

@@ -324,8 +324,9 @@ JET_ERR ese_add_column(SESSION *sess, TABLE *table, LPCWSTR name, const JET_COLU
         return JET_errCannotBeTagged;
     if ((grbit & JET_bitColumnEscrowUpdate) && (type != JET_coltypLong || (grbit & JET_bitColumnMultiValued)))
         return JET_errInvalidGrbit;
-    if ((grbit & JET_bitColumnAutoincrement) && ((type != JET_coltypLong && type != JET_coltypCurrency) || tagged ||
-                                                  (grbit & JET_bitColumnMultiValued)))
+    if ((grbit & JET_bitColumnAutoincrement) &&
+        ((type != JET_coltypLong && type != JET_coltypCurrency && type != JET_coltypLongLong) || tagged ||
+         (grbit & JET_bitColumnMultiValued)))
         return JET_errInvalidGrbit;
     if ((grbit & JET_bitColumnVersion) && (type != JET_coltypLong || tagged))
         return JET_errInvalidGrbit;

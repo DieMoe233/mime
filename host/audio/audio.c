@@ -68,7 +68,8 @@ static void destroy(Stream *s)
     free(s);
 }
 
-uint64_t mime_audio_open(MimeVm *vm, uint64_t pa, uint64_t size, uint64_t *stream)
+uint64_t mime_audio_open(MimeVm *vm, uint64_t pa, uint64_t size, uint32_t pid, uint64_t image_pa, uint32_t image_chars,
+                         uint64_t *stream)
 {
     if (size != MIME_AUDIO_STREAM_SIZE)
         return MIME_HC_STATUS_INVALID;

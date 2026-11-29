@@ -56,6 +56,7 @@ static struct {
     struct pw_loop *(*thread_loop_get_loop)(struct pw_thread_loop *);
     struct pw_context *(*context_new)(struct pw_loop *, struct pw_properties *, size_t);
     struct pw_core *(*context_connect)(struct pw_context *, struct pw_properties *, size_t);
+    int (*core_disconnect)(struct pw_core *);
     void (*proxy_destroy)(struct pw_proxy *);
     struct pw_properties *(*properties_new)(const char *, ...);
     struct pw_stream *(*stream_new)(struct pw_core *, const char *, struct pw_properties *);
@@ -69,6 +70,18 @@ static struct {
 } pw;
 
 static struct pw_thread_loop *g_loop;
+static struct pw_context *g_context;
+
+/* the connection of a guest process that plays or records, under the loop's lock. */
+typedef struct Client {
+    struct Client *next;
+    struct pw_core *core;
+    uint32_t pid;
+    uint32_t streams;
+    char name[sizeof(((MimePwProgram *)0)->name)];
+} Client;
+
+static Client *g_clients;
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_synced = PTHREAD_COND_INITIALIZER;
@@ -444,6 +457,7 @@ static bool load(void)
         {&pw.thread_loop_get_loop, "pw_thread_loop_get_loop"},
         {&pw.context_new, "pw_context_new"},
         {&pw.context_connect, "pw_context_connect"},
+        {&pw.core_disconnect, "pw_core_disconnect"},
         {&pw.proxy_destroy, "pw_proxy_destroy"},
         {&pw.properties_new, "pw_properties_new"},
         {&pw.stream_new, "pw_stream_new"},
@@ -492,6 +506,7 @@ bool mime_pipewire_start(void)
     pw.thread_loop_unlock(loop);
     if (!g_registry)
         return false;
+    g_context = context;
     g_loop = loop;
     /* the first list the guest reads already holds what the server tells. */
     struct timespec until;
@@ -586,6 +601,7 @@ void mime_pipewire_list(bool capture, MimeAudioDeviceList *out)
 
 struct MimePwStream {
     struct pw_stream *stream;
+    Client *client;
     struct spa_hook listener;
     MimePwProcess process;
     void *ctx;
@@ -651,8 +667,44 @@ static void positions_of(uint32_t channels, uint32_t *position)
         position[i] = layouts[channels][i];
 }
 
-MimePwStream *mime_pipewire_open(bool capture, uint32_t device, uint32_t rate, uint32_t channels, uint32_t bits,
-                                 bool is_float, MimePwProcess process, void *ctx)
+static Client *client_get(const MimePwProgram *program)
+{
+    for (Client *c = g_clients; c; c = c->next)
+        if (c->pid == program->pid)
+            return c;
+    Client *c = calloc(1, sizeof(*c));
+    if (!c)
+        return nullptr;
+    struct pw_properties *props =
+        pw.properties_new(PW_KEY_APP_NAME, program->name, PW_KEY_APP_PROCESS_BINARY, program->binary,
+                          program->icon[0] ? PW_KEY_APP_ICON_NAME : nullptr, program->icon, nullptr);
+    c->core = props ? pw.context_connect(g_context, props, 0) : nullptr;
+    if (!c->core) {
+        free(c);
+        return nullptr;
+    }
+    c->pid = program->pid;
+    copy(c->name, sizeof(c->name), program->name);
+    c->next = g_clients;
+    g_clients = c;
+    return c;
+}
+
+static void client_put(Client *c)
+{
+    if (--c->streams)
+        return;
+    for (Client **at = &g_clients; *at; at = &(*at)->next)
+        if (*at == c) {
+            *at = c->next;
+            break;
+        }
+    pw.core_disconnect(c->core);
+    free(c);
+}
+
+MimePwStream *mime_pipewire_open(const MimePwProgram *program, bool capture, uint32_t device, uint32_t rate,
+                                 uint32_t channels, uint32_t bits, bool is_float, MimePwProcess process, void *ctx)
 {
     if (!g_loop || !channels || channels > 8)
         return nullptr;
@@ -690,13 +742,19 @@ MimePwStream *mime_pipewire_open(bool capture, uint32_t device, uint32_t rate, u
     char latency[32];
     snprintf(latency, sizeof(latency), "%u/%u", rate / 100, rate);
     pw.thread_loop_lock(g_loop);
-    struct pw_properties *props =
-        pw.properties_new(PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, capture ? "Capture" : "Playback",
-                          PW_KEY_MEDIA_ROLE, "Game", PW_KEY_APP_NAME, "Mime", PW_KEY_NODE_NAME, "Mime",
-                          PW_KEY_NODE_LATENCY, latency, target[0] ? PW_KEY_TARGET_OBJECT : nullptr, target,
-                          PW_KEY_NODE_DONT_RECONNECT, "true", nullptr);
-    s->stream = props ? pw.stream_new(g_core, "Mime", props) : nullptr;
-    bool ok = s->stream != nullptr;
+    s->client = client_get(program);
+    bool ok = s->client != nullptr;
+    if (ok) {
+        s->client->streams++;
+        const char *name = s->client->name;
+        struct pw_properties *props =
+            pw.properties_new(PW_KEY_MEDIA_TYPE, "Audio", PW_KEY_MEDIA_CATEGORY, capture ? "Capture" : "Playback",
+                              PW_KEY_MEDIA_ROLE, "Game", PW_KEY_NODE_NAME, name, PW_KEY_NODE_LATENCY, latency,
+                              target[0] ? PW_KEY_TARGET_OBJECT : nullptr, target, PW_KEY_NODE_DONT_RECONNECT, "true",
+                              nullptr);
+        s->stream = props ? pw.stream_new(s->client->core, name, props) : nullptr;
+        ok = s->stream != nullptr;
+    }
     if (ok) {
         pw.stream_add_listener(s->stream, &s->listener, &stream_events, s);
         ok = pw.stream_connect(s->stream, capture ? PW_DIRECTION_INPUT : PW_DIRECTION_OUTPUT, PW_ID_ANY,
@@ -706,6 +764,8 @@ MimePwStream *mime_pipewire_open(bool capture, uint32_t device, uint32_t rate, u
         if (!ok)
             pw.stream_destroy(s->stream);
     }
+    if (!ok && s->client)
+        client_put(s->client);
     pw.thread_loop_unlock(g_loop);
     if (!ok) {
         free(s);
@@ -731,6 +791,7 @@ void mime_pipewire_close(MimePwStream *s)
 {
     pw.thread_loop_lock(g_loop);
     pw.stream_destroy(s->stream);
+    client_put(s->client);
     pw.thread_loop_unlock(g_loop);
     free(s);
 }

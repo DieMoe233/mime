@@ -255,19 +255,30 @@ void ExInitializeTimeZone(void)
 
 /*
  * SystemCurrentTimeZoneInformation: windows' RTL_TIME_ZONE_INFORMATION, the bias, the two names and the two rules of
- * TimeZoneInformation as the kernel loaded them. the dynamic form, SystemDynamicTimeZoneInformation, follows them
+ * TimeZoneInformation as the kernel loaded them, each rule as TIME_FIELDS. the dynamic form, SystemDynamicTimeZoneInformation, follows them
  * with the name of the zone's key and whether its daylight time is off. measured on windows 11 26300: either block
  * is told whole to any room that holds it.
  */
+/* a rule as the registry keeps it, a SYSTEMTIME, in the TIME_FIELDS the answer has: the weekday comes last. */
+typedef struct TZ_FIELDS {
+    SHORT Year, Month, Day, Hour, Minute, Second, Milliseconds, Weekday;
+} TZ_FIELDS;
+
+static TZ_FIELDS rule_fields(const TZ_DATE *d)
+{
+    return (TZ_FIELDS){(SHORT)d->Year, (SHORT)d->Month, (SHORT)d->Day, (SHORT)d->Hour, (SHORT)d->Minute,
+                         (SHORT)d->Second, (SHORT)d->Milliseconds, (SHORT)d->DayOfWeek};
+}
+
 NTSTATUS ExQueryTimeZoneInformation(BOOLEAN dynamic, PVOID info, ULONG length, PULONG returned)
 {
     struct {
         LONG Bias;
         WCHAR StandardName[32];
-        TZ_DATE StandardStart;
+        TZ_FIELDS StandardStart;
         LONG StandardBias;
         WCHAR DaylightName[32];
-        TZ_DATE DaylightStart;
+        TZ_FIELDS DaylightStart;
         LONG DaylightBias;
         WCHAR TimeZoneKeyName[128];
         BOOLEAN DynamicDaylightTimeDisabled;
@@ -276,9 +287,9 @@ NTSTATUS ExQueryTimeZoneInformation(BOOLEAN dynamic, PVOID info, ULONG length, P
     TZ_RULES rules;
     if (load_rules(&rules)) {
         out.Bias = rules.Bias;
-        out.StandardStart = rules.StandardDate;
+        out.StandardStart = rule_fields(&rules.StandardDate);
         out.StandardBias = rules.StandardBias;
-        out.DaylightStart = rules.DaylightDate;
+        out.DaylightStart = rule_fields(&rules.DaylightDate);
         out.DaylightBias = rules.DaylightBias;
     }
     ULONG type = 0, size = sizeof(out.StandardName) - sizeof(WCHAR);

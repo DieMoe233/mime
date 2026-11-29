@@ -589,7 +589,7 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         mime_vk_share_free(regs[1]);
         break;
     case MIME_HC_AUDIO_OPEN:
-        status = mime_audio_open(vm, regs[1], regs[2], &value);
+        status = mime_audio_open(vm, regs[1], regs[2], (uint32_t)regs[3], regs[4], (uint32_t)regs[5], &value);
         break;
     case MIME_HC_AUDIO_START:
         status = mime_audio_start(regs[1], regs[2]);

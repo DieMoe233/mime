@@ -4,7 +4,7 @@
  * process and window lifetime. for menus, send a right-click request and intercept TrackPopupMenu for the host to
  * display; return the host selection to the application.
  */
-#include "win32k.h"
+#include "menu.h"
 
 #define TRAY_MAX 256
 #define NIF_MESSAGE 0x01
@@ -211,6 +211,41 @@ static void remove_icon(TRAY *t)
     memset(t, 0, sizeof(*t));
 }
 
+/*
+ * the menu a program pops up after the desktop asked its icon for one goes to the desktop, which shows it. TRUE when
+ * it was taken: TrayMenuAnswer then gives 0 while the choice is pending, 1 for none, else 0x80000000 with the command.
+ */
+BOOLEAN TrayMenuOffer(W32PROCESS *p, HMENU menu)
+{
+    if (g_menu.State != 1 || g_menu.Process != p || now_ms() >= g_menu.Deadline)
+        return FALSE;
+    MimeTrayCommand *c = new_command();
+    if (!c)
+        return FALSE;
+    c->op = MIME_TRAY_MENU;
+    c->id = g_menu.HostId;
+    c->menu_count = MenuFlattenForHost(menu, c->menu, g_menu.Ids, MIME_TRAY_MENU_MAX);
+    g_menu.Count = c->menu_count;
+    g_menu.State = 2;
+    g_menu.Deadline = now_ms() + MENU_ANSWER_MS;
+    send(c);
+    return TRUE;
+}
+
+ULONG TrayMenuAnswer(W32PROCESS *p)
+{
+    if (g_menu.State == 3) {
+        g_menu.State = 0;
+        return g_menu.Result;
+    }
+    if (g_menu.State != 2 || g_menu.Process != p || now_ms() > g_menu.Deadline) {
+        if (g_menu.State == 2)
+            g_menu.State = 0;
+        return 1;
+    }
+    return 0;
+}
+
 ULONG NTAPI NtUserMimeTray(ULONG op, PUCHAR user_request, ULONG size)
 {
     MIME_TRAY_REQUEST r;
@@ -267,29 +302,10 @@ ULONG NTAPI NtUserMimeTray(ULONG op, PUCHAR user_request, ULONG size)
         result = 1;
         break;
     case MIME_TRAYOP_MENU:
-        if (g_menu.State == 1 && g_menu.Process == p && now_ms() < g_menu.Deadline) {
-            MimeTrayCommand *c = new_command();
-            if (c) {
-                c->op = MIME_TRAY_MENU;
-                c->id = g_menu.HostId;
-                c->menu_count = MenuFlattenForHost((HMENU)(ULONG_PTR)r.Menu, c->menu, g_menu.Ids, MIME_TRAY_MENU_MAX);
-                g_menu.Count = c->menu_count;
-                g_menu.State = 2;
-                g_menu.Deadline = now_ms() + MENU_ANSWER_MS;
-                send(c);
-                result = 1;
-            }
-        }
+        result = TrayMenuOffer(p, (HMENU)(ULONG_PTR)r.Menu);
         break;
     case MIME_TRAYOP_MENU_RESULT:
-        if (g_menu.State == 3) {
-            result = g_menu.Result;
-            g_menu.State = 0;
-        } else if (g_menu.State != 2 || g_menu.Process != p || now_ms() > g_menu.Deadline) {
-            if (g_menu.State == 2)
-                g_menu.State = 0;
-            result = 1;
-        }
+        result = TrayMenuAnswer(p);
         break;
     }
     UserLeave();

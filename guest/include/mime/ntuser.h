@@ -723,6 +723,14 @@ W32KAPI BOOL NTAPI NtUserSetMenu(HWND hwnd, HMENU menu, BOOL repaint);
 W32KAPI HMENU NTAPI NtUserGetSystemMenu(HWND hwnd, BOOL revert);
 W32KAPI BOOL NTAPI NtUserDrawMenuBar(HWND hwnd);
 W32KAPI BOOL NTAPI NtUserEndMenu(void);
+W32KAPI BOOL NTAPI NtUserTrackPopupMenuEx(HMENU menu, UINT flags, int x, int y, HWND hwnd, LPTPMPARAMS params);
+W32KAPI BOOL NTAPI NtUserGetMenuBarInfo(HWND hwnd, LONG object, LONG item, PMENUBARINFO info);
+W32KAPI BOOL NTAPI NtUserGetMenuItemRect(HWND hwnd, HMENU menu, UINT item, LPRECT rect);
+W32KAPI int NTAPI NtUserMenuItemFromPoint(HWND hwnd, HMENU menu, LONG x, LONG y);
+W32KAPI BOOL NTAPI NtUserHiliteMenuItem(HWND hwnd, HMENU menu, UINT item, UINT flags);
+W32KAPI BOOL NTAPI NtUserSetMenuFlagRtoL(HMENU menu);
+W32KAPI BOOL NTAPI NtUserMNDragOver(POINT *point, PVOID info);
+W32KAPI BOOL NTAPI NtUserMNDragLeave(void);
 W32KAPI BOOL NTAPI NtUserMimeGetMenuItemInfo(HMENU menu, UINT item, BOOL by_position, LPMENUITEMINFOW info);
 W32KAPI ULONG_PTR NTAPI NtUserMimeCallMenu(HMENU menu, ULONG_PTR param, ULONG routine);
 

@@ -70,6 +70,7 @@ EXPORTS
     SHFileOperationA
     SHFileOperationW
     SHFreeNameMappings
+    SHGetDataFromIDListA
     SHGetDataFromIDListW
     SHGetDesktopFolder
     SHGetFileInfoA

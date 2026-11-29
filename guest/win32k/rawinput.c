@@ -167,6 +167,7 @@ void InputForegroundChanged(void)
         g_clipped = FALSE;
         g_clip_owner = nullptr;
     }
+    MenuForegroundChanged();
     InputUpdatePointer();
 }
 

@@ -996,6 +996,54 @@ static DWORD embedded_package(const BYTE *bytes, DWORD size, BYTE **signature, D
     return error;
 }
 
+/* a single certificate in binary, or in base64 with or without its header, as CERT_QUERY_CONTENT_CERT takes it. */
+static PCCERT_CONTEXT query_certificate(const BYTE *bytes, DWORD size, DWORD format_flags, DWORD *format)
+{
+    PCCERT_CONTEXT cert = nullptr;
+    if ((format_flags & CERT_QUERY_FORMAT_FLAG_BINARY) && size && bytes[0] == ASN_SEQUENCE &&
+        (cert = CertCreateCertificateContext(X509_ASN_ENCODING, bytes, size))) {
+        *format = CERT_QUERY_FORMAT_BINARY;
+        return cert;
+    }
+    if (!(format_flags & CERT_QUERY_FORMAT_FLAG_BASE64_ENCODED) || !size)
+        return nullptr;
+    DWORD length = 0;
+    if (!CryptStringToBinaryA((LPCSTR)bytes, size, CRYPT_STRING_BASE64_ANY, nullptr, &length, nullptr, nullptr))
+        return nullptr;
+    BYTE *der = CrAlloc(length);
+    if (der && CryptStringToBinaryA((LPCSTR)bytes, size, CRYPT_STRING_BASE64_ANY, der, &length, nullptr, nullptr) &&
+        length && der[0] == ASN_SEQUENCE)
+        cert = CertCreateCertificateContext(X509_ASN_ENCODING, der, length);
+    CrFree(der);
+    if (cert)
+        *format = CERT_QUERY_FORMAT_BASE64_ENCODED;
+    return cert;
+}
+
+static BOOL query_certificate_out(PCCERT_CONTEXT cert, DWORD format, DWORD *encoding, DWORD *content_type,
+                                  DWORD *format_type, HCERTSTORE *store_out, const void **context)
+{
+    if (store_out) {
+        HCERTSTORE store = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, nullptr);
+        if (!store || !CertAddCertificateContextToStore(store, cert, CERT_STORE_ADD_ALWAYS, nullptr)) {
+            DWORD error = GetLastError();
+            if (store)
+                CertCloseStore(store, 0);
+            CertFreeCertificateContext(cert);
+            return CrFail(error);
+        }
+        *store_out = store;
+    }
+    if (encoding) *encoding = X509_ASN_ENCODING;
+    if (content_type) *content_type = CERT_QUERY_CONTENT_CERT;
+    if (format_type) *format_type = format;
+    if (context)
+        *context = cert;
+    else
+        CertFreeCertificateContext(cert);
+    return TRUE;
+}
+
 BOOL WINAPI CryptQueryObject(DWORD object_type, const void *object, DWORD content_flags, DWORD format_flags,
                               DWORD flags, DWORD *encoding, DWORD *content_type, DWORD *format_type,
                               HCERTSTORE *store_out, HCRYPTMSG *message_out, const void **context)
@@ -1008,12 +1056,23 @@ BOOL WINAPI CryptQueryObject(DWORD object_type, const void *object, DWORD conten
     if (format_type) *format_type = 0;
     if (flags || !object || !content_flags || !format_flags)
         return CrFail(ERROR_INVALID_PARAMETER);
-    if (!(format_flags & CERT_QUERY_FORMAT_FLAG_BINARY))
-        return CrFail(CRYPT_E_NO_MATCH);
     BYTE *bytes = nullptr;
     DWORD size = 0;
     BOOL mapped;
     DWORD error = read_object(object_type, object, &bytes, &size, &mapped);
+    if (!error && (content_flags & (1u << CERT_QUERY_CONTENT_CERT))) {
+        DWORD format = 0;
+        PCCERT_CONTEXT cert = query_certificate(bytes, size, format_flags, &format);
+        if (cert) {
+            if (mapped)
+                UnmapViewOfFile(bytes);
+            else
+                CrFree(bytes);
+            return query_certificate_out(cert, format, encoding, content_type, format_type, store_out, context);
+        }
+    }
+    if (!error && !(format_flags & CERT_QUERY_FORMAT_FLAG_BINARY))
+        error = CRYPT_E_NO_MATCH;
     DWORD type = CERT_QUERY_CONTENT_PKCS7_SIGNED, offset = 0, length = size;
     if (!error && size >= 2 && word(bytes) == 0x5a4d) {
         type = CERT_QUERY_CONTENT_PKCS7_SIGNED_EMBED;

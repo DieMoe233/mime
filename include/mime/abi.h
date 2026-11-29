@@ -676,7 +676,7 @@ enum {
     MIME_HC_NET_INTERFACES = 0x3F, /* (MimeNetInterface pa, max) -> count, one per address */
 
     /* audio output streams, see mime/audio.h. */
-    MIME_HC_AUDIO_OPEN = 0x40,  /* (pa, size) -> stream, plays the format of the header at pa */
+    MIME_HC_AUDIO_OPEN = 0x40,  /* (pa, size, process id, pa and chars of its image path) -> stream, plays the format of the header at pa as a stream of that program */
     MIME_HC_AUDIO_START = 0x41, /* (stream, running) */
     MIME_HC_AUDIO_CLOSE = 0x42, /* (stream) returns once the host no longer reads its memory */
     MIME_HC_AUDIO_DEVICES = 0x58, /* (pa, size, capture) fills a MimeAudioDeviceList at pa */

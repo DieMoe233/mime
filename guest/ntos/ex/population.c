@@ -109,6 +109,10 @@ static PCWSTR expand(PCWSTR from, PWSTR to, ULONG chars)
 /* the creator keeps its handle, as the shell does, and the object stays while the machine runs. */
 static void session_objects(void)
 {
+    /* S-1-5-21-a-b-c-1001, the machine's user, who made these objects on windows and opens them again. */
+    UCHAR user[28] = {1, 5, 0, 0, 0, 0, 0, 5};
+    ULONG parts[5] = {21, HalBootInfo->user_sid[0], HalBootInfo->user_sid[1], HalBootInfo->user_sid[2], 1001};
+    memcpy(user + 8, parts, sizeof(parts));
     ObCreateDirectory(L"\\Sessions\\1\\AppContainerNamedObjects", nullptr);
     for (ULONG i = 0; i < RTL_NUMBER_OF(g_session); i++) {
         WCHAR path[400] = SESSION_NAMES;
@@ -147,7 +151,7 @@ static void session_objects(void)
         if (handle && NT_SUCCESS(status) &&
             NT_SUCCESS(ObReferenceObjectByHandle(handle, 0, nullptr, KernelMode, &object, nullptr))) {
             /* the shell of the user made it, so the user reaches it. */
-            ObSetInteractiveSecurity(object, TRUE);
+            ObSetSessionSecurity(object, user);
             g_session_objects[g_session_object_count++] = object;
         }
     }

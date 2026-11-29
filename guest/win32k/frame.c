@@ -1447,43 +1447,30 @@ static void paint_classic_caption(WND *w, SURFACE *s, const REGION *clip, POINT 
                   ColorToPixel(MetricsSysColor(active ? COLOR_CAPTIONTEXT : COLOR_INACTIVECAPTIONTEXT)));
 }
 
-void FramePaint(WND *w)
+/*
+ * the frame of w into s, where the window's top left corner is origin, inside clip. print is the context of a WM_PRINT
+ * the icon goes through, null when the frame is painted in the window.
+ */
+static void frame_draw(WND *w, SURFACE *s, const REGION *clip_in, POINT origin, DC *print)
 {
-    WND *top = WndTopLevel(w);
-    if (!top || !top->Surface || !WndIsVisible(w))
+    /* the frame of a popup menu is drawn with its items, menuloop.c. */
+    if (w->Fnid == FNID_MENU)
         return;
-    SURFACE *s = top->Surface;
+    REGION *clip = (REGION *)clip_in;
     UINT dpi = WndFrameDpi(w);
-    POINT origin = {w->WindowRect.left - top->WindowRect.left, w->WindowRect.top - top->WindowRect.top};
-
-    REGION clip;
-    RgnInit(&clip);
-    WndComputeVisRgn(w, FALSE, 0, &clip);
-    RECT client = w->ClientRect;
-    RectOffset(&client, -top->WindowRect.left, -top->WindowRect.top);
-    RgnCombineRect(&clip, &clip, &client, RGN_DIFF);
-    if (RgnIsEmpty(&clip)) {
-        RgnFree(&clip);
-        return;
-    }
-
     RECT window = {origin.x, origin.y, origin.x + (w->WindowRect.right - w->WindowRect.left),
                    origin.y + (w->WindowRect.bottom - w->WindowRect.top)};
     if (!is_top_frame(w->Style)) {
         FRAME_METRICS m;
         FrameGetMetrics(w->Style, w->ExStyle, dpi, &m);
         BOOLEAN active = (w->Flags & WNDF_ACTIVE_FRAME) != 0;
-        if (!paint_child_caption(w, s, &clip, origin, &m, dpi, active)) {
-            paint_classic_frame(w, s, &clip, window, m.Border, active);
-            paint_classic_caption(w, s, &clip, origin, &m, dpi, active);
+        if (!paint_child_caption(w, s, clip, origin, &m, dpi, active)) {
+            paint_classic_frame(w, s, clip, window, m.Border, active);
+            paint_classic_caption(w, s, clip, origin, &m, dpi, active);
         }
         RECT inner = {window.left + m.Border, window.top + m.Top, window.right - m.Border, window.bottom - m.Border};
-        paint_client_edge(w, s, &clip, inner);
-        ScrollPaint(w, s, &clip);
-        SurfaceMarkDrawn(s, &window, &clip);
-        RgnFree(&clip);
-        if (top->Thread == W32GetThread() && (top->Flags & WNDF_PRESENTED))
-            PaintPresent(top);
+        paint_client_edge(w, s, clip, inner);
+        ScrollPaintAt(w, s, clip, origin);
         return;
     }
 
@@ -1498,11 +1485,11 @@ void FramePaint(WND *w)
     RectOffset(&vis, origin.x, origin.y);
 
     /* the resize border takes the window background, the caption the caption color; the host draws the border line over it. */
-    DrawFillRect(s, &clip, &window, ColorToPixel(colors.Border));
+    DrawFillRect(s, clip, &window, ColorToPixel(colors.Border));
     if (FrameHasCaption(w->Style, w->ExStyle)) {
         RECT caption = {vis.left + 1, vis.top, vis.right - 1, origin.y + m.Top};
         if (caption.bottom > caption.top && caption.right > caption.left)
-            DrawFillRect(s, &clip, &caption, ColorToPixel(colors.Caption));
+            DrawFillRect(s, clip, &caption, ColorToPixel(colors.Caption));
     }
 
     if (FrameHasCaption(w->Style, w->ExStyle)) {
@@ -1519,13 +1506,17 @@ void FramePaint(WND *w)
             LONG ix = vis.left + scale(8, dpi);
             LONG iy = caption_top + (caption_bottom - caption_top - size) / 2;
             RECT selection = {vis.left + 1, caption_top, ix + size + scale(8, dpi), caption_bottom};
-            MenuBarPaintIcon(w, s, &clip, &selection);
-            HDC hdc = PaintGetDC(w, nullptr, DCX_WINDOW);
-            DC *dc = DcLookup(hdc);
-            if (dc) {
-                RgnCopy(&dc->VisRgn, &clip);
-                CursorDrawIcon(dc, ix - origin.x, iy - origin.y, shown_icon, size, size, DI_NORMAL);
-                PaintReleaseDC(dc);
+            MenuBarPaintIcon(w, s, clip, &selection);
+            if (print) {
+                CursorDrawIcon(print, ix - origin.x, iy - origin.y, shown_icon, size, size, DI_NORMAL);
+            } else {
+                HDC hdc = PaintGetDC(w, nullptr, DCX_WINDOW);
+                DC *dc = DcLookup(hdc);
+                if (dc) {
+                    RgnCopy(&dc->VisRgn, clip);
+                    CursorDrawIcon(dc, ix - origin.x, iy - origin.y, shown_icon, size, size, DI_NORMAL);
+                    PaintReleaseDC(dc);
+                }
             }
             x = ix + size + scale(8, dpi);
         }
@@ -1536,19 +1527,68 @@ void FramePaint(WND *w)
             ULONG n = fit_title(fi, w->Text, w->TextLength, right - x, title, RTL_NUMBER_OF(title));
             LONG text_h = fi->Metrics.tmAscent + fi->Metrics.tmDescent;
             LONG baseline = caption_top + (caption_bottom - caption_top - text_h) / 2 + fi->Metrics.tmAscent;
-            FrameDrawText(s, &clip, fi, x, baseline, title, n, right, ColorToPixel(active ? colors.TextActive : colors.TextInactive));
+            FrameDrawText(s, clip, fi, x, baseline, title, n, right, ColorToPixel(active ? colors.TextActive : colors.TextInactive));
         }
         static const int buttons[] = {CAPTION_CLOSE, CAPTION_MAX, CAPTION_MIN, CAPTION_HELP};
         for (ULONG i = 0; i < RTL_NUMBER_OF(buttons); i++)
-            draw_button(w, s, &clip, origin, buttons[i], dpi, active, &colors);
+            draw_button(w, s, clip, origin, buttons[i], dpi, active, &colors);
     }
-    MenuBarPaint(w, s, &clip, origin);
-    ScrollPaint(w, s, &clip);
+    MenuBarPaint(w, s, clip, origin);
+    ScrollPaintAt(w, s, clip, origin);
+}
+
+void FramePaint(WND *w)
+{
+    WND *top = WndTopLevel(w);
+    if (!top || !top->Surface || !WndIsVisible(w))
+        return;
+    SURFACE *s = top->Surface;
+    POINT origin = {w->WindowRect.left - top->WindowRect.left, w->WindowRect.top - top->WindowRect.top};
+
+    REGION clip;
+    RgnInit(&clip);
+    WndComputeVisRgn(w, FALSE, 0, &clip);
+    RECT client = w->ClientRect;
+    RectOffset(&client, -top->WindowRect.left, -top->WindowRect.top);
+    RgnCombineRect(&clip, &clip, &client, RGN_DIFF);
+    if (RgnIsEmpty(&clip)) {
+        RgnFree(&clip);
+        return;
+    }
+    frame_draw(w, s, &clip, origin, nullptr);
+    RECT window = {origin.x, origin.y, origin.x + (w->WindowRect.right - w->WindowRect.left),
+                   origin.y + (w->WindowRect.bottom - w->WindowRect.top)};
     /* drawn straight into the surface, so the present needs to know. */
     SurfaceMarkDrawn(s, &window, &clip);
     RgnFree(&clip);
     if (top->Thread == W32GetThread() && (top->Flags & WNDF_PRESENTED))
         PaintPresent(top);
+}
+
+/* WM_PRINT with PRF_NONCLIENT: the frame into a context whose origin is the window's top left corner. */
+void FramePrint(WND *w, DC *dc)
+{
+    if (!dc->Surface)
+        return;
+    POINT origin = {0, 0};
+    DcLogicalToSurface(dc, &origin.x, &origin.y);
+    REGION clip;
+    RgnInit(&clip);
+    if (!DcGetClip(dc, &clip)) {
+        RgnFree(&clip);
+        return;
+    }
+    RECT window = {origin.x, origin.y, origin.x + (w->WindowRect.right - w->WindowRect.left),
+                   origin.y + (w->WindowRect.bottom - w->WindowRect.top)};
+    RECT client = w->ClientRect;
+    RectOffset(&client, origin.x - w->WindowRect.left, origin.y - w->WindowRect.top);
+    RgnCombineRect(&clip, &clip, &window, RGN_AND);
+    RgnCombineRect(&clip, &clip, &client, RGN_DIFF);
+    if (!RgnIsEmpty(&clip)) {
+        frame_draw(w, dc->Surface, &clip, origin, dc);
+        SurfaceMarkDrawn(dc->Surface, &window, &clip);
+    }
+    RgnFree(&clip);
 }
 
 /* ------------------------------------------------------------------ the frame extended into the client area */

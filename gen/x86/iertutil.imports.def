@@ -1,0 +1,26 @@
+LIBRARY iertutil.dll
+EXPORTS
+    IeCompatLogEvent@28 @16 NONAME
+    IeCompatLoggingEnabled@0 @17 NONAME
+    IeCoCreateUserBroker@4 @58 NONAME
+    DllCanUnloadNow@0 @120
+    DllGetActivationFactory@8 @121
+    DllGetClassObject@12 @131
+    FastMimeGetFileExtension@20 @132
+    IeRegReleaseKeys@0 @169 NONAME
+    IeIsPolicyKeyPresentA@12 @173 NONAME
+    IeGetValue@28 @650 NONAME
+    IeGetExtValue @651 NONAME
+    IeSetValue@20 @654 NONAME
+    IeSetExtValue @655 NONAME
+    IeDeleteValue@8 @656 NONAME
+    IeGetKeyPath@16 @690 NONAME
+    IeFeatureValue@8 @700 NONAME
+    IeIsFeatureEnabled@4 @701 NONAME
+    IeIsFeatureEnabledEx@8 @702 NONAME
+    IeQueryFeatureDword@12 @703 NONAME
+    IeInternetIsSuffixTld@8 @706 NONAME
+    IeConfigBool@4 @791 NONAME
+    IeConfigDword@4 @793 NONAME
+    IeGetBrowserProfileDataFilePath@16 @820 NONAME
+    IeGetBrowserElevationBroker@12 @855 NONAME

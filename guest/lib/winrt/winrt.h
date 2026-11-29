@@ -130,6 +130,21 @@ HRESULT WrtAsyncCompleted64(const WRT_ASYNC_TYPE *type, HRESULT error, UINT64 va
 HRESULT WrtAsyncCompletedString(const WRT_ASYNC_TYPE *type, HRESULT error, HSTRING string, void **operation);
 
 /*
+ * an operation that runs: the work is called on the thread pool with the operation and the context, and ends it with
+ * WrtAsyncFinish, whose object or string is taken over. cancel, when given, is called once when a Cancel comes while
+ * the operation runs; the work still finishes it, and it ends as canceled. the context is freed with the operation.
+ */
+typedef struct WRT_ASYNC WRT_ASYNC;
+typedef void (*WRT_ASYNC_WORK)(WRT_ASYNC *operation, void *context);
+/* calls the progress handler of an operation with what it reports, the handler and sender referenced. */
+typedef void (*WRT_ASYNC_REPORT)(IUnknown *handler, IInspectable *sender, const void *progress);
+HRESULT WrtAsyncRun(const WRT_ASYNC_TYPE *type, WRT_ASYNC_WORK work, void *context, void (*free_context)(void *),
+                    void (*cancel)(void *), void **operation);
+void WrtAsyncFinish(WRT_ASYNC *operation, HRESULT error, UINT64 value, IUnknown *object, HSTRING string);
+BOOL WrtAsyncCanceled(WRT_ASYNC *operation);
+void WrtAsyncReport(WRT_ASYNC *operation, WRT_ASYNC_REPORT report, const void *progress);
+
+/*
  * vtables written as arrays: the entries of IInspectable for an object built on WRT_AGILE, and the answer of a
  * method that is not served. a caller cleans the stack on x64, so one function stands for any signature.
  */

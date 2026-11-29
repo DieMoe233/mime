@@ -1,4 +1,5 @@
 #include "msi_private.h"
+#include <mime/win32/shlobj.h>
 
 static UINT write_text(MIME_MSI_PACKAGE *package, HKEY root, PCWSTR path, PCWSTR name, PCWSTR value)
 {
@@ -34,6 +35,18 @@ static UINT write_number(MIME_MSI_PACKAGE *package, HKEY root, PCWSTR path, PCWS
 }
 
 /* writes the installed programs entry from the package properties. */
+/* where the icons of a product are kept: in the installer folder of windows, or of the user for a product of the user's. */
+static UINT installer_folder(HKEY root, WCHAR path[MAX_PATH])
+{
+    if (root == HKEY_LOCAL_MACHINE)
+        return GetWindowsDirectoryW(path, MAX_PATH);
+    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA | CSIDL_FLAG_CREATE, nullptr, SHGFP_TYPE_CURRENT, path)) ||
+        wcslen(path) + 12 >= MAX_PATH)
+        return 0;
+    wcscat(path, L"\\Microsoft");
+    return (UINT)wcslen(path);
+}
+
 static UINT write_uninstall_entry(MIME_MSI_PACKAGE *package, HKEY root, PCWSTR cache)
 {
     WCHAR path[160];
@@ -124,7 +137,7 @@ static UINT write_uninstall_entry(MIME_MSI_PACKAGE *package, HKEY root, PCWSTR c
         _snwprintf(stream, RTL_NUMBER_OF(stream), L"Icon.%s", icon);
         if (!MimeMsiReadBinary(package->Database, stream, &bytes, &size)) {
             WCHAR file[MAX_PATH];
-            UINT length = GetWindowsDirectoryW(file, RTL_NUMBER_OF(file));
+            UINT length = installer_folder(root, file);
             if (length && length + wcslen(product) + wcslen(icon) + 16 < RTL_NUMBER_OF(file)) {
                 _snwprintf(file + length, RTL_NUMBER_OF(file) - length, L"\\Installer\\%s\\%s", product, icon);
                 error = MimeMsiWriteInstalledFile(package, bytes, size, file);
@@ -171,8 +184,16 @@ static UINT unregister_product(MIME_MSI_PACKAGE *package, HKEY root, PCWSTR path
         return error;
     /* the cached package, its transforms and its patches are machine files like any other. */
     PWSTR local = nullptr;
-    if (!MimeMsiRegistryText(key, L"LocalPackage", &local) && local)
+    if (!MimeMsiRegistryText(key, L"LocalPackage", &local) && local) {
         error = MimeMsiRemoveFile(package, local);
+        /* the service takes away the package it kept. its name is the packed product code. */
+        PCWSTR name = wcsrchr(local, L'\\');
+        if (error == ERROR_ACCESS_DENIED && name && wcslen(name + 1) == 36) {
+            WCHAR packed[33];
+            lstrcpynW(packed, name + 1, 33);
+            error = MimeMsiServerRemovePackage(package, packed);
+        }
+    }
     if (!error)
         error = remove_cached_files(package, key, L"Transforms");
     if (!error)
@@ -193,7 +214,7 @@ static UINT unregister_product(MIME_MSI_PACKAGE *package, HKEY root, PCWSTR path
     PCWSTR product = MimeMsiGetProperty(package, L"ProductCode");
     if (!error && *icon) {
         WCHAR file[MAX_PATH];
-        UINT length = GetWindowsDirectoryW(file, RTL_NUMBER_OF(file));
+        UINT length = installer_folder(root, file);
         if (length && length + wcslen(product) + wcslen(icon) + 16 < RTL_NUMBER_OF(file)) {
             _snwprintf(file + length, RTL_NUMBER_OF(file) - length, L"\\Installer\\%s\\%s", product, icon);
             error = MimeMsiRemoveFile(package, file);
@@ -293,6 +314,9 @@ static UINT register_product(MIME_MSI_PACKAGE *package, HKEY root, PCWSTR path)
         return ERROR_BAD_PATHNAME;
     _snwprintf(cache + length, RTL_NUMBER_OF(cache) - length, L"\\Installer\\%s.msi", packed);
     UINT error = MimeMsiWriteInstalledFile(package, package->Database->Data, package->Database->File.Size, cache);
+    /* a user who may not write the installer folder has the service of the installer keep the package. */
+    if (error == ERROR_ACCESS_DENIED)
+        error = MimeMsiServerCachePackage(package, packed, package->Database->Path);
     if (error)
         return error;
     error = write_product_fields(package, root, path);

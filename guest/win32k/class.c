@@ -161,7 +161,7 @@ void ClassInitialize(void)
         *ClassEdit(c, Name) = W32StrDup(sc->Name, wcslen(sc->Name));
         *ClassEdit(c, Atom) = sc->Atom ? sc->Atom : AtomAdd(sc->Name);
         *ClassEdit(c, PlainAtom) = c->Atom;
-        *ClassEdit(c, Style) = sc->Style | CS_GLOBALCLASS;
+        *ClassEdit(c, Style) = sc->Style;
         *ClassEdit(c, WindowExtra) = sc->WindowExtra;
         c->System = TRUE;
         *ClassEdit(c, Fnid) = sc->Fnid;

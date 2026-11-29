@@ -443,6 +443,17 @@ static void zorder_top_level(WND *w, HWND after)
     W32Free(list);
 }
 
+/* a fingerprint of the order of the children and of their topmost bits. */
+static ULONG zorder_stamp(WND *parent)
+{
+    ULONG stamp = 2166136261u;
+    for (WND *c = parent->FirstChild; c; c = c->Next) {
+        stamp = (stamp ^ (ULONG)(ULONG_PTR)WndHandle(c)) * 16777619u;
+        stamp = (stamp ^ ((c->ExStyle & WS_EX_TOPMOST) ? 1u : 0u)) * 16777619u;
+    }
+    return stamp;
+}
+
 static void offset_tree(WND *w, LONG dx, LONG dy)
 {
     RectOffset(WndEdit(w, WindowRect), dx, dy);
@@ -573,6 +584,9 @@ static void wake_paint(WND *w)
         QueueWake(w->Thread, QS_PAINT);
 }
 
+/* while SetWindowPos invalidates, the windows it touches are drawn before it returns, see sync_paint. */
+static ULONG g_sync_marking;
+
 /* screen_rgn NULL invalidates the whole window. flags are RDW_*. */
 void WndInvalidateRegion(WND *w, const REGION *screen_rgn, ULONG flags)
 {
@@ -591,22 +605,22 @@ void WndInvalidateRegion(WND *w, const REGION *screen_rgn, ULONG flags)
         return;
     }
     if (flags & RDW_INVALIDATE) {
+        /* measured on windows 11: RDW_FRAME brings WM_NCPAINT, for a window without a frame and a part of the client too. */
         if (flags & RDW_FRAME) {
-            /* touches the non client area unless it lies entirely in the client. */
-            REGION nc;
-            RgnInit(&nc);
-            RgnCombineRect(&nc, &rgn, &w->ClientRect, RGN_DIFF);
-            if (!RgnIsEmpty(&nc))
-                *WndEdit(w, Flags) |= WNDF_FRAME_DIRTY;
-            RgnFree(&nc);
+            *WndEdit(w, Flags) |= WNDF_FRAME_DIRTY;
+            if (g_sync_marking)
+                w->SyncPaint = TRUE;
         }
         REGION client;
         RgnInit(&client);
         RgnCombineRect(&client, &rgn, &w->ClientRect, RGN_AND);
         if (!RgnIsEmpty(&client)) {
             RgnCombine(WndEdit(w, Update), &w->Update, &client, RGN_OR);
-            if (flags & RDW_ERASE)
+            if (flags & RDW_ERASE) {
                 *WndEdit(w, Flags) |= WNDF_NEEDS_ERASE | WNDF_ERASE_PENDING;
+                if (g_sync_marking)
+                    w->SyncPaint = TRUE;
+            }
         }
         RgnFree(&client);
         if (flags & RDW_INTERNALPAINT)
@@ -628,16 +642,18 @@ void WndInvalidateRegion(WND *w, const REGION *screen_rgn, ULONG flags)
         *WndEdit(w, Flags) |= WNDF_INTERNAL_PAINT;
         wake_paint(w);
     }
+    /* the children are invalidated frame and background, without RDW_ERASE too, as measured on windows 11. */
+    ULONG child_flags = flags | RDW_FRAME | (flags & RDW_INVALIDATE ? RDW_ERASE : 0);
     BOOLEAN children = (flags & RDW_ALLCHILDREN) || (!(flags & RDW_NOCHILDREN) && !(w->Style & WS_CLIPCHILDREN));
     if (children)
         for (WND *c = w->FirstChild; c; c = c->Next)
             if (c->Style & WS_VISIBLE)
-                WndInvalidateRegion(c, &rgn, flags | RDW_FRAME);
+                WndInvalidateRegion(c, &rgn, child_flags);
     /* the parent erases under a transparent child, which draws itself again. */
     if (!children && (flags & RDW_INVALIDATE))
         for (WND *c = w->FirstChild; c; c = c->Next)
             if ((c->Style & WS_VISIBLE) && (c->ExStyle & WS_EX_TRANSPARENT))
-                WndInvalidateRegion(c, &rgn, flags | RDW_FRAME);
+                WndInvalidateRegion(c, &rgn, child_flags);
     RgnFree(&rgn);
 }
 
@@ -975,7 +991,7 @@ static void invalidate_screen_rect(WND *parent, const RECT *r)
     REGION rgn;
     RgnInit(&rgn);
     RgnSetRect(&rgn, r);
-    WndInvalidateRegion(parent, &rgn, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    WndInvalidateRegion(parent, &rgn, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
     RgnFree(&rgn);
 }
 
@@ -1056,6 +1072,51 @@ static void client_bits(WND *w, const RECT *old_window, const RECT *old_client, 
     }
     RECT all = {0, 0, s->Width, s->Height};
     SurfaceMarkDirty(s, &all);
+}
+
+/*
+ * IsTrayWindow of win32kfull: a top level window the taskbar shows, with WS_EX_APPWINDOW or neither owned, a tool
+ * window nor one that is not activated. the taskbar has to be there.
+ */
+static BOOLEAN tray_window(WND *w)
+{
+    if (!WndShell || !WndIsTopLevel(w) || is_message_window(w))
+        return FALSE;
+    return (w->ExStyle & WS_EX_APPWINDOW) || (!(w->ExStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) && !w->Owner);
+}
+
+/*
+ * xxxDoSyncPaint with DSP_ENUMCLIPPEDCHILDREN: what SetWindowPos invalidated is given its frame and its background
+ * now, the window and, through the ones that clip them, its children. a parent that does not clip them leaves them
+ * to their WM_PAINT. measured on windows 11.
+ */
+static void sync_paint(WND *w)
+{
+    if (!w || w == g_desktop || !WndIsVisible(w) || (w->Flags & WNDF_DESTROYING))
+        return;
+    UserReference(&w->Header);
+    if (w->SyncPaint) {
+        w->SyncPaint = FALSE;
+        PaintSync(w);
+    }
+    if (alive(w) && (w->Style & WS_CLIPCHILDREN)) {
+        ULONG count = 0;
+        for (WND *c = w->FirstChild; c; c = c->Next)
+            count++;
+        HWND *list = count ? W32Alloc(count * sizeof(HWND)) : nullptr;
+        if (list) {
+            count = 0;
+            for (WND *c = w->FirstChild; c; c = c->Next)
+                list[count++] = WndHandle(c);
+            for (ULONG i = 0; i < count && alive(w); i++) {
+                WND *c = WndLookup(list[i]);
+                if (c && c->Parent == w)
+                    sync_paint(c);
+            }
+            W32Free(list);
+        }
+    }
+    UserDereference(&w->Header);
 }
 
 /* the window DestroyWindow hides, whose activation and focus leave it after it is hidden. */
@@ -1160,12 +1221,17 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
     }
 
     if (!(pos.flags & SWP_NOZORDER) && w->Parent) {
+        ULONG stamp = zorder_stamp(w->Parent);
         if (w->Parent != g_desktop || is_message_window(w) || (pos.flags & SWP_NOOWNERZORDER))
             zorder_alone(w, pos.hwndInsertAfter);
         else
             zorder_top_level(w, pos.hwndInsertAfter);
+        /* ValidateZorder: a place the window already has is no change, and the call then tells of none. */
+        if (zorder_stamp(w->Parent) == stamp)
+            pos.flags |= SWP_NOZORDER;
     }
 
+    BOOLEAN active_frame = (w->Flags & WNDF_ACTIVE_FRAME) != 0;
     if (pos.flags & SWP_SHOWWINDOW)
         *WndEdit(w, Style) |= WS_VISIBLE;
     else if (pos.flags & SWP_HIDEWINDOW)
@@ -1174,6 +1240,7 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
     if (visible && !was_visible && w->Thread)
         CursorStartShown(w->Thread->Process->Process);
 
+    g_sync_marking++;
     if (WndIsTopLevel(w)) {
         if ((pos.flags & SWP_HIDEWINDOW) && w->Surface)
             *WndEdit(w, Flags) |= WNDF_SURFACE_GONE;
@@ -1185,7 +1252,28 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
             client_bits(w, &old_screen, &old_client_screen, pos.flags);
         if ((sized || (pos.flags & (SWP_FRAMECHANGED | SWP_SHOWWINDOW))) && visible && !(w->Style & WS_MINIMIZE)) {
             *WndEdit(w, Flags) |= WNDF_FRAME_DIRTY;
-            WndInvalidateRegion(w, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+            /*
+             * measured on windows 11: a window that only changes size keeps what its client area shows and paints what
+             * it grew by, its children left as they are, unless its class asks CS_HREDRAW or CS_VREDRAW for that side.
+             */
+            UINT cls = w->Class ? w->Class->Style : 0;
+            LONG old_cx = old_client_screen.right - old_client_screen.left, old_cy = old_client_screen.bottom - old_client_screen.top;
+            LONG new_cx = w->ClientRect.right - w->ClientRect.left, new_cy = w->ClientRect.bottom - w->ClientRect.top;
+            BOOLEAN whole = (pos.flags & (SWP_FRAMECHANGED | SWP_SHOWWINDOW)) || !(w->Surface) ||
+                            ((cls & CS_HREDRAW) && old_cx != new_cx) || ((cls & CS_VREDRAW) && old_cy != new_cy);
+            if (whole) {
+                WndInvalidateRegion(w, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+            } else {
+                REGION grown;
+                RgnInit(&grown);
+                RgnSetRect(&grown, &w->ClientRect);
+                RECT kept = {w->ClientRect.left, w->ClientRect.top, w->ClientRect.left + old_cx, w->ClientRect.top + old_cy};
+                RgnCombineRect(&grown, &grown, &kept, RGN_DIFF);
+                if (!RgnIsEmpty(&grown))
+                    WndInvalidateRegion(w, &grown, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+                RgnFree(&grown);
+                w->SyncPaint = TRUE;
+            }
         }
         if (w->Flags & WNDF_HOST_WINDOW)
             WndUpdateHostConfig(w, FALSE);
@@ -1215,7 +1303,7 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
             RgnSetRect(&left, &old_screen);
             RgnCombineRect(&left, &left, &w->WindowRect, RGN_DIFF);
             if (!RgnIsEmpty(&left))
-                WndInvalidateRegion(w->Parent, &left, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+                WndInvalidateRegion(w->Parent, &left, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
             RgnFree(&left);
             RgnFree(&kept);
             RgnFree(&new_vis);
@@ -1231,35 +1319,47 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
                 RgnSetRect(&left, &old_screen);
                 RgnCombineRect(&left, &left, &w->WindowRect, RGN_DIFF);
                 if (!RgnIsEmpty(&left))
-                    WndInvalidateRegion(w->Parent, &left, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+                    WndInvalidateRegion(w->Parent, &left, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
                 RgnFree(&left);
             } else if (was_visible) {
                 invalidate_screen_rect(w->Parent, &old_screen);
+            } else if (visible) {
+                /* measured on windows 11: a child that appears has its parent erased beneath it, and the siblings there. */
+                invalidate_screen_rect(w->Parent, &w->WindowRect);
             }
             if (visible) {
-                if (sized || (pos.flags & (SWP_SHOWWINDOW | SWP_FRAMECHANGED)) || !(pos.flags & SWP_NOZORDER) ||
-                    !(pos.flags & SWP_NOCOPYBITS) || moved)
+                UINT cls = w->Class ? w->Class->Style : 0;
+                LONG old_cx = old_screen.right - old_screen.left, old_cy = old_screen.bottom - old_screen.top;
+                LONG new_cx = w->WindowRect.right - w->WindowRect.left, new_cy = w->WindowRect.bottom - w->WindowRect.top;
+                /*
+                 * measured on windows 11: a child that only changes size keeps what it shows. what it now covers is
+                 * invalidated in its parent and in it, unless its class asks CS_HREDRAW or CS_VREDRAW for that side.
+                 */
+                BOOLEAN keeps = sized && !moved && was_visible && w->Parent && w->Parent != g_desktop &&
+                                (pos.flags & SWP_NOZORDER) && !(pos.flags & (SWP_SHOWWINDOW | SWP_FRAMECHANGED | SWP_NOCOPYBITS)) &&
+                                !((cls & CS_HREDRAW) && old_cx != new_cx) && !((cls & CS_VREDRAW) && old_cy != new_cy);
+                if (keeps) {
+                    REGION grown;
+                    RgnInit(&grown);
+                    RgnSetRect(&grown, &w->WindowRect);
+                    RgnCombineRect(&grown, &grown, &old_screen, RGN_DIFF);
+                    if (!RgnIsEmpty(&grown))
+                        WndInvalidateRegion(w->Parent, &grown, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+                    RgnFree(&grown);
+                } else if (sized || (pos.flags & (SWP_SHOWWINDOW | SWP_FRAMECHANGED)) || !(pos.flags & SWP_NOZORDER) ||
+                           !(pos.flags & SWP_NOCOPYBITS) || moved) {
                     WndInvalidateRegion(w, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+                }
             }
         }
     }
+    g_sync_marking--;
     RgnFree(&old_vis);
 
     /* a visible top level window placed without SWP_NOACTIVATE becomes active, as BringWindowToTop makes it. */
     if (!(pos.flags & SWP_NOACTIVATE) && WndIsTopLevel(w) && visible && !(w->ExStyle & WS_EX_NOACTIVATE) &&
         ((pos.flags & SWP_SHOWWINDOW) || w->Thread == W32GetThread()))
         WndActivate(w, FALSE);
-    if ((pos.flags & SWP_HIDEWINDOW) && WndIsTopLevel(w) && InputForeground == w && w != g_hiding_destroyed) {
-        /* hand activation to the owner or the next visible window. */
-        WND *next = w->Owner && WndIsVisible(w->Owner) ? w->Owner : nullptr;
-        for (WND *c = g_desktop->FirstChild; !next && c; c = c->Next)
-            if (c != w && (c->Style & WS_VISIBLE) && c->Thread == w->Thread && !(c->ExStyle & WS_EX_NOACTIVATE))
-                next = c;
-        if (next)
-            WndActivate(next, FALSE);
-        else
-            InputSetForeground(nullptr);
-    }
     /*
      * a window that is hidden gives the focus it or a child holds to its parent. one that was hidden already keeps
      * it: a dialog page sets the focus to one of its controls, is moved in place and only then shown.
@@ -1286,15 +1386,26 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
     pos.y = final.top;
     pos.cx = final.right - final.left;
     pos.cy = final.bottom - final.top;
-    if (WndIsTopLevel(w) && !(pos.flags & SWP_DEFERERASE) &&
-        ((pos.flags & SWP_SHOWWINDOW) || sized || (pos.flags & SWP_FRAMECHANGED))) {
-        PaintSync(w);
+    /* Windows does not tell a window of a call that changed nothing, and draws nothing for it. */
+    BOOLEAN same = !moved && !sized && !client_moved && !client_sized && (pos.flags & SWP_NOZORDER) &&
+                   !(pos.flags & (SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_HIDEWINDOW));
+    if (!same && !(pos.flags & SWP_DEFERERASE)) {
+        sync_paint(WndIsTopLevel(w) ? w : w->Parent);
         if (!alive(w))
             goto done;
     }
-    /* Windows does not tell a window of a call that changed nothing. */
-    BOOLEAN same = !moved && !sized && !client_moved && !client_sized && (pos.flags & SWP_NOZORDER) &&
-                   !(pos.flags & (SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_HIDEWINDOW));
+    /*
+     * zzzChangeStates marks what the shell is to hear of: a window of the taskbar or an owned one that is shown, and
+     * one of the taskbar that is hidden. a window shown with an active frame is marked as well.
+     */
+    if (WndIsTopLevel(w) && (pos.flags & SWP_SHOWWINDOW)) {
+        if (tray_window(w) || owner_of(w))
+            pos.flags |= 0x10000000;
+        if (active_frame)
+            pos.flags |= 0x40000000;
+    } else if (WndIsTopLevel(w) && (pos.flags & SWP_HIDEWINDOW) && tray_window(w) && (pos.flags & 0x1F) != 0x1F) {
+        pos.flags |= 0x20000000;
+    }
     if (!same && (!(pos.flags & SWP_NOSENDCHANGING) || moved || sized || (pos.flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))))
         send_kernel(w, WM_WINDOWPOSCHANGED, 0, &pos, MIME_LPARAM_IN, sizeof(pos));
     W32THREAD *self = W32GetThread();
@@ -1851,6 +1962,20 @@ void WndShowOwned(WND *owner, UINT cmd)
     W32Free(list);
 }
 
+/* xxxActivateWindow with AW_SKIP: the activation goes to the owner or the next visible window of the thread. */
+static void activate_next(WND *w)
+{
+    WND *next = w->Owner && WndIsVisible(w->Owner) ? w->Owner : nullptr;
+    for (WND *c = g_desktop->FirstChild; !next && c; c = c->Next)
+        if (c != w && (c->Style & WS_VISIBLE) && c->Thread == w->Thread && !(c->ExStyle & WS_EX_NOACTIVATE) &&
+            !(c->Flags & WNDF_DESTROYING))
+            next = c;
+    if (next)
+        WndActivate(next, FALSE);
+    else
+        WndDeactivate();
+}
+
 void WndShow(WND *w, int cmd)
 {
     if (!w || w == g_desktop || (UINT)cmd > SW_FORCEMINIMIZE)
@@ -1919,6 +2044,9 @@ void WndShow(WND *w, int cmd)
     UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER;
     if (noactivate)
         flags |= SWP_NOACTIVATE;
+    /* xxxShowWindowEx hides the active window of its thread without SWP_NOACTIVATE and SWP_NOZORDER. */
+    if (cmd == SW_HIDE && w->Thread && w->Thread->Active == WndHandle(w))
+        flags &= ~(SWP_NOACTIVATE | SWP_NOZORDER);
     if (state_changed) {
         if (!old_state)
             w->NormalRect = rect;
@@ -2008,6 +2136,8 @@ void WndShow(WND *w, int cmd)
         deactivate_minimized(w);
     else if (show && !noactivate && WndIsTopLevel(w))
         WndActivate(w, FALSE);
+    else if (!show && was_visible && WndIsTopLevel(w) && InputForeground == w)
+        activate_next(w);
     /* xxxMinMaximizeEx: a window restored from an icon takes the focus, and a top level one is told it is active. */
     if (restored && !noactivate && alive(w)) {
         WndSetFocus(w);
@@ -2152,7 +2282,15 @@ void WndActivate(WND *w, BOOLEAN click)
     if (w->Thread)
         *ThreadEdit(w->Thread, Active) = WndHandle(w);
     ImeFocusChanged();
-    if (WndIsTopLevel(w)) {
+    /*
+     * xxxActivateThisWindow brings it to the top with SetWindowPos, between the deactivation of the other window and
+     * its own WM_NCACTIVATE. another thread is not sent messages from here.
+     */
+    if (WndIsTopLevel(w) && w->Thread == W32GetThread()) {
+        WndSetPos(w, (WND *)HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE);
+        if (!alive(w) || InputForeground != w)
+            goto done;
+    } else if (WndIsTopLevel(w)) {
         zorder_top_level(w, HWND_TOP);
     }
     WndUpdateHostConfig(w, !WndActivatedByHost);
@@ -2436,6 +2574,8 @@ static void free_window(WND *w)
         w->Class->Windows--;
     W32Free((PVOID)w->Text);
     *WndEdit(w, Text) = nullptr;
+    W32Free(w->CreateName);
+    w->CreateName = nullptr;
     W32Free(w->Extra);
     w->Extra = nullptr;
     W32Free((PVOID)w->Scroll);
@@ -2513,17 +2653,8 @@ void WndDestroy(WND *w)
         if (!alive(w) || (w->Flags & WNDF_DESTROYING))
             goto done;
     }
-    if (WndIsTopLevel(w) && InputForeground == w) {
-        WND *next = w->Owner && WndIsVisible(w->Owner) ? w->Owner : nullptr;
-        for (WND *c = g_desktop->FirstChild; !next && c; c = c->Next)
-            if (c != w && (c->Style & WS_VISIBLE) && c->Thread == w->Thread && !(c->ExStyle & WS_EX_NOACTIVATE) &&
-                !(c->Flags & WNDF_DESTROYING))
-                next = c;
-        if (next)
-            WndActivate(next, FALSE);
-        else
-            WndDeactivate();
-    }
+    if (WndIsTopLevel(w) && InputForeground == w)
+        activate_next(w);
     if (alive(w) && w->Thread) {
         WND *focus = WndLookup(w->Thread->Focus);
         if (focus && (focus == w || WndIsChildOf(focus, w)))
@@ -2617,7 +2748,7 @@ typedef struct LARGE_STRING_X {
     ULONG64 Buffer;
 } LARGE_STRING_X;
 
-static NTSTATUS capture_large_string(const void *user, PWSTR *out, SIZE_T *chars, ATOM *atom)
+static NTSTATUS capture_large(const void *user, PWSTR *out, SIZE_T *chars, ATOM *atom, BOOLEAN resource)
 {
     *out = nullptr;
     if (chars)
@@ -2651,7 +2782,7 @@ static NTSTATUS capture_large_string(const void *user, PWSTR *out, SIZE_T *chars
         return STATUS_ACCESS_VIOLATION;
     }
     SIZE_T n;
-    if (ansi && bytes >= 3 && raw[0] == 0xFF) {
+    if (resource && ansi && bytes >= 3 && raw[0] == 0xFF) {
         text[0] = 0xFFFF;
         text[1] = (WCHAR)(raw[1] | raw[2] << 8);
         n = 2;
@@ -2669,6 +2800,11 @@ static NTSTATUS capture_large_string(const void *user, PWSTR *out, SIZE_T *chars
     if (chars)
         *chars = n;
     return STATUS_SUCCESS;
+}
+
+static NTSTATUS capture_large_string(const void *user, PWSTR *out, SIZE_T *chars, ATOM *atom)
+{
+    return capture_large(user, out, chars, atom, TRUE);
 }
 
 static NTSTATUS capture_class_name(PUNICODE_STRING user, PWSTR *name, ATOM *atom)
@@ -2764,37 +2900,15 @@ static BOOLEAN cbt_create(WND *w, LPVOID param, HWND parent, int placed[4], PCWS
  * CreateWindowInternal in its top bits, a value user32 always gives as 0 and the activation context. bit 31 of the
  * extended style says the caller is ansi.
  */
-HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, const void *user_class, const void *user_version,
-                                const void *user_name, DWORD style, int x, int y, int cx, int cy, HWND parent_h,
-                                HMENU menu, HINSTANCE instance, LPVOID param, DWORD band, DWORD flags, DWORD unknown,
-                                PVOID actctx)
+/* the strings are the kernel's. awareness is the one the window has whatever its thread, or -1 for the thread's. */
+static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR version_name, ATOM version_atom, PWSTR name,
+                          SIZE_T name_chars, DWORD style, int x, int y, int cx, int cy, HWND parent_h, HMENU menu,
+                          HINSTANCE instance, LPVOID param, LONG awareness)
 {
-    PWSTR class_name = nullptr, version_name = nullptr, name = nullptr;
-    ATOM atom, version_atom;
-    SIZE_T name_chars = 0;
     HWND result = nullptr;
-    (void)band, (void)unknown, (void)actctx, (void)flags;
+    BOOLEAN ansi_creator = (ex_style & 0x80000000u) != 0;
     ex_style &= ~0x80000000u;
     DWORD requested_style = style;
-    if (!NT_SUCCESS(capture_large_string(user_class, &class_name, nullptr, &atom)) ||
-        !NT_SUCCESS(capture_large_string(user_version ? user_version : user_class, &version_name, nullptr,
-                                         &version_atom))) {
-        DbgPrint("win32k: CreateWindowEx pid %u: bad class pointer\n", (ULONG)(ULONG_PTR)PsGetCurrentProcessId());
-        W32Free(class_name);
-        W32SetLastError(ERROR_INVALID_PARAMETER);
-        return nullptr;
-    }
-    if (user_name && !NT_SUCCESS(capture_large_string(user_name, &name, &name_chars, nullptr))) {
-        W32Free(class_name);
-        W32Free(version_name);
-        W32SetLastError(ERROR_NOACCESS);
-        return nullptr;
-    }
-    /* the caption of a window is drawn here, with a font no program asked for. */
-    if ((style & WS_CAPTION) == WS_CAPTION && !(style & WS_CHILD)) {
-        LOGFONTW caption = W32CaptionFontForDpi(96);
-        FontAskFor(caption.lfFaceName);
-    }
     UserEnter();
     W32THREAD *t = W32GetThread();
     WND *desktop = WndDesktop();
@@ -2845,6 +2959,17 @@ HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, const void *user_class, const vo
         WndExtraChanged(w, 0, w->ExtraSize);
     }
     *WndEdit(w, Ansi) = cls->Ansi;
+    /*
+     * measured on windows 11: a control of user32 made by CreateWindowExA is an ansi window, IsWindowUnicode says no,
+     * as it gets the ansi one of the two procedures its class has in ntdll.
+     */
+    for (ULONG i = 0; ansi_creator && !cls->Ansi && w->Proc && i < 24; i++) {
+        if ((ULONG64)(ULONG_PTR)w->Proc == ClientPfn(24 + i) && ClientPfn(i)) {
+            *WndEdit(w, Proc) = (WNDPROC)(ULONG_PTR)ClientPfn(i);
+            *WndEdit(w, Ansi) = TRUE;
+            break;
+        }
+    }
     *WndEdit(w, Instance) = instance;
     *WndEdit(w, Owner) = owner;
     /*
@@ -2855,6 +2980,10 @@ HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, const void *user_class, const vo
     *WndEdit(w, Awareness) = (UCHAR)(parent != desktop && !DpiChildIsolated(parent, DpiThreadAwareness(t)) ? parent->Awareness
                                                                                                 : DpiThreadAwareness(t));
     *WndEdit(w, Dpi) = parent != desktop && w->Awareness == parent->Awareness ? parent->Dpi : DpiScaleOf(w->Awareness);
+    if (awareness >= 0) {
+        *WndEdit(w, Awareness) = (UCHAR)awareness;
+        *WndEdit(w, Dpi) = DpiScaleOf(w->Awareness);
+    }
     if (w->Awareness == DPI_AWARE_PER_MONITOR_V2)
         *WndEdit(w, Flags) |= WNDF_DPI_CHILDREN;
     if (cls->Fnid == FNID_DIALOG)
@@ -2882,9 +3011,12 @@ HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, const void *user_class, const vo
         /* the keyboard cues of a top level window are hidden until the keyboard is used. */
         w->UiState = MetricsKeyboardCues() ? 0 : UISF_HIDEFOCUS | UISF_HIDEACCEL;
     }
-    /* a name that is 0xffff and the number of a resource reaches WM_CREATE and is not the text of the window. */
-    if (name && name[0] != 0xFFFF)
-        *WndEdit(w, Text) = W32StrDup(name, name_chars), *WndEdit(w, TextLength) = w->Text ? (ULONG)name_chars : 0;
+    /*
+     * a name that is 0xffff and the number of a resource reaches WM_CREATE and is not the text of the window. the
+     * text is set by DefWindowProc's WM_NCCREATE, from the name the window was made with, as xxxRealDefWindowProc does.
+     */
+    if (name && name[0] != 0xFFFF && (w->CreateName = W32StrDup(name, name_chars)))
+        w->CreateNameChars = (ULONG)name_chars;
 
     /* default positions for overlapped windows. */
     UINT dpi = w->Dpi;
@@ -2976,6 +3108,10 @@ HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, const void *user_class, const vo
     if (!cs)
         goto fail;
     LRESULT r = send_kernel(w, WM_NCCREATE, 0, cs, MIME_LPARAM_CREATESTRUCT, cs_size);
+    if (alive(w)) {
+        W32Free(w->CreateName);
+        w->CreateName = nullptr;
+    }
     if (!alive(w) || !r) {
         W32Free(cs);
         goto fail;
@@ -3033,10 +3169,58 @@ fail:
     UserDereference(&w->Header);
 out:
     UserLeave();
+    return result;
+}
+
+HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, const void *user_class, const void *user_version,
+                                const void *user_name, DWORD style, int x, int y, int cx, int cy, HWND parent_h,
+                                HMENU menu, HINSTANCE instance, LPVOID param, DWORD band, DWORD flags, DWORD unknown,
+                                PVOID actctx)
+{
+    PWSTR class_name = nullptr, version_name = nullptr, name = nullptr;
+    ATOM atom, version_atom;
+    SIZE_T name_chars = 0;
+    (void)band, (void)unknown, (void)actctx, (void)flags;
+    if (!NT_SUCCESS(capture_large_string(user_class, &class_name, nullptr, &atom)) ||
+        !NT_SUCCESS(capture_large_string(user_version ? user_version : user_class, &version_name, nullptr,
+                                         &version_atom))) {
+        DbgPrint("win32k: CreateWindowEx pid %u: bad class pointer\n", (ULONG)(ULONG_PTR)PsGetCurrentProcessId());
+        W32Free(class_name);
+        W32SetLastError(ERROR_INVALID_PARAMETER);
+        return nullptr;
+    }
+    if (user_name && !NT_SUCCESS(capture_large_string(user_name, &name, &name_chars, nullptr))) {
+        W32Free(class_name);
+        W32Free(version_name);
+        W32SetLastError(ERROR_NOACCESS);
+        return nullptr;
+    }
+    /* the caption of a window is drawn here, with a font no program asked for. */
+    if ((style & WS_CAPTION) == WS_CAPTION && !(style & WS_CHILD)) {
+        LOGFONTW caption = W32CaptionFontForDpi(96);
+        FontAskFor(caption.lfFaceName);
+    }
+    HWND result = create_window(ex_style, class_name, atom, version_name, version_atom, name, name_chars, style, x, y, cx,
+                                cy, parent_h, menu, instance, param, -1);
     W32Free(version_name);
     W32Free(class_name);
     W32Free(name);
     return result;
+}
+
+/*
+ * the window of a popup menu, as xxxTrackPopupMenuEx and xxxMNOpenHierarchy make it: of the menu class, owned by the
+ * window of the menu, and in the pixels of the screen whatever its thread is aware of. measured on windows 11: its
+ * style is WS_POPUP and WS_BORDER, its extended style the frame of a dialog, topmost and a tool window, 0x189, with
+ * WS_EX_LAYOUTRTL for a menu laid out from the right.
+ */
+WND *WndCreateMenuWindow(HWND owner, BOOLEAN rtl)
+{
+    HWND h = create_window(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_WINDOWEDGE | (rtl ? WS_EX_LAYOUTRTL : 0),
+                           nullptr, 0x8000, nullptr, 0x8000, nullptr, 0, WS_POPUP | WS_BORDER, 0, 0, 0, 0, owner, nullptr,
+                           nullptr, nullptr, DPI_AWARE_PER_MONITOR_V2);
+    WND *w = h ? WndLookup(h) : nullptr;
+    return w && !w->Header.Destroyed ? w : nullptr;
 }
 
 /* services. */
@@ -3822,11 +4006,12 @@ DWORD NTAPI NtUserGetWindowContextHelpId(HWND hwnd)
     return id;
 }
 
+/* DefSetText of user32 hands the text as a LARGE_STRING, ansi when SetWindowTextA or an ansi WM_SETTEXT brought it. */
 BOOL NTAPI NtUserDefSetText(HWND hwnd, PUNICODE_STRING user_text)
 {
     PWSTR text = nullptr;
     SIZE_T chars = 0;
-    if (user_text && !NT_SUCCESS(W32CaptureString(user_text, &text, &chars)))
+    if ((ULONG_PTR)user_text >= 0x10000 && !NT_SUCCESS(capture_large(user_text, &text, &chars, nullptr, FALSE)))
         return FALSE;
     UserEnter();
     WND *w = WndLookup(hwnd);

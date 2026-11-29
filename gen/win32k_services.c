@@ -31,6 +31,8 @@ void NtGdiDdDDIOpenAdapterFromLuid(void);
 void NtGdiDdDDIOpenAdapterFromDeviceName(void);
 void NtGdiDdDDIEnumAdapters2(void);
 void NtGdiDdDDIEnumAdapters(void);
+void NtGdiCreateClientObj(void);
+void NtGdiDeleteClientObj(void);
 void NtUserSetShellWindowEx(void);
 void NtUserGetTitleBarInfo(void);
 void NtUserShowCursor(void);
@@ -229,6 +231,14 @@ void NtUserEnableChildWindowDpiMessage(void);
 void NtUserEnableMenuItem(void);
 void NtUserEnableWindow(void);
 void NtUserEndMenu(void);
+void NtUserTrackPopupMenuEx(void);
+void NtUserGetMenuBarInfo(void);
+void NtUserGetMenuItemRect(void);
+void NtUserMenuItemFromPoint(void);
+void NtUserHiliteMenuItem(void);
+void NtUserSetMenuFlagRtoL(void);
+void NtUserMNDragOver(void);
+void NtUserMNDragLeave(void);
 void NtUserEndPaint(void);
 void NtUserEnumClipboardFormats(void);
 void NtUserEnumDisplayDevices(void);
@@ -474,6 +484,7 @@ void NtGdiGetPublicFontTableChangeCookie(void);
 void NtUserChangeWindowMessageFilterEx(void);
 void NtUserChildWindowFromPointEx(void);
 void NtUserGetKeyboardLayoutName(void);
+void NtUserGetKeyboardType(void);
 void NtUserGetPointerDevices(void);
 void NtUserGetWindowDisplayAffinity(void);
 void NtUserPostQuitMessage(void);
@@ -1540,6 +1551,46 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtUserEndMenu & 0xFFF] = (SERVICE){(void *)NtUserEndMenu, STACK_ARGS(0), 1, 0};
 #else
 #warning "NtUserEndMenu has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserTrackPopupMenuEx
+    table[MIME_SVC_NtUserTrackPopupMenuEx & 0xFFF] = (SERVICE){(void *)NtUserTrackPopupMenuEx, STACK_ARGS(6), 1, 0};
+#else
+#warning "NtUserTrackPopupMenuEx has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserGetMenuBarInfo
+    table[MIME_SVC_NtUserGetMenuBarInfo & 0xFFF] = (SERVICE){(void *)NtUserGetMenuBarInfo, STACK_ARGS(4), 1, 0};
+#else
+#warning "NtUserGetMenuBarInfo has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserGetMenuItemRect
+    table[MIME_SVC_NtUserGetMenuItemRect & 0xFFF] = (SERVICE){(void *)NtUserGetMenuItemRect, STACK_ARGS(4), 1, 0};
+#else
+#warning "NtUserGetMenuItemRect has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserMenuItemFromPoint
+    table[MIME_SVC_NtUserMenuItemFromPoint & 0xFFF] = (SERVICE){(void *)NtUserMenuItemFromPoint, STACK_ARGS(4), 1, 0};
+#else
+#warning "NtUserMenuItemFromPoint has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserHiliteMenuItem
+    table[MIME_SVC_NtUserHiliteMenuItem & 0xFFF] = (SERVICE){(void *)NtUserHiliteMenuItem, STACK_ARGS(4), 1, 0};
+#else
+#warning "NtUserHiliteMenuItem has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserSetMenuFlagRtoL
+    table[MIME_SVC_NtUserSetMenuFlagRtoL & 0xFFF] = (SERVICE){(void *)NtUserSetMenuFlagRtoL, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserSetMenuFlagRtoL has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserMNDragOver
+    table[MIME_SVC_NtUserMNDragOver & 0xFFF] = (SERVICE){(void *)NtUserMNDragOver, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtUserMNDragOver has no syscall number"
+#endif
+#ifdef MIME_SVC_NtUserMNDragLeave
+    table[MIME_SVC_NtUserMNDragLeave & 0xFFF] = (SERVICE){(void *)NtUserMNDragLeave, STACK_ARGS(0), 1, 0};
+#else
+#warning "NtUserMNDragLeave has no syscall number"
 #endif
 #ifdef MIME_SVC_NtUserEndPaint
     table[MIME_SVC_NtUserEndPaint & 0xFFF] = (SERVICE){(void *)NtUserEndPaint, STACK_ARGS(2), 1, 0};
@@ -2758,6 +2809,11 @@ void Win32kInitializeServices(SERVICE *table)
 #else
 #warning "NtUserGetKeyboardLayoutName has no syscall number"
 #endif
+#ifdef MIME_SVC_NtUserGetKeyboardType
+    table[MIME_SVC_NtUserGetKeyboardType & 0xFFF] = (SERVICE){(void *)NtUserGetKeyboardType, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtUserGetKeyboardType has no syscall number"
+#endif
 #ifdef MIME_SVC_NtUserGetPointerDevices
     table[MIME_SVC_NtUserGetPointerDevices & 0xFFF] = (SERVICE){(void *)NtUserGetPointerDevices, STACK_ARGS(2), 1, 0};
 #else
@@ -2824,6 +2880,16 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtGdiDdDDIEnumAdapters & 0xFFF] = (SERVICE){(void *)NtGdiDdDDIEnumAdapters, STACK_ARGS(1), 1, 0};
 #else
 #warning "NtGdiDdDDIEnumAdapters has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiCreateClientObj
+    table[MIME_SVC_NtGdiCreateClientObj & 0xFFF] = (SERVICE){(void *)NtGdiCreateClientObj, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiCreateClientObj has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiDeleteClientObj
+    table[MIME_SVC_NtGdiDeleteClientObj & 0xFFF] = (SERVICE){(void *)NtGdiDeleteClientObj, STACK_ARGS(1), 1, 0};
+#else
+#warning "NtGdiDeleteClientObj has no syscall number"
 #endif
 #ifdef MIME_SVC_NtUserSetShellWindowEx
     table[MIME_SVC_NtUserSetShellWindowEx & 0xFFF] = (SERVICE){(void *)NtUserSetShellWindowEx, STACK_ARGS(2), 2, 0};

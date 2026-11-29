@@ -2,5 +2,7 @@ LIBRARY tdh.dll
 EXPORTS
     TdhGetEventInformation@20 @19
     TdhGetEventMapInformation@16 @20
+    TdhGetProperty@28 @22
+    TdhGetPropertySize@24 @24
     TdhLoadManifest@4 @27
     TdhUnloadManifest@4 @34

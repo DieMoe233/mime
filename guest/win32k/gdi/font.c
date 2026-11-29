@@ -300,6 +300,7 @@ static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_o
         face->WinAscent = ascender;
         face->WinDescent = -descender;
         UCHAR o[96];
+        BOOLEAN family_known = FALSE;
         memset(o, 0, sizeof(o));
         ULONG os2_size = os2.Length < sizeof(o) ? os2.Length : sizeof(o);
         if (os2_size >= 78 && read_table(src, &os2, o, os2_size)) {
@@ -307,13 +308,21 @@ static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_o
             face->Weight = be16(o + 4);
             face->Italic = (be16(o + 62) & 1) != 0;
             face->Fixed = o[32 + 3] == 9; /* panose proportion monospaced */
+            /*
+             * the family as vFill_IFIMETRICS of the truetype driver of windows reads the panose: script and decorative
+             * by the family kind, modern for a monospaced one, else by the serif style, and none for a style of 0, 1
+             * or past 15, which is what Marlett and Wingdings have.
+             */
+            family_known = TRUE;
             if (o[32] == 3)
                 face->PitchFamily = FF_SCRIPT;
             else if (o[32] == 4)
                 face->PitchFamily = FF_DECORATIVE;
-            else if (o[32] == 2 && o[33] >= 2 && o[33] <= 10)
+            else if (face->Fixed)
+                face->PitchFamily = FF_MODERN;
+            else if (o[33] >= 2 && o[33] <= 10)
                 face->PitchFamily = FF_ROMAN;
-            else if (o[32] == 2 && o[33] >= 11)
+            else if (o[33] >= 11 && o[33] <= 15)
                 face->PitchFamily = FF_SWISS;
             face->WinAscent = be16(o + 74);
             face->WinDescent = be16(o + 76);
@@ -329,7 +338,7 @@ static void register_face(FONT_FILE *file, const FONT_SOURCE *src, ULONG64 dir_o
         UCHAR pp[16];
         if (read_table(src, &post, pp, sizeof(pp)) && be32(pp + 12))
             face->Fixed = TRUE;
-        if (!face->PitchFamily)
+        if (!family_known)
             face->PitchFamily = face->Fixed ? FF_MODERN : FF_SWISS;
         LONG leading = gap + ascender - descender - (face->WinAscent + face->WinDescent);
         face->LineGap = leading > 0 ? leading : 0;
@@ -833,7 +842,7 @@ static BOOLEAN raster_fit(const FONT_FACE *f, const LOGFONTW *lf, RASTER_FIT *fi
     fit->SimBold = FALSE;
     if (d < 0) {
         d = -d;
-        if (d > 150) {
+        if (d > 150 && f->Weight < FW_BOLD) {
             fit->SimBold = TRUE;
             d -= 120;
         }
@@ -959,7 +968,11 @@ static FONT_FACE *mapper_default(const LOGFONTW *lf)
         key |= 0x8000;
     if (family == FF_ROMAN)
         key |= 0x4000;
-    if (charset == ANSI_CHARSET && lf->lfEscapement % 900 == 0) {
+    /*
+     * measured on windows 11: a weight of exactly 400 or 700, which a truetype face of the default family has, takes
+     * that face at every size, and any other weight or none leaves the small sizes to the bitmap faces.
+     */
+    if (charset == ANSI_CHARSET && lf->lfEscapement % 900 == 0 && lf->lfWeight != FW_NORMAL && lf->lfWeight != FW_BOLD) {
         static const USHORT bitmaps[] = {0x1000, 0x800};
         for (ULONG i = 0; i < RTL_NUMBER_OF(bitmaps); i++) {
             PCWSTR face = mapper_face(key | bitmaps[i]);
@@ -973,34 +986,45 @@ static FONT_FACE *mapper_default(const LOGFONTW *lf)
     return f && f->Raster ? raster_best(face, lf) : f;
 }
 
-/* the best face of a family for the weight and slant asked for, null when the family has none. without a name, the
- * best of the faces the process added for itself. */
+/*
+ * the best face of a family for the weight and slant asked for, null when the family has none. without a name, the
+ * best of the faces the process added for itself. measured on windows 11: the faces are those of the family name
+ * itself, so Segoe UI has its regular and its bold and no Semibold, and a typographic family only names faces when
+ * no family has the name. a face that is not bold and more than 150 lighter than asked is emboldened and counts as
+ * 120 nearer, which is why 600 takes the regular face made bold and 650 the bold one.
+ */
 static FONT_FACE *match_family(PCWSTR name, LONG weight, BOOLEAN italic)
 {
     FONT_FACE *best = nullptr;
     LONG best_score = 0x7FFFFFFF;
-    for (ULONG i = 0; i < g_face_count; i++) {
-        FONT_FACE *f = &g_faces[i];
-        if (!FontFaceVisible(f))
-            continue;
-        if (!name) {
-            if (!f->File->OwnerPid || f->File->Hidden || f->Symbol)
+    for (int typographic = 0; typographic < 2 && !best; typographic++) {
+        for (ULONG i = 0; i < g_face_count; i++) {
+            FONT_FACE *f = &g_faces[i];
+            if (!FontFaceVisible(f))
                 continue;
-        } else if (_wcsicmp(f->Family, name) && _wcsicmp(f->TypoFamily, name) && _wcsicmp(f->FullName, name)) {
-            continue;
+            if (!name) {
+                if (!f->File->OwnerPid || f->File->Hidden || f->Symbol)
+                    continue;
+            } else if (typographic ? _wcsicmp(f->TypoFamily, name) != 0
+                                   : _wcsicmp(f->Family, name) && _wcsicmp(f->FullName, name)) {
+                continue;
+            }
+            LONG score = f->Weight - weight;
+            if (score < 0) {
+                score = -score;
+                if (score > 150 && f->Weight < FW_BOLD)
+                    score -= 120;
+            }
+            if (!!f->Italic != italic)
+                score += 1000;
+            /* of two faces as far, the first by its full name, the order windows has loaded them in. */
+            if (score < best_score || (score == best_score && best && _wcsicmp(f->FullName, best->FullName) < 0)) {
+                best_score = score;
+                best = f;
+            }
         }
-        LONG score = (f->Weight > weight ? f->Weight - weight : weight - f->Weight);
-        /* prefer lighter faces for weights below normal, like gdi. */
-        if (weight <= FW_NORMAL && f->Weight > weight)
-            score += 50;
-        if (!!f->Italic != italic)
-            score += 1000;
-        if (name && !_wcsicmp(f->Family, name))
-            score -= 1; /* an exact family beats a typographic family. */
-        if (score < best_score) {
-            best_score = score;
-            best = f;
-        }
+        if (!name)
+            break;
     }
     return best;
 }
@@ -1023,7 +1047,25 @@ FONT_FACE *FontMatchFace(const LOGFONTW *lf)
     LONG weight = lf->lfWeight ? lf->lfWeight : FW_NORMAL;
     BOOLEAN italic = lf->lfItalic != 0;
     PCWSTR name = lf->lfFaceName[0] ? substitute_in(lf->lfFaceName, lf->lfCharSet) : nullptr;
+    BOOLEAN substituted = name && name != lf->lfFaceName;
+    /* measured on windows 11: System asked with a fixed pitch is Fixedsys. */
+    if (name && (lf->lfPitchAndFamily & 3) == FIXED_PITCH && !_wcsicmp(name, L"System") &&
+        match_family(L"Fixedsys", weight, italic))
+        name = L"Fixedsys";
     FONT_FACE *best = name ? match_family(name, weight, italic) : nullptr;
+    /*
+     * measured on windows 11: a symbol face asked with a charset that is neither its own nor the default is no match,
+     * and the mapper goes on as for a name it does not know. Symbol alone is taken with any charset.
+     */
+    if (best && !best->Raster && best->Symbol && lf->lfCharSet != DEFAULT_CHARSET && lf->lfCharSet != SYMBOL_CHARSET &&
+        _wcsicmp(best->Family, L"Symbol"))
+        best = nullptr;
+    /* and the symbol charset asked of a name that is no symbol face gives Symbol for a roman family, else Wingdings. */
+    if (lf->lfCharSet == SYMBOL_CHARSET && (!best || !best->Symbol) && !substituted) {
+        FONT_FACE *symbol = match_family((lf->lfPitchAndFamily & 0xF0) == FF_ROMAN ? L"Symbol" : L"Wingdings", weight, italic);
+        if (symbol && symbol->Symbol)
+            return symbol;
+    }
     if (best && best->Raster)
         best = raster_best(best->Family, lf);
     else if (!best && name && raster_standin(name))
@@ -1203,6 +1245,13 @@ BOOLEAN FontHasSystemLink(FONT_FACE *f)
     return FALSE;
 }
 
+/* a 16.16 product rounded to the nearest, a half away from zero. */
+LONG FontFixMul(LONG a, LONG b)
+{
+    int64_t p = (int64_t)a * b;
+    return p < 0 ? -(LONG)((-p + 0x8000) >> 16) : (LONG)((p + 0x8000) >> 16);
+}
+
 static void compute_metrics(FONT_INSTANCE *fi, const LOGFONTW *lf)
 {
     FONT_FACE *face = fi->Face;
@@ -1213,15 +1262,18 @@ static void compute_metrics(FONT_INSTANCE *fi, const LOGFONTW *lf)
     LONG descent = round_f((float)m->win_descent * fi->ScaleY);
     /* fonts with a VDMX table say the ascent and descent they need at the size. */
     int y_max, y_min;
-    if (fi->ScaleX == fi->ScaleY && mime_ttf_vdmx(&face->Ttf, 1, 1, fi->EmPixels, &y_max, &y_min) && y_max >= 0 &&
-        y_min <= 0) {
+    if (fi->CellAscent >= 0) {
+        ascent = fi->CellAscent;
+        descent = fi->CellDescent;
+    } else if (fi->ScaleX == fi->ScaleY && mime_ttf_vdmx(&face->Ttf, 1, 1, fi->EmPixels, &y_max, &y_min) &&
+               y_max >= 0 && y_min <= 0) {
         ascent = y_max;
         descent = -y_min;
     }
     tm->tmAscent = ascent;
     tm->tmDescent = descent;
     tm->tmHeight = ascent + descent;
-    tm->tmInternalLeading = tm->tmHeight - fi->EmPixels;
+    tm->tmInternalLeading = tm->tmHeight - (fi->CellScale ? FontFixMul(fi->CellScale, m->units_per_em) : fi->EmPixels);
     if (tm->tmInternalLeading < 0)
         tm->tmInternalLeading = 0;
     LONG gap = m->line_gap + m->ascender - m->descender - (m->win_ascent + m->win_descent);
@@ -1229,7 +1281,17 @@ static void compute_metrics(FONT_INSTANCE *fi, const LOGFONTW *lf)
     tm->tmAveCharWidth = round_f((float)m->avg_char_width * fi->ScaleX);
     /* the width of the bounding box of the face, not the widest advance. */
     tm->tmMaxCharWidth = round_f((float)(m->x_max - m->x_min) * fi->ScaleX);
-    tm->tmWeight = fi->Weight;
+    if (fi->ScaleX == fi->ScaleY) {
+        tm->tmAveCharWidth = FontFixMul(fi->Scale16, m->avg_char_width);
+        tm->tmMaxCharWidth = FontFixMul(fi->Scale16, m->x_max - m->x_min);
+    }
+    /* a face made bold is a pixel wider. */
+    if (fi->SimBold) {
+        tm->tmAveCharWidth++;
+        tm->tmMaxCharWidth++;
+    }
+    /* the weight of the face, or bold when it is made bold. */
+    tm->tmWeight = fi->SimBold ? FW_BOLD : face->Weight;
     tm->tmOverhang = 0;
     tm->tmDigitizedAspectX = 96;
     tm->tmDigitizedAspectY = 96;
@@ -1245,9 +1307,9 @@ static void compute_metrics(FONT_INSTANCE *fi, const LOGFONTW *lf)
     tm->tmPitchAndFamily = (face->Fixed ? 0 : TMPF_FIXED_PITCH) | TMPF_VECTOR | TMPF_TRUETYPE |
                            face->PitchFamily;
     tm->tmCharSet = fi->CharSet;
-    fi->UnderlinePos = -round_f((float)m->underline_position * fi->ScaleY);
-    fi->UnderlineSize = W32Max(1, round_f((float)m->underline_thickness * fi->ScaleY));
-    fi->StrikeoutPos = round_f((float)m->strikeout_position * fi->ScaleY);
+    fi->UnderlinePos = -FontFixMul(fi->Scale16, m->underline_position);
+    fi->UnderlineSize = W32Max(1, FontFixMul(fi->Scale16, m->underline_thickness));
+    fi->StrikeoutPos = FontFixMul(fi->Scale16, m->strikeout_position);
 }
 
 /*
@@ -1267,8 +1329,9 @@ static void raster_metrics(FONT_INSTANCE *fi)
     tm->tmExternalLeading = fnt->ExternalLeading * ky;
     /* a bold face leaning is a pixel wider on average as well, as System is on windows 11. */
     LONG lean_bold = fi->SimItalic && fi->Face->Weight >= FW_SEMIBOLD ? 1 : 0;
-    tm->tmAveCharWidth = fnt->AvgWidth * kx + bold + lean_bold;
-    tm->tmMaxCharWidth = fnt->MaxWidth * kx + bold + lean_bold;
+    /* measured on windows 11: the pixel a bold or a leaning bold face adds is stretched with the face. */
+    tm->tmAveCharWidth = (fnt->AvgWidth + bold + lean_bold) * kx;
+    tm->tmMaxCharWidth = (fnt->MaxWidth + bold + lean_bold) * kx;
     tm->tmWeight = fi->SimBold ? FW_BOLD : fi->Face->Weight;
     tm->tmOverhang = bold + (fi->SimItalic ? (tm->tmHeight - 1) / 2 : 0);
     tm->tmDigitizedAspectX = fnt->HorizRes;
@@ -1344,6 +1407,86 @@ static UCHAR smooth_of(const LOGFONTW *lf)
     return type == 2 ? FONT_SMOOTH_CLEARTYPE : FONT_SMOOTH_GRAY;
 }
 
+typedef struct CELL_FIT {
+    LONG Em;
+    LONG Scale;
+    LONG Ascent, Descent;
+} CELL_FIT;
+
+/*
+ * the size for a cell height, as vQuantizeXform of the truetype driver of windows finds it. the scale is the height
+ * over the ascent and descent, in 16.16. a font with a VDMX table gets a whole size: the first of the table whose cell
+ * is that tall, else the size of the scale moved until its cell, of the table or scaled, is the tallest that fits. a
+ * cell the table does not have keeps the ascent and descent of the scale. a font with no table keeps the scale for its
+ * metrics and has its glyphs at the nearest size. a scale under two pixels to the em is no cell height: measured on
+ * windows 11, the font is then the one of a character height of 2.
+ */
+static BOOLEAN fit_cell(const FONT_FACE *face, LONG height, CELL_FIT *fit)
+{
+    const MimeTtfMetrics *m = &face->Metrics;
+    LONG units = m->win_ascent + m->win_descent;
+    if (units <= 0 || !m->units_per_em)
+        return FALSE;
+    LONG scale = round_f((float)height / (float)units * 65536.0f);
+    LONG em = FontFixMul(scale, m->units_per_em);
+    if (em < 2)
+        return FALSE;
+    fit->Ascent = FontFixMul(scale, m->win_ascent);
+    fit->Descent = FontFixMul(scale, m->win_descent);
+    if (!face->Ttf.vdmx.size) {
+        fit->Scale = scale;
+        fit->Em = em;
+        return TRUE;
+    }
+    LONG cell = FontFixMul(scale, units);
+    int ppem, y_max, y_min;
+    if (mime_ttf_vdmx_cell(&face->Ttf, 1, 1, (int)cell, &ppem, &y_max, &y_min)) {
+        fit->Em = ppem;
+        fit->Ascent = fit->Descent = -1;
+        return TRUE;
+    }
+    BOOLEAN up = FALSE, down = FALSE, listed = FALSE, before = FALSE;
+    for (ULONG i = 0; i < 256; i++) {
+        listed = em >= 1 && em <= 254 && mime_ttf_vdmx(&face->Ttf, 1, 1, (int)em, &y_max, &y_min);
+        LONG tall = listed ? y_max - y_min : W32MulDiv(em, units, m->units_per_em);
+        if (tall == cell || (tall < cell && down))
+            break;
+        if (tall > cell && up) {
+            em--;
+            listed = before;
+            break;
+        }
+        if (tall < cell) {
+            em++;
+            up = TRUE;
+        } else {
+            em--;
+            down = TRUE;
+        }
+        before = listed;
+    }
+    fit->Em = em;
+    if (listed)
+        fit->Ascent = fit->Descent = -1;
+    return TRUE;
+}
+
+/* bGetNtoW_Win31 of win32kfull keeps MS Shell Dlg at the heights of the raster MS Sans Serif it once was. */
+static LONG shell_dlg_height(const LOGFONTW *lf, LONG height)
+{
+    if (_wcsicmp(lf->lfFaceName, L"MS Shell Dlg"))
+        return height;
+    if (height >= 12 && height <= 15)
+        return 14;
+    if (height >= 16 && height <= 19)
+        return 16;
+    if (height >= -12 && height <= -9)
+        return -11;
+    if (height >= -15 && height <= -13)
+        return -13;
+    return height;
+}
+
 static FONT_INSTANCE *realize_face(FONT_FACE *face, const LOGFONTW *lf, UINT dpi)
 {
     if (!face || !FontLoadFace(face))
@@ -1351,19 +1494,22 @@ static FONT_INSTANCE *realize_face(FONT_FACE *face, const LOGFONTW *lf, UINT dpi
     if (face->Raster)
         return realize_raster(face, lf);
     const MimeTtfMetrics *m = &face->Metrics;
-    LONG em;
-    if (lf->lfHeight < 0)
-        em = -lf->lfHeight;
-    else if (lf->lfHeight > 0)
-        em = W32MulDiv(lf->lfHeight, m->units_per_em, m->win_ascent + m->win_descent);
+    CELL_FIT fit = {.Ascent = -1, .Descent = -1};
+    /* no height is the character height of 12 points. */
+    LONG height = shell_dlg_height(lf, lf->lfHeight ? lf->lfHeight : -(16 * (LONG)dpi / 96));
+    LONG em = 2;
+    if (height < 0)
+        em = W32Max(2, -height);
+    else if (fit_cell(face, height, &fit))
+        em = fit.Em;
     else
-        em = W32MulDiv(16 * (LONG)dpi / 96, m->units_per_em, m->win_ascent + m->win_descent);
+        fit = (CELL_FIT){.Ascent = -1, .Descent = -1};
     if (em < 1)
         em = 1;
     if (em > 2048)
         em = 2048;
     LONG weight = lf->lfWeight ? lf->lfWeight : FW_NORMAL;
-    BOOLEAN sim_bold = weight >= FW_SEMIBOLD && face->Weight < FW_SEMIBOLD;
+    BOOLEAN sim_bold = weight - face->Weight > 150 && face->Weight < FW_BOLD;
     BOOLEAN sim_italic = lf->lfItalic && !face->Italic;
     UCHAR smooth = smooth_of(lf);
     /*
@@ -1382,7 +1528,8 @@ static FONT_INSTANCE *realize_face(FONT_FACE *face, const LOGFONTW *lf, UINT dpi
     for (PLIST_ENTRY e = g_instances.Flink; e != &g_instances; e = e->Flink) {
         FONT_INSTANCE *fi = CONTAINING_RECORD(e, FONT_INSTANCE, Links);
         if (fi->Face == face && fi->EmPixels == em && fi->Smooth == smooth && fi->Width == lf->lfWidth &&
-            fi->Weight == weight &&
+            fi->Weight == weight && fi->CellScale == fit.Scale && fi->CellAscent == fit.Ascent &&
+            fi->CellDescent == fit.Descent &&
             fi->Italic == !!lf->lfItalic && fi->Underline == !!lf->lfUnderline && fi->StrikeOut == !!lf->lfStrikeOut && fi->CharSet == charset)
             return fi;
     }
@@ -1404,6 +1551,11 @@ static FONT_INSTANCE *realize_face(FONT_FACE *face, const LOGFONTW *lf, UINT dpi
     fi->Id = ++next_id;
     fi->ScaleY = (float)em / (float)m->units_per_em;
     fi->ScaleX = fi->ScaleY;
+    fi->CellScale = fit.Scale;
+    fi->Scale16 = fit.Scale ? fit.Scale
+                            : (LONG)((((int64_t)em << 16) + m->units_per_em / 2) / W32Max(1, (LONG)m->units_per_em));
+    fi->CellAscent = fit.Ascent;
+    fi->CellDescent = fit.Descent;
     if (lf->lfWidth > 0 && m->avg_char_width > 0)
         fi->ScaleX = (float)lf->lfWidth / (float)m->avg_char_width;
     compute_metrics(fi, lf);
@@ -1480,6 +1632,19 @@ static ULONG link_entry(FONT_INSTANCE *fi, ULONG codepoint)
             b = fnt->FirstChar + fnt->DefaultChar;
         return (ULONG)b + 1;
     }
+    if (fi->Face->Symbol && codepoint <= 0xFFFF) {
+        /*
+         * measured on windows 11: a symbol face is read through code page 1252. a character is the glyph of f000 plus
+         * its byte there, so the bullet at 2022 is the glyph of f095 and the unmapped 80 to 9f have none.
+         */
+        ULONG at = codepoint;
+        int byte = FntFromUnicode(1252, (WCHAR)codepoint);
+        if (codepoint >= 0x80 && codepoint <= 0x9F)
+            at = 0;
+        else if (codepoint > 0xFF && byte >= 0x80 && byte <= 0x9F)
+            at = 0xF000u | (ULONG)byte;
+        return (ULONG)(at ? mime_ttf_glyph_index(&fi->Face->Ttf, at) : 0) + 1;
+    }
     USHORT index = mime_ttf_glyph_index(&fi->Face->Ttf, codepoint);
     if (index || fi->Face->Symbol || codepoint < 0x20 || (codepoint >= 0xD800 && codepoint < 0xE000))
         return (ULONG)index + 1;
@@ -1553,7 +1718,7 @@ MimeTtfHinter *FontHinter(FONT_INSTANCE *fi)
         fi->HinterTried = TRUE;
         if (fi->ScaleX == fi->ScaleY && fi->EmPixels >= 1 && fi->EmPixels <= 1024 && mime_ttf_has_outlines(&fi->Face->Ttf))
             fi->Hinter = mime_ttf_hinter_new(&fi->Face->Ttf, &FontAllocator, fi->EmPixels, fi->EmPixels,
-                                             MIME_TTF_HINT_GRAY);
+                                             MIME_TTF_HINT_GRAY | MIME_TTF_HINT_KEEP_CVT);
     }
     return fi->Hinter;
 }
@@ -1565,7 +1730,8 @@ MimeTtfHinter *FontHinterAliased(FONT_INSTANCE *fi)
     if (!fi->HinterAliasedTried) {
         fi->HinterAliasedTried = TRUE;
         if (FontHinter(fi))
-            fi->HinterAliased = mime_ttf_hinter_new(&fi->Face->Ttf, &FontAllocator, fi->EmPixels, fi->EmPixels, 0);
+            fi->HinterAliased = mime_ttf_hinter_new(&fi->Face->Ttf, &FontAllocator, fi->EmPixels, fi->EmPixels,
+                                                    MIME_TTF_HINT_KEEP_CVT);
     }
     return fi->HinterAliased;
 }
@@ -1592,7 +1758,7 @@ MimeTtfHinter *FontHinterClearType(FONT_INSTANCE *fi)
         fi->HinterCtTried = TRUE;
         fi->CtVertical = smooths_down(fi);
         if (fi->ScaleX == fi->ScaleY && fi->EmPixels >= 1 && fi->EmPixels <= 1024 && mime_ttf_has_outlines(&fi->Face->Ttf)) {
-            uint32_t flags = MIME_TTF_HINT_CLEARTYPE;
+            uint32_t flags = MIME_TTF_HINT_CLEARTYPE | MIME_TTF_HINT_KEEP_CVT;
             if (fi->Smooth != FONT_SMOOTH_NATURAL)
                 flags |= MIME_TTF_HINT_COMPAT_WIDTHS;
             fi->HinterCt = mime_ttf_hinter_new(&fi->Face->Ttf, &FontAllocator, fi->EmPixels, fi->EmPixels, flags);
@@ -1629,19 +1795,33 @@ LONG FontGlyphAdvance(FONT_INSTANCE *fi, USHORT index)
     const MimeTtfFont *ttf = &fi->Face->Ttf;
     int advance, lsb;
     mime_ttf_glyph_hmetrics(ttf, index, &advance, &lsb);
-    MimeTtfHinter *h = FontHinter(fi);
+    LONG linear = fi->ScaleX == fi->ScaleY ? FontFixMul(fi->Scale16, advance) : round_f((float)advance * fi->ScaleX);
+    /*
+     * measured on windows 11: the widths are those of the glyph fitted in black and white, with ClearType too, and
+     * those of the gray fitting only for text smoothed in gray.
+     */
+    MimeTtfHinter *h = fi->Smooth == FONT_SMOOTH_GRAY ? FontHinter(fi) : FontHinterAliased(fi);
     if (!h)
-        return round_f((float)advance * fi->ScaleX);
+        return linear;
+    /* natural ClearType has the width its own fitting leaves, with no table in between, as bGetFastAdvanceWidth. */
+    if (fi->Smooth == FONT_SMOOTH_NATURAL) {
+        int32_t natural;
+        MimeTtfHinter *ct = FontHinterClearType(fi);
+        return ct && mime_ttf_hint_advance(ct, index, &natural) ? (natural + 32) >> 6 : linear;
+    }
     int device;
     if (mime_ttf_hdmx_advance(ttf, fi->EmPixels, index, &device))
         return device;
     unsigned linear_from = mime_ttf_ltsh_threshold(ttf, index);
     if (linear_from && (unsigned)fi->EmPixels >= linear_from)
         return (LONG)(((int64_t)advance * fi->EmPixels * 2 + ttf->units_per_em) / (2 * (int64_t)ttf->units_per_em));
+    /* a font whose instructions leave the advances alone at any size has them scaled, at the scale of a cell height too. */
+    if (mime_ttf_linear_advances(ttf))
+        return linear;
     int32_t hinted;
     if (mime_ttf_hint_advance(h, index, &hinted))
         return (hinted + 32) >> 6;
-    return round_f((float)advance * fi->ScaleX);
+    return linear;
 }
 
 /* the levels of a glyph for ClearType, fine to leave out. */

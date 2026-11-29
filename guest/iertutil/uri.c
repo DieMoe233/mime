@@ -478,9 +478,10 @@ static HRESULT STDMETHODCALLTYPE get_user(void *This, HSTRING *out) { return giv
 
 static HRESULT STDMETHODCALLTYPE get_query_parsed(void *This, void **out)
 {
-    if (out)
-        *out = nullptr;
-    return E_NOTIMPL;
+    if (!out)
+        return E_POINTER;
+    const WCHAR *query = uri_of(This)->Query;
+    return IeDecoderNew(query, wcslen(query), out);
 }
 
 static HRESULT STDMETHODCALLTYPE get_port(void *This, INT32 *out)

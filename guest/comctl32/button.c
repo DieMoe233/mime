@@ -279,7 +279,24 @@ static void paint_check(HWND hwnd, BUTTON *b, HDC dc, RECT *client, BOOL focused
     BOOL right = (style & BS_LEFTTEXT) != 0;
     br.left = right ? client->right - box.cx : client->left;
     br.right = br.left + box.cx;
-    br.top = client->top + (client->bottom - client->top - box.cy) / 2;
+    /*
+     * as Button_CalcRect of comctl32: a box at the top or the bottom sits in a line a quarter taller than the font,
+     * so it meets the first or the last line of the label.
+     */
+    SIZE digit = {};
+    GetTextExtentPoint32W(dc, L"0", 1, &digit);
+    int line = digit.cy + digit.cy / 4;
+    switch (style & BS_VCENTER) {
+    case BS_TOP:
+        br.top = client->top + (line - box.cy) / 2;
+        break;
+    case BS_BOTTOM:
+        br.top = client->bottom - line + (line - box.cy) / 2;
+        break;
+    default:
+        br.top = (client->top + client->bottom - box.cy) / 2;
+        break;
+    }
     br.bottom = br.top + box.cy;
     if (!themed || FAILED(DrawThemeBackground(theme, dc, part, state, &br, nullptr))) {
         UINT frame = radio ? DFCS_BUTTONRADIO : check == 2 ? DFCS_BUTTON3STATE : DFCS_BUTTONCHECK;
@@ -291,9 +308,9 @@ static void paint_check(HWND hwnd, BUTTON *b, HDC dc, RECT *client, BOOL focused
             frame |= DFCS_PUSHED;
         DrawFrameControl(dc, &br, DFC_BUTTON, frame);
     }
-    /* the label starts a theme defined gap after the box, 3 pixels at 96 dpi. */
+    /* the label starts half a digit after the box. */
     RECT text = *client;
-    int gap = MulDiv(3, (int)dpi, 96);
+    int gap = digit.cx / 2;
     if (right)
         text.right = br.left - gap;
     else
@@ -304,22 +321,39 @@ static void paint_check(HWND hwnd, BUTTON *b, HDC dc, RECT *client, BOOL focused
     UINT flags = text_flags(hwnd, b, 0);
     if (!(style & BS_CENTER))
         flags = (flags & ~(DT_CENTER | DT_RIGHT)) | DT_LEFT;
-    draw_label(hwnd, b, dc, &text, flags, color);
-    if (focused && !(b->UiState & UISF_HIDEFOCUS)) {
-        LPWSTR label = window_text(hwnd);
-        if (label) {
-            RECT calc = text;
-            DrawTextW(dc, label, -1, &calc, (flags & ~(DT_VCENTER | DT_CENTER | DT_RIGHT)) | DT_CALCRECT);
-            int h = calc.bottom - calc.top;
-            calc.top = text.top + (text.bottom - text.top - h) / 2;
-            calc.bottom = calc.top + h;
-            InflateRect(&calc, 1, 0);
-            if (calc.right > client->right)
-                calc.right = client->right;
-            DrawFocusRect(dc, &calc);
-            CcFree(label);
+    LPWSTR label = window_text(hwnd);
+    if (label && label[0]) {
+        /* as Button_DrawThemed of comctl32: the label is drawn in the rectangle of its own size. */
+        RECT calc = text;
+        DrawTextW(dc, label, -1, &calc, (flags & ~(DT_VCENTER | DT_BOTTOM | DT_CENTER | DT_RIGHT)) | DT_CALCRECT);
+        int w = calc.right - calc.left, h = calc.bottom - calc.top;
+        if (h < box.cy)
+            text.top = br.top;
+        else if (flags & DT_VCENTER)
+            text.top += (text.bottom - text.top - h) / 2;
+        else if (flags & DT_BOTTOM)
+            text.top = text.bottom - h;
+        TEXTMETRICW tm = {};
+        if (GetTextMetricsW(dc, &tm) && tm.tmInternalLeading == 0)
+            text.top += GetSystemMetrics(SM_CYBORDER);
+        text.bottom = text.top + h;
+        if (flags & DT_CENTER)
+            text.left += (text.right - text.left - w) / 2;
+        else if (flags & DT_RIGHT)
+            text.left = text.right - w;
+        text.right = text.left + w;
+        draw_label(hwnd, b, dc, &text, flags, color);
+        if (focused && !(b->UiState & UISF_HIDEFOCUS)) {
+            RECT focus = text;
+            InflateRect(&focus, 1, 1);
+            IntersectRect(&focus, &focus, client);
+            DrawFocusRect(dc, &focus);
         }
+    } else {
+        draw_label(hwnd, b, dc, &text, flags, color);
     }
+    if (label)
+        CcFree(label);
 }
 
 static void paint_group(HWND hwnd, BUTTON *b, HDC dc, RECT *client, BOOL disabled)

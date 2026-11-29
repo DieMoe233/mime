@@ -25,6 +25,24 @@ static BOOL glass_dc(HDC hdc)
     return root && (GetPropW(root, L"DwmMarginsLR") || GetPropW(root, L"DwmMarginsTB"));
 }
 
+/*
+ * GetObject gives a positive height for top down sections too, as windows does. GetBitmapBits reads the top row first:
+ * the first byte in memory is given a value the last row does not start with, and the top row starts with it when the
+ * first row in memory is the top one.
+ */
+static BOOL dib_top_down(HBITMAP bitmap, BYTE *bits, INT height, INT row)
+{
+    if (height < 2)
+        return TRUE;
+    /* what gdi still holds in its batch lands first, so it does not land over the probe. */
+    GdiFlush();
+    BYTE saved = bits[0], mark = (BYTE)~bits[(SSIZE_T)(height - 1) * row], top = 0;
+    bits[0] = mark;
+    LONG read = GetBitmapBits(bitmap, 1, &top);
+    bits[0] = saved;
+    return read == 1 && top == mark;
+}
+
 /* the bits of the dib section selected into hdc, when a surface can use them. */
 static BOOL dc_dib(HDC hdc, BYTE **bits, INT *stride, INT *width, INT *height, PixelFormat *format)
 {
@@ -51,7 +69,7 @@ static BOOL dc_dib(HDC hdc, BYTE **bits, INT *stride, INT *width, INT *height, P
         return FALSE;
     }
     BYTE *base = ds.dsBm.bmBits;
-    if (ds.dsBmih.biHeight > 0) {
+    if (!dib_top_down((HBITMAP)obj, base, h, row)) {
         /* bottom up: the first row in memory is the bottom one. */
         *bits = base + (SSIZE_T)(h - 1) * row;
         *stride = -row;

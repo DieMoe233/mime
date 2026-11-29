@@ -5,6 +5,7 @@
 #include <mime/win32/msi.h>
 #include <mime/win32/winuser.h>
 #include <rtl.h>
+#include "service.h"
 
 #ifndef ADVERTISEFLAGS_MACHINEASSIGN
 MSIAPI UINT WINAPI MsiApplyMultiplePatchesW(LPCWSTR patches, LPCWSTR product, LPCWSTR command);
@@ -18,7 +19,7 @@ MSIAPI UINT WINAPI MsiAdvertiseProductExW(LPCWSTR package, LPCWSTR script, LPCWS
 MSIAPI UINT WINAPI MsiCustomActionServer(LPCWSTR pipe);
 
 enum { ACTION_NONE, ACTION_INSTALL, ACTION_REMOVE, ACTION_REPAIR, ACTION_ADMIN, ACTION_ADVERTISE, ACTION_PATCH,
-       ACTION_SERVER, ACTION_HELP, ACTION_REGISTER };
+       ACTION_SERVER, ACTION_HELP, ACTION_REGISTER, ACTION_SERVICE };
 
 typedef struct COMMAND {
     int Action;
@@ -249,8 +250,10 @@ static BOOL parse(COMMAND *command, PCWSTR line)
             command->Action = ACTION_SERVER;
             line = next_word(line, argument, RTL_NUMBER_OF(argument), &start);
             command->Pipe = copy_text(argument);
+        } else if (match(option, L"v")) {
+            command->Action = ACTION_SERVICE;
         } else if (match(option, L"regserver") || match(option, L"unregserver") || match(option, L"service") ||
-                   match(option, L"y") || match(option, L"z") || match(option, L"embedding") || match(option, L"v") ||
+                   match(option, L"y") || match(option, L"z") || match(option, L"embedding") ||
                    match(option, L"m") || match(option, L"c") || match(option, L"w") || match(option, L"d")) {
             command->Action = ACTION_REGISTER;
         } else {
@@ -463,6 +466,10 @@ void entry(void)
     if (command.Action == ACTION_SERVER) {
         status = command.Pipe ? MsiCustomActionServer(command.Pipe) : ERROR_INVALID_COMMAND_LINE;
         ExitProcess(status);
+    }
+    if (command.Action == ACTION_SERVICE) {
+        MimeMsiRunService();
+        ExitProcess(ERROR_SUCCESS);
     }
     if (command.Action == ACTION_HELP || command.Action == ACTION_NONE ||
         (command.Action != ACTION_REGISTER && command.Action != ACTION_PATCH && !command.Target)) {

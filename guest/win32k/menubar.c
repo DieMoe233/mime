@@ -67,7 +67,7 @@ void MenuBarFree(WND *w)
 }
 
 /* the label of an item up to its tab, without the ampersands. underline is where the mnemonic is, or -1. */
-static ULONG item_label(const MENU_ITEM *it, PWSTR out, ULONG cap, LONG *underline)
+ULONG MenuItemLabel(const MENU_ITEM *it, PWSTR out, ULONG cap, LONG *underline)
 {
     ULONG n = 0;
     *underline = -1;
@@ -98,7 +98,7 @@ static BOOLEAN callback_bitmap(HBITMAP bitmap)
     return (ULONG_PTR)bitmap == (ULONG_PTR)-1 || (ULONG_PTR)bitmap == 0xFFFFFFFFu;
 }
 
-static void bitmap_size(WND *w, const MENU_ITEM *it, UINT dpi, LONG *cx, LONG *cy)
+void MenuItemBitmapSize(WND *w, const MENU_ITEM *it, UINT dpi, LONG *cx, LONG *cy)
 {
     *cx = *cy = 0;
     if (callback_bitmap(it->Bitmap)) {
@@ -147,9 +147,9 @@ static void item_size(WND *w, const MENU_ITEM *it, UINT dpi, FONT_INSTANCE *fi, 
         LONG bw = 0, bh = 0, tw = 0;
         WCHAR label[128];
         LONG underline;
-        ULONG n = (it->Type & MFT_SEPARATOR) ? 0 : item_label(it, label, RTL_NUMBER_OF(label), &underline);
+        ULONG n = (it->Type & MFT_SEPARATOR) ? 0 : MenuItemLabel(it, label, RTL_NUMBER_OF(label), &underline);
         if (it->Bitmap)
-            bitmap_size(w, it, dpi, &bw, &bh);
+            MenuItemBitmapSize(w, it, dpi, &bw, &bh);
         if (n && fi)
             tw = FontTextWidth(fi, label, n, 0);
         *cx = bw + (bw && tw ? 2 : 0) + tw;
@@ -368,7 +368,7 @@ static void draw_system_glyph(WND *w, SURFACE *s, const REGION *clip, ULONG_PTR 
     }
 }
 
-static void draw_bitmap(WND *w, SURFACE *s, const REGION *clip, const MENU_ITEM *it, const RECT *r, COLORREF color,
+void MenuDrawItemBitmap(WND *w, SURFACE *s, const REGION *clip, const MENU_ITEM *it, const RECT *r, COLORREF color,
                         UINT dpi, POINT origin)
 {
     if (system_bitmap(it->Bitmap)) {
@@ -496,7 +496,7 @@ void MenuBarPaint(WND *w, SURFACE *s, const REGION *clip, POINT origin)
         LONG x = r.left + (fi ? fi->Metrics.tmAveCharWidth : 6);
         if (it->Bitmap) {
             LONG bw, bh;
-            bitmap_size(w, it, dpi, &bw, &bh);
+            MenuItemBitmapSize(w, it, dpi, &bw, &bh);
             RECT br = {x, r.top, x + bw, r.bottom};
             if (callback_bitmap(it->Bitmap)) {
                 draw_owner(w, s, clip, it, m, &br, ods, origin, ODA_DRAWENTIRE);
@@ -507,7 +507,7 @@ void MenuBarPaint(WND *w, SURFACE *s, const REGION *clip, POINT origin)
             } else {
                 if (!(it->Type & MFT_SEPARATOR) && !it->TextLength)
                     br = (RECT){r.left, r.top, r.right, r.bottom}; /* a bitmap alone fills the item. */
-                draw_bitmap(w, s, clip, it, &br, text, dpi, origin);
+                MenuDrawItemBitmap(w, s, clip, it, &br, text, dpi, origin);
             }
             x = br.right + 2;
             if (!it->TextLength)
@@ -517,7 +517,7 @@ void MenuBarPaint(WND *w, SURFACE *s, const REGION *clip, POINT origin)
             continue;
         WCHAR label[128];
         LONG underline;
-        ULONG n = item_label(it, label, RTL_NUMBER_OF(label), &underline);
+        ULONG n = MenuItemLabel(it, label, RTL_NUMBER_OF(label), &underline);
         if (!n)
             continue;
         LONG height = fi->Metrics.tmAscent + fi->Metrics.tmDescent;

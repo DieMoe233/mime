@@ -4,6 +4,7 @@
 #include <winrt/winrt.h>
 #include <mime/win32/roapi.h>
 #include <mime/win32/wininet.h>
+#include "values_iids.h"
 
 MIME_DEFINE_GUID(IID_IHttpBaseProtocolFilter, 0x71C89B09, 0xE131, 0x4B54, 0xA5, 0x3C, 0xEB, 0x43, 0xFF, 0x37, 0xE9,
                  0xBB);
@@ -70,7 +71,80 @@ MIME_DEFINE_GUID(IID_IAsyncOperationWithProgress_InputStream_HttpProgress, 0x0B9
 MIME_DEFINE_GUID(IID_IAsyncOperationWithProgress_String_HttpProgress, 0x91ECBE45, 0xE889, 0x5518, 0xBD, 0x8D, 0xC5,
                  0xBD, 0xE1, 0x63, 0x10, 0x9B);
 
+MIME_DEFINE_GUID(IID_IAsyncOperationWithProgress_RequestResult, 0x97388336, 0x2EAC, 0x5D76, 0xB2, 0x28, 0xD3, 0x2E,
+                 0xF9, 0xA3, 0x81, 0x75);
+MIME_DEFINE_GUID(IID_IAsyncOperationWithProgress_GetBufferResult, 0xB128FBC4, 0x19C0, 0x5FE1, 0xAE, 0xC6, 0xD2, 0xE6,
+                 0x4B, 0xD2, 0x28, 0x62);
+MIME_DEFINE_GUID(IID_IAsyncOperationWithProgress_GetInputStreamResult, 0x6E1CE5AC, 0xC10B, 0x5D09, 0xAD, 0x43, 0xF4,
+                 0xDD, 0xEA, 0xDA, 0x85, 0x7A);
+MIME_DEFINE_GUID(IID_IAsyncOperationWithProgress_GetStringResult, 0x7382F299, 0xBBBD, 0x5BD3, 0xB1, 0x43, 0x88, 0x87,
+                 0xC6, 0x27, 0x92, 0x9B);
+MIME_DEFINE_GUID(IID_IIterable_IHttpContent, 0xF102157F, 0xB482, 0x5736, 0x9D, 0x12, 0xC6, 0x83, 0xBC, 0x49, 0x49,
+                 0x42);
+MIME_DEFINE_GUID(IID_IIterator_IHttpContent, 0x59F44F31, 0x695E, 0x5AF7, 0xA3, 0xC5, 0x85, 0xC0, 0x19, 0x39, 0xCE,
+                 0xC8);
+MIME_DEFINE_GUID(IID_IAsyncOperationWithProgress_UInt32_UInt32, 0xECCB574A, 0xC684, 0x5572, 0xA6, 0x79, 0x6B, 0x08,
+                 0x42, 0xCF, 0xB5, 0x7F);
+MIME_DEFINE_GUID(IID_IHttpStringContentFactory, 0x46649D5B, 0x2E93, 0x48EB, 0x8E, 0x61, 0x19, 0x67, 0x78, 0x78, 0xE5,
+                 0x7F);
+MIME_DEFINE_GUID(IID_IHttpBufferContentFactory, 0xBC20C193, 0xC41F, 0x4FF7, 0x91, 0x23, 0x64, 0x35, 0x73, 0x6E, 0xAD,
+                 0xC2);
+MIME_DEFINE_GUID(IID_IHttpStreamContentFactory, 0xF3E64D9D, 0xF725, 0x407E, 0x94, 0x2F, 0x0E, 0xDA, 0x18, 0x98, 0x09,
+                 0xF4);
+MIME_DEFINE_GUID(IID_IHttpFormUrlEncodedContentFactory, 0x43F0138C, 0x2F73, 0x4302, 0xB5, 0xF3, 0xEA, 0xE9, 0x23, 0x8A,
+                 0x5E, 0x01);
+MIME_DEFINE_GUID(IID_IHttpMultipartContent, 0xDF916AFF, 0x9926, 0x4AC9, 0xAA, 0xF1, 0xE0, 0xD0, 0x4E, 0xF0, 0x9B, 0xB9);
+MIME_DEFINE_GUID(IID_IHttpMultipartContentFactory, 0x7EB42E62, 0x0222, 0x4F20, 0xB3, 0x72, 0x47, 0xD5, 0xDB, 0x5D, 0x33,
+                 0xB4);
+MIME_DEFINE_GUID(IID_IHttpMultipartFormDataContent, 0x64D337E2, 0xE967, 0x4624, 0xB6, 0xD1, 0xCF, 0x74, 0x60, 0x4A,
+                 0x4A, 0x42);
+MIME_DEFINE_GUID(IID_IHttpMultipartFormDataContentFactory, 0xA04D7311, 0x5017, 0x4622, 0x93, 0xA8, 0x49, 0xB2, 0x4A,
+                 0x4F, 0xCB, 0xFC);
+MIME_DEFINE_GUID(IID_IHttpRequestResult, 0x6ACF4DA8, 0xB5EB, 0x4A35, 0xA9, 0x02, 0x42, 0x17, 0xFB, 0xE8, 0x20, 0xC5);
+MIME_DEFINE_GUID(IID_IHttpGetBufferResult, 0x53D08E7C, 0xE209, 0x404E, 0x9A, 0x49, 0x74, 0x2D, 0x82, 0x36, 0xFD, 0x3A);
+MIME_DEFINE_GUID(IID_IHttpGetInputStreamResult, 0xD5D63463, 0x13AA, 0x4EE0, 0xBE, 0x95, 0xA0, 0xC3, 0x9F, 0xE9, 0x12,
+                 0x03);
+MIME_DEFINE_GUID(IID_IHttpGetStringResult, 0x9BAC466D, 0x8509, 0x4775, 0xB1, 0x6D, 0x89, 0x53, 0xF4, 0x7A, 0x7F, 0x5F);
+MIME_DEFINE_GUID(IID_IHttpClient2, 0xCDD83348, 0xE8B7, 0x4CEC, 0xB1, 0xB0, 0xDC, 0x45, 0x5F, 0xE7, 0x2C, 0x92);
+MIME_DEFINE_GUID(IID_IHttpClient3, 0x1172FD01, 0x9899, 0x4194, 0x96, 0x3F, 0x8F, 0x9D, 0x72, 0xA7, 0xEC, 0x15);
+MIME_DEFINE_GUID(IID_IHttpRequestMessage2, 0xC3C60489, 0x62C2, 0x4A3F, 0x95, 0x54, 0x22, 0x6E, 0x7C, 0x60, 0xBD, 0x96);
+MIME_DEFINE_GUID(IID_IOutputStream, 0x905A0FE6, 0xBC53, 0x11DF, 0x8C, 0x49, 0x00, 0x1E, 0x4F, 0xC6, 0x86, 0xDA);
+MIME_DEFINE_GUID(IID_IUriRuntimeClassFactory_, 0x44A9796F, 0x723E, 0x4FDF, 0xA2, 0x18, 0x03, 0x3E, 0x75, 0xB0, 0xC0,
+                 0x84);
+MIME_DEFINE_GUID(IID_IBufferFactory_, 0x71AF914D, 0xC10F, 0x484B, 0xBC, 0x50, 0x14, 0xBC, 0x62, 0x3B, 0x3A, 0x27);
+
+MIME_DEFINE_GUID(IID_IVector_ChainValidationResult, 0xD7828CF7, 0x4301, 0x58D3, 0xAA, 0xB5, 0x06, 0xE5, 0xEE, 0xFC,
+                 0xF7, 0x9F);
+MIME_DEFINE_GUID(IID_IVectorView_ChainValidationResult, 0xCB383486, 0xC2BC, 0x5756, 0x91, 0x2D, 0x6A, 0x70, 0x8A, 0x07,
+                 0xE5, 0xBD);
+MIME_DEFINE_GUID(IID_IIterable_ChainValidationResult, 0x2628F58F, 0x3F02, 0x54F2, 0x80, 0x8F, 0xE1, 0x11, 0x77, 0x09,
+                 0xD6, 0xD0);
+MIME_DEFINE_GUID(IID_IIterator_ChainValidationResult, 0x8BCAD2B7, 0x0E3B, 0x5EAE, 0xBF, 0x69, 0xE1, 0xF6, 0xD9, 0xC8,
+                 0x88, 0xF8);
+MIME_DEFINE_GUID(IID_IVectorView_Certificate, 0x963F7013, 0x77C2, 0x51C5, 0x80, 0x38, 0xB5, 0xBC, 0xEF, 0x63, 0x3E,
+                 0xDB);
+MIME_DEFINE_GUID(IID_IIterable_Certificate, 0x0C7D1423, 0xE8FD, 0x5A91, 0xB5, 0x5C, 0x8B, 0xFB, 0xE7, 0xAC, 0x2D, 0x40);
+MIME_DEFINE_GUID(IID_IHttpTransportInformation, 0x70127198, 0xC6A7, 0x4ED0, 0x83, 0x3A, 0x83, 0xFD, 0x8B, 0x8F, 0x17,
+                 0x8D);
+MIME_DEFINE_GUID(IID_IPasswordCredential, 0x6AB18989, 0xC720, 0x41A7, 0xA6, 0xC1, 0xFE, 0xAD, 0xB3, 0x63, 0x29, 0xA0);
+MIME_DEFINE_GUID(IID_IIterator_Certificate, 0x676FC159, 0xF15C, 0x58BD, 0x91, 0xA7, 0x28, 0xF7, 0xE7, 0x95, 0xC7, 0x56);
+MIME_DEFINE_GUID(IID_IHttpCookie, 0x1F5488E2, 0xCC2D, 0x4779, 0x86, 0xA7, 0x88, 0xF1, 0x06, 0x87, 0xD2, 0x49);
+MIME_DEFINE_GUID(IID_IHttpCookieFactory, 0x6A0585A9, 0x931C, 0x4CD1, 0xA9, 0x6D, 0xC2, 0x17, 0x01, 0x78, 0x5C, 0x5F);
+MIME_DEFINE_GUID(IID_IHttpCookieManager, 0x7A431780, 0xCD4F, 0x4E57, 0xA8, 0x4A, 0x5B, 0x0A, 0x53, 0xD6, 0xBB, 0x96);
+MIME_DEFINE_GUID(IID_IVectorView_HttpCookie, 0x0064C4F6, 0x3FCA, 0x5823, 0x9D, 0x92, 0x86, 0xC4, 0x0B, 0x28, 0xAD,
+                 0xBC);
+MIME_DEFINE_GUID(IID_IIterable_HttpCookie, 0x0EB9FA36, 0x88DE, 0x590D, 0x8E, 0xA0, 0xB6, 0x13, 0xD0, 0xAB, 0x01, 0x5F);
+MIME_DEFINE_GUID(IID_IIterator_HttpCookie, 0x626BC177, 0x8403, 0x5030, 0xA8, 0x8C, 0x74, 0x85, 0xCC, 0x89, 0xD7, 0x30);
+MIME_DEFINE_GUID(IID_IReference_DateTime, 0x5541D8A7, 0x497C, 0x5AA4, 0x86, 0xFC, 0x77, 0x13, 0xAD, 0xBF, 0x2A, 0x2C);
+MIME_DEFINE_GUID(IID_IReference_TimeSpan, 0x604D0C4C, 0x91DE, 0x5C2A, 0x93, 0x5F, 0x36, 0x2F, 0x13, 0xEA, 0xF8, 0x00);
+MIME_DEFINE_GUID(IID_IReference_UInt32, 0x513EF3AF, 0xE784, 0x5325, 0xA9, 0x1E, 0x97, 0xC2, 0xB8, 0x11, 0x1C, 0xF3);
+MIME_DEFINE_GUID(IID_IReference_Double, 0x2F2D6C29, 0x5473, 0x5F3E, 0x92, 0xE7, 0x96, 0x57, 0x2B, 0xB9, 0x90, 0xE2);
+MIME_DEFINE_GUID(IID_IMap_String_Object, 0x1B0D3570, 0x0877, 0x5EC2, 0x8A, 0x2C, 0x3B, 0x95, 0x39, 0x50, 0x6A, 0xCA);
+MIME_DEFINE_GUID(IID_IMapView_String_String, 0xAC7F26F2, 0xFEB7, 0x5B2A, 0x8A, 0xC4, 0x34, 0x5B, 0xC6,
+                 0x2C, 0xAE, 0xDE);
+
 #define E_BOUNDS_ ((HRESULT)0x8000000BL)
+#define INET_E_SECURITY_PROBLEM ((HRESULT)0x800C000EL)
 /* HTTP_E_STATUS_UNEXPECTED, and the base the status codes of 3xx to 5xx are added to. */
 #define HTTP_E_STATUS_UNEXPECTED ((HRESULT)0x80190001L)
 #define HTTP_E_STATUS_BASE 0x80190000u
@@ -90,6 +164,8 @@ HRESULT HttpHeadersNew(HEADERS_KIND kind, HEADERS **out);
 /* the default interface of the collection, which holds its reference. */
 IInspectable *HttpHeadersIface(HEADERS *h);
 HEADERS *HttpHeadersOf(void *iface);
+/* a header set to that value, or removed for nullptr. */
+HRESULT HttpHeadersSet(HEADERS *h, const WCHAR *name, const WCHAR *value);
 /* a value added to a name already there joins its values with ", ". */
 HRESULT HttpHeadersAppend(HEADERS *h, const WCHAR *name, SIZE_T name_length, const WCHAR *value, SIZE_T value_length);
 /* the value of a name, a heap string, nullptr when the name is not there. */
@@ -99,6 +175,84 @@ WCHAR *HttpHeadersText(HEADERS *h);
 /* the names of one collection that another does not have yet. */
 HRESULT HttpHeadersMerge(HEADERS *to, HEADERS *from);
 HRESULT HttpBoxUInt64(UINT64 value, void **out);
+HRESULT HttpRangeFactory(IActivationFactory **out);
+HRESULT HttpContentHeadersFactory(IActivationFactory **out);
+/* IReference<DateTime>, IReference<TimeSpan>, IReference<UInt32> and IReference<Double> of the PropertyValue class. */
+HRESULT HttpBoxDateTime(INT64 ticks, void **out);
+HRESULT HttpBoxTimeSpan(INT64 ticks, void **out);
+HRESULT HttpBoxUInt32(UINT32 value, void **out);
+HRESULT HttpBoxDouble(double value, void **out);
+/* the value of an IReference of a 64-bit or a 32-bit type. */
+HRESULT HttpUnbox64(IUnknown *reference, INT64 *out);
+HRESULT HttpUnbox32(IUnknown *reference, UINT32 *out);
+
+/* ------------------------------------------------------------------ values.c and bound.c */
+
+/* the kinds of the typed header values; methods and languages are kinds of elements of collections. */
+typedef enum VALUE_KIND {
+    KIND_NAME_VALUE,
+    KIND_MEDIA_TYPE,
+    KIND_MEDIA_TYPE_QUALITY,
+    KIND_CODING,
+    KIND_CODING_QUALITY,
+    KIND_LANGUAGE_QUALITY,
+    KIND_CREDENTIALS,
+    KIND_CHALLENGE,
+    KIND_CONNECTION,
+    KIND_COOKIE_PAIR,
+    KIND_EXPECTATION,
+    KIND_TRANSFER,
+    KIND_PRODUCT,
+    KIND_PRODUCT_INFO,
+    KIND_DISPOSITION,
+    KIND_DATE_OR_DELTA,
+    KIND_LANGUAGE,
+    KIND_HOST,
+    KIND_METHOD,
+} VALUE_KIND;
+
+typedef struct VALUE VALUE;
+typedef struct VECTOR VECTOR;
+
+typedef struct VECTOR_TYPE {
+    const IID *Vector, *View, *Iterable, *Iterator, *Element;
+    LPCWSTR VectorName, ViewName, IteratorName;
+} VECTOR_TYPE;
+
+/* the header a collection is bound to. */
+typedef struct VECTOR_BINDING {
+    HEADERS *Headers;
+    const WCHAR *Name;
+    BOOL CacheDirectives;
+} VECTOR_BINDING;
+
+VALUE *HttpValueNew(VALUE_KIND kind, const WCHAR *a, const WCHAR *b);
+VALUE *HttpValueParse(const WCHAR *text, SIZE_T length, VALUE_KIND kind);
+HRESULT HttpValueParseList(const WCHAR *text, SIZE_T length, VALUE_KIND kind, VALUE ***out, UINT32 *count);
+/* the text of a value, a heap string. */
+WCHAR *HttpValueText(VALUE *v);
+IInspectable *HttpValueIface(VALUE *v);
+/* our value of that kind behind an interface, nullptr for another. */
+VALUE *HttpValueOf(void *iface, VALUE_KIND kind);
+/* a value of ours for any object of that kind, referenced: another program's is read through its text. */
+VALUE *HttpValueFrom(IUnknown *object, VALUE_KIND kind);
+const WCHAR *HttpValueName(VALUE *v);
+/* the callback a value calls after it changes, one at a time. */
+void HttpValueWatch(VALUE *v, void (*callback)(void *context), void *context);
+HRESULT HttpValueFactory(const WCHAR *name, IActivationFactory **out);
+const VECTOR_TYPE *HttpValueVectorType(VALUE_KIND kind);
+const IID *HttpValueIid(VALUE_KIND kind);
+WCHAR HttpValueSeparator(VALUE_KIND kind);
+void HttpFormatDate(INT64 ticks, WCHAR text[32]);
+BOOL HttpParseDate(const WCHAR *text, INT64 *ticks);
+
+/* a vector of values of that kind, bound to a header when a binding is given. */
+HRESULT HttpValueVectorNew(VALUE_KIND kind, const VECTOR_BINDING *binding, void (*changed)(void *context),
+                           void *context, IUnknown **out);
+/* the values of a vector, each referenced, in a heap array. */
+HRESULT HttpValueVectorItems(IUnknown *vector, VALUE ***items, UINT32 *count);
+HRESULT HttpValueVectorAppend(IUnknown *vector, VALUE *value);
+HRESULT HttpValueVectorRemove(IUnknown *vector, VALUE *value);
 
 /* ------------------------------------------------------------------ message.c */
 
@@ -123,31 +277,112 @@ RESPONSE *HttpResponseOf(void *iface);
 void HttpResponseFill(RESPONSE *r, const WCHAR *reason, INT32 version, IInspectable *request, IInspectable *content);
 HEADERS *HttpResponseHeaders(RESPONSE *r);
 HEADERS *HttpRequestHeaders(REQUEST *r);
+/* the HttpTransportInformation of the message, referenced. */
+IUnknown *HttpRequestTransport(REQUEST *r);
+/* the url the message is being sent to now, the request uri replaced when a redirect changed it. */
+void HttpRequestSending(REQUEST *r, const WCHAR *url);
+
+/* ------------------------------------------------------------------ transport.c */
+
+HRESULT HttpTransportNew(IUnknown **out);
+/* what the secure connection of a request being sent to that url tells of the server, or nothing for http. */
+void HttpTransportUpdate(IUnknown *transport, HINTERNET request, const WCHAR *url);
 /* S_OK for a status of 2xx, else the HTTP_E_STATUS windows fails with. */
 HRESULT HttpStatusError(UINT32 status);
 UINT32 HttpResponseStatus(RESPONSE *r);
 /* the content of a response, referenced, nullptr when there is none. */
 IInspectable *HttpResponseContent(RESPONSE *r);
 
+/* ------------------------------------------------------------------ progress.c */
+
+/* HttpProgress and its stages. */
+typedef struct HTTP_PROGRESS {
+    INT32 Stage;
+    UINT64 BytesSent;
+    IUnknown *TotalBytesToSend;
+    UINT64 BytesReceived;
+    IUnknown *TotalBytesToReceive;
+    UINT32 Retries;
+} HTTP_PROGRESS;
+
+enum {
+    STAGE_NONE = 0,
+    STAGE_CONNECTING = 30,
+    STAGE_SENDING_HEADERS = 50,
+    STAGE_SENDING_CONTENT = 60,
+    STAGE_WAITING = 70,
+    STAGE_RECEIVING_HEADERS = 80,
+    STAGE_RECEIVING_CONTENT = 90,
+};
+
+/* HttpCompletionOption */
+enum { CONTENT_READ, HEADERS_READ };
+
+/* reports to the progress handler of an operation, when there is one. */
+void HttpReportProgress(WRT_ASYNC *operation, const HTTP_PROGRESS *progress);
+void HttpReportUInt64(WRT_ASYNC *operation, UINT64 value);
+void HttpReportUInt32(WRT_ASYNC *operation, UINT32 value);
+/* waits for an operation of any kind to end, then gives its results through the GetResults of that slot. */
+HRESULT HttpWait(IUnknown *operation, int results_slot, void *result);
+/* a Windows.Storage.Streams.Buffer holding the bytes, and the bytes of any IBuffer. */
+HRESULT HttpNewBuffer(const BYTE *data, UINT64 size, IUnknown **out);
+HRESULT HttpBufferBytes(IUnknown *buffer, BYTE **bytes, UINT32 *capacity, UINT32 *length);
+
+/* ------------------------------------------------------------------ collections.c */
+
+/*
+ * a vector of an enumeration, IVector<T> with its IIterable, or the IVectorView of a copy. valid, when given,
+ * tells the values a vector takes; the others are refused with E_INVALIDARG.
+ */
+typedef struct ENUM_VECTOR_TYPE {
+    const IID *Vector, *View, *Iterable, *Iterator;
+    LPCWSTR VectorName, ViewName, IteratorName;
+    BOOL (*Valid)(INT32 value);
+} ENUM_VECTOR_TYPE;
+
+HRESULT HttpEnumVectorNew(const ENUM_VECTOR_TYPE *type, BOOL read_only, const INT32 *items, UINT32 count, void **out);
+/* a copy of the values of one of our vectors, a heap array. */
+HRESULT HttpEnumVectorItems(void *vector, INT32 **items, UINT32 *count);
+extern const ENUM_VECTOR_TYPE HttpChainValidationResults;
+/* an IVectorView<Certificate> of the certificates given, each referenced. */
+HRESULT HttpCertificateViewNew(IUnknown *const *items, UINT32 count, void **out);
+
 /* ------------------------------------------------------------------ content.c */
 
 typedef struct TRANSFER {
     volatile LONG Refs;
-    HINTERNET Connection, Request;
+    HINTERNET Connection;
+    HINTERNET volatile Request;
 } TRANSFER;
 
 void HttpTransferRelease(TRANSFER *t);
+/* closes the request of a transfer, which ends what reads it with ERROR_INTERNET_OPERATION_CANCELLED. */
+void HttpTransferAbort(TRANSFER *t);
 /* the content of a response read from a transfer, which it takes over. */
 HRESULT HttpContentNew(TRANSFER *transfer, CONTENT **out);
 IInspectable *HttpContentIface(CONTENT *c);
 CONTENT *HttpContentOf(void *iface);
 HEADERS *HttpContentHeaders(CONTENT *c);
-/* the whole content read into memory, once. */
-HRESULT HttpContentBuffer(CONTENT *c);
+/*
+ * the whole content read into memory, once, reporting to the operation the bytes as they come: as an HttpProgress
+ * made from the one given, or as a count when none is.
+ */
+HRESULT HttpContentBuffer(CONTENT *c, WRT_ASYNC *operation, const HTTP_PROGRESS *progress);
 HRESULT HttpContentReadAll(CONTENT *c, BYTE **data, UINT64 *size);
 HRESULT HttpContentInputStream(CONTENT *c, void **out);
 HRESULT HttpContentBufferObject(CONTENT *c, void **out);
 HRESULT HttpContentString(CONTENT *c, HSTRING *out);
+/*
+ * the bytes and the headers of any IHttpContent, for a body: ours read in place, another's through its
+ * ReadAsBufferAsync into a heap copy that *owned says to free. its headers as "name: value" lines, a heap string.
+ */
+HRESULT HttpContentBody(IUnknown *content, BYTE **data, UINT64 *size, BOOL *owned, WCHAR **headers);
+HRESULT HttpStringContentFactory(IActivationFactory **out);
+HRESULT HttpBufferContentFactory(IActivationFactory **out);
+HRESULT HttpStreamContentFactory(IActivationFactory **out);
+HRESULT HttpFormContentFactory(IActivationFactory **out);
+HRESULT HttpMultipartContentFactory(IActivationFactory **out);
+HRESULT HttpFormDataContentFactory(IActivationFactory **out);
 
 /* ------------------------------------------------------------------ filter.c */
 
@@ -158,13 +393,38 @@ HRESULT HttpFilterNew(FILTER **out);
 IInspectable *HttpFilterIface(FILTER *f);
 /* our filter behind an interface of it, nullptr for another. */
 FILTER *HttpFilterOf(void *iface);
-/* the request sent, the response once its headers are in. */
-HRESULT HttpFilterSend(FILTER *f, REQUEST *request, RESPONSE **out);
+/* the certificate errors to ignore and the credentials of the filter, set on a request handle. */
+HRESULT HttpFilterApply(FILTER *f, HINTERNET request);
 
-extern const WRT_ASYNC_TYPE HttpResponseOperation;
+/* what the operation of a send gives: the response, or its content read one way, or one of those as a result. */
+typedef enum SEND_RESULT {
+    RESULT_RESPONSE,
+    RESULT_BUFFER,
+    RESULT_STREAM,
+    RESULT_STRING,
+    RESULT_TRY_RESPONSE,
+    RESULT_TRY_BUFFER,
+    RESULT_TRY_STREAM,
+    RESULT_TRY_STRING,
+} SEND_RESULT;
+
+/* the request sent on the thread pool through the filter; the operation of that result. */
+HRESULT HttpSendAsync(FILTER *f, REQUEST *request, INT32 option, SEND_RESULT result, void **out);
+
+/* the operation type of a send of that result, as the filter and the client hand them out. */
+const WRT_ASYNC_TYPE *HttpSendOperationType(SEND_RESULT result);
+
+/* ------------------------------------------------------------------ cookies.c */
+
+HRESULT HttpCookieFactory(IActivationFactory **out);
+/* the cookie manager of a filter, made once. */
+HRESULT HttpCookieManagerNew(void **out);
 
 /* ------------------------------------------------------------------ client.c */
 
 HRESULT HttpClientFactory(IActivationFactory **out);
+/* HttpRequestResult and the three get results; the request, response and value referenced or taken over. */
+HRESULT HttpResultNew(SEND_RESULT kind, HRESULT error, IInspectable *request, IInspectable *response, IUnknown *value,
+                      HSTRING text, IUnknown **out);
 
 #endif

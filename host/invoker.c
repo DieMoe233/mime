@@ -13,6 +13,8 @@
 
 #ifdef __linux__
 
+extern char **environ;
+
 static bool g_sudo;
 static uid_t g_uid;
 static gid_t g_gid;
@@ -68,6 +70,18 @@ static char *ancestor_environment(size_t *length)
     return nullptr;
 }
 
+/* what sudo sets for root, which is not the user's. */
+static bool sudo_variable(const char *name, size_t length)
+{
+    static const char *const names[] = {"HOME", "USER", "LOGNAME", "MAIL", "SHELL", "PATH", "TERM"};
+    if (length > 5 && !strncmp(name, "SUDO_", 5))
+        return true;
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (strlen(names[i]) == length && !strncmp(name, names[i], length))
+            return true;
+    return false;
+}
+
 void mime_invoker_adopt(void)
 {
     const char *uid_text = getenv("SUDO_UID"), *gid_text = getenv("SUDO_GID");
@@ -81,10 +95,32 @@ void mime_invoker_adopt(void)
     size_t length = 0;
     char *text = ancestor_environment(&length);
     if (text) {
+        /* what sudo -E passed and the shell lacks is kept, as a display given for this run alone. */
+        size_t count = 0;
+        for (char **e = environ; *e; e++)
+            count++;
+        char **passed = calloc(count + 1, sizeof(char *));
+        for (size_t i = 0; passed && i < count; i++)
+            passed[i] = strdup(environ[i]);
         clearenv();
         for (size_t at = 0; at < length; at += strlen(text + at) + 1)
             if (strchr(text + at, '='))
                 putenv(text + at);
+        for (size_t i = 0; passed && i < count; i++) {
+            char *equal = passed[i] ? strchr(passed[i], '=') : nullptr;
+            if (!equal || sudo_variable(passed[i], (size_t)(equal - passed[i]))) {
+                free(passed[i]);
+                continue;
+            }
+            *equal = 0;
+            bool set = getenv(passed[i]) != nullptr;
+            *equal = '=';
+            if (set)
+                free(passed[i]);
+            else
+                putenv(passed[i]);
+        }
+        free(passed);
         return;
     }
     /* no shell of the user above sudo: the user's home and runtime directory still are known. */

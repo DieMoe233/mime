@@ -115,7 +115,21 @@ typedef struct ALPC_PORT {
     PVOID CompletionPort, CompletionKey;
     LIST_ENTRY Sections;
     LIST_ENTRY Contexts;
+    LIST_ENTRY Handles; /* those of received messages that wait for NtAlpcQueryInformationMessage, ALPC_PENDING. */
 } ALPC_PORT;
+
+/* a handle a message carried to a port that takes them indirectly, until the receiver asks for it. */
+typedef struct ALPC_PENDING {
+    LIST_ENTRY Links;
+    ULONG MessageId;
+    PVOID Object;
+    ULONG ObjectType;
+    ACCESS_MASK Access;
+} ALPC_PENDING;
+
+/* ALPC_PORFLG_... of rpcrt4's ports: the handles of a message are told by count and taken one by one. */
+#define ALPC_PORFLG_INDIRECT_HANDLES 0x2000000u
+#define ALPC_HANDLEFLG_INDIRECT 0x40000u
 
 enum { ALPC_KIND_CSR = 1, ALPC_KIND_CONNECTION, ALPC_KIND_SERVER, ALPC_KIND_CLIENT };
 enum { PORT_OPEN, PORT_CONNECTING, PORT_CONNECTED, PORT_DISCONNECTED };
@@ -423,6 +437,11 @@ static void port_delete(PVOID object)
             ObDereferenceObject(c->Token);
         ExFreePool(c);
     }
+    while (port->Handles.Flink && !IsListEmpty(&port->Handles)) {
+        ALPC_PENDING *h = CONTAINING_RECORD(RemoveHeadList(&port->Handles), ALPC_PENDING, Links);
+        ObDereferenceObject(h->Object);
+        ExFreePool(h);
+    }
     if (port->CompletionPort)
         ObDereferenceObject(port->CompletionPort);
     if (port->Connection)
@@ -531,6 +550,7 @@ static NTSTATUS port_new(ULONG kind, const ALPC_PORT_ATTRIBUTES *attributes, POB
     InitializeListHead(&port->Queue);
     InitializeListHead(&port->Sections);
     InitializeListHead(&port->Contexts);
+    InitializeListHead(&port->Handles);
     KeInitializeEvent(&port->Arrived, NotificationEvent, FALSE);
     *out = port;
     return STATUS_SUCCESS;
@@ -1194,6 +1214,56 @@ typedef struct ALPC_HANDLE_ATTRIBUTE {
 
 #define ALPC_HANDLEFLG_DUPLICATE_SAME_ACCESS 0x10000
 
+/*
+ * the ObjectTypeCode of the type of an object passed in a message, which AlpcpExposeHandleAttribute gives the receiver
+ * in place of what the sender said: rpcrt4 checks it against the kind of system handle the interface takes.
+ */
+static ULONG handle_type_code(PVOID object)
+{
+    extern POBJECT_TYPE SeTokenObjectType, PsJobType;
+    POBJECT_TYPE t = ObGetObjectType(object);
+    if (t == IoFileObjectTypeObject)
+        return 0x1;
+    if (t == PsThreadTypeObject)
+        return 0x4;
+    if (t == ExSemaphoreType)
+        return 0x8;
+    if (t == ExEventType)
+        return 0x10;
+    if (t == PsProcessTypeObject)
+        return 0x20;
+    if (t == ExMutantType)
+        return 0x40;
+    if (t == MmSectionType)
+        return 0x80;
+    if (t == CmKeyType)
+        return 0x100;
+    if (t == SeTokenObjectType)
+        return 0x200;
+    if (t == PsJobType)
+        return 0x800;
+    return 0;
+}
+
+/* the handle a sender gives with a message or a reply, which the receiver gets a handle of its own to. */
+static NTSTATUS capture_handle(ALPC_MESSAGE *m, PVOID user, ULONG allocated, BOOLEAN wow)
+{
+    ALPC_HANDLE_ATTRIBUTE ha;
+    NTSTATUS status = read_attribute(&ha, sizeof(ha), user, allocated, ATTR_HANDLE, wow, g_handle_fields);
+    if (!NT_SUCCESS(status) || !ha.Handle)
+        return status;
+    ACCESS_MASK granted = 0;
+    status = ObReferenceHandle((HANDLE)ha.Handle, nullptr, KeGetPreviousMode(), &m->Object, &granted);
+    if (!NT_SUCCESS(status)) {
+        KiLogPrintf("alpc: handle attribute %llx flags %x type %x: %08x", ha.Handle, ha.Flags, ha.ObjectType, status);
+        return status;
+    }
+    m->ObjectAccess = (ha.Flags & ALPC_HANDLEFLG_DUPLICATE_SAME_ACCESS) ? granted : ha.DesiredAccess;
+    ULONG code = handle_type_code(m->Object);
+    m->ObjectType = code ? code : ha.ObjectType;
+    return STATUS_SUCCESS;
+}
+
 /* what a sender attaches to a message, from the attributes it says are valid. */
 static NTSTATUS attach(ALPC_MESSAGE *m, ALPC_PORT *port, PVOID user, BOOLEAN wow)
 {
@@ -1260,28 +1330,14 @@ static NTSTATUS attach(ALPC_MESSAGE *m, ALPC_PORT *port, PVOID user, BOOLEAN wow
             return status;
         m->SenderMessageContext = ca.MessageContext;
     }
-    if (valid & ATTR_HANDLE) {
-        ALPC_HANDLE_ATTRIBUTE ha;
-        status = read_attribute(&ha, sizeof(ha), user, allocated, ATTR_HANDLE, wow, g_handle_fields);
-        if (!NT_SUCCESS(status))
-            return status;
-        if (ha.Handle) {
-            ACCESS_MASK granted = 0;
-            status = ObReferenceHandle((HANDLE)ha.Handle, nullptr, KeGetPreviousMode(), &m->Object, &granted);
-            if (!NT_SUCCESS(status)) {
-                KiLogPrintf("alpc: handle attribute %llx flags %x type %x: %08x", ha.Handle, ha.Flags, ha.ObjectType,
-                            status);
-                return status;
-            }
-            m->ObjectAccess = (ha.Flags & ALPC_HANDLEFLG_DUPLICATE_SAME_ACCESS) ? granted : ha.DesiredAccess;
-            m->ObjectType = ha.ObjectType;
-        }
-    }
+    if (valid & ATTR_HANDLE)
+        return capture_handle(m, user, allocated, wow);
     return STATUS_SUCCESS;
 }
 
 /* writes a message and the attributes the receiver allocated for it into the receiver's buffers. */
-static NTSTATUS deliver(ALPC_MESSAGE *m, ULONG id, ULONG callback, PVOID buffer, PVOID attributes, BOOLEAN wow)
+static NTSTATUS deliver(ALPC_PORT *port, ALPC_MESSAGE *m, ULONG id, ULONG callback, PVOID buffer, PVOID attributes,
+                        BOOLEAN wow)
 {
     ALPC_PORT_HEADER out = {};
     out.DataLength = (USHORT)m->DataLength;
@@ -1321,10 +1377,31 @@ static NTSTATUS deliver(ALPC_MESSAGE *m, ULONG id, ULONG callback, PVOID buffer,
         status = write_attribute(attributes, allocated, ATTR_CONTEXT, wow, &ca, sizeof(ca), g_context_fields);
         valid |= ATTR_CONTEXT;
     }
-    if ((allocated & ATTR_HANDLE) && m->Object && NT_SUCCESS(status)) {
+    if ((allocated & ATTR_HANDLE) && m->Object && NT_SUCCESS(status) &&
+        (port->Attributes.Flags & ALPC_PORFLG_INDIRECT_HANDLES)) {
+        /* AlpcpExposeHandleAttribute: the count of the handles, which the receiver takes with the message's id. */
+        ALPC_PENDING *p = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*p), TAG_ALPC);
+        if (!p) {
+            status = STATUS_INSUFFICIENT_RESOURCES;
+        } else {
+            p->MessageId = id;
+            p->Object = m->Object;
+            ObReferenceObject(p->Object);
+            p->ObjectType = m->ObjectType;
+            p->Access = m->ObjectAccess;
+            InsertTailList(&port->Handles, &p->Links);
+            ALPC_HANDLE_ATTRIBUTE ha = {ALPC_HANDLEFLG_INDIRECT, 0, 0, 1, 0};
+            status = write_attribute(attributes, allocated, ATTR_HANDLE, wow, &ha, sizeof(ha), g_handle_fields);
+            valid |= ATTR_HANDLE;
+        }
+    } else if ((allocated & ATTR_HANDLE) && m->Object && NT_SUCCESS(status)) {
         ALPC_HANDLE_ATTRIBUTE ha = {};
         HANDLE h;
+        /* the handle takes a reference of its own: the message keeps its one until it is freed. */
+        ObReferenceObject(m->Object);
         status = ObCreateHandle(PsCurrentProcess(), m->Object, m->ObjectAccess, 0, &h);
+        if (!NT_SUCCESS(status))
+            ObDereferenceObject(m->Object);
         if (NT_SUCCESS(status)) {
             ha.Handle = (ULONG64)h;
             ha.ObjectType = m->ObjectType;
@@ -1384,7 +1461,7 @@ static NTSTATUS receive(ALPC_PORT *port, ULONG flags, PVOID buffer, PSIZE_T leng
     m->Receiver = PsCurrentProcess();
     ULONG id = m->Id, callback = m->CallbackId;
     BOOLEAN tracked = message_find(id) == m;
-    NTSTATUS status = deliver(m, id, callback, buffer, attributes, (flags & ALPC_MSGFLG_WOW64_CALL) != 0);
+    NTSTATUS status = deliver(port, m, id, callback, buffer, attributes, (flags & ALPC_MSGFLG_WOW64_CALL) != 0);
     /* a datagram, a reply or a notice is done once received. */
     if (!tracked || !(m->Type & LPC_CONTINUATION_REQUIRED))
         message_free(m);
@@ -1429,6 +1506,18 @@ static NTSTATUS reply_to(ALPC_PORT *port, const ALPC_PORT_HEADER *header, PUCHAR
                     reply->ViewSize = va.ViewSize && va.ViewSize <= v->Size ? va.ViewSize : v->Size;
                 }
             }
+        }
+    }
+    if (attributes) {
+        ULONG head[2];
+        NTSTATUS status = read_caller(head, attributes, sizeof(head));
+        if (NT_SUCCESS(status) && (head[1] & head[0] & ATTR_HANDLE))
+            status = capture_handle(reply, attributes, head[0], wow);
+        if (!NT_SUCCESS(status)) {
+            /* the caller frees the data of a reply that failed. */
+            reply->Data = nullptr;
+            message_free(reply);
+            return status;
         }
     }
     reply->Id = m->Id;
@@ -1562,7 +1651,7 @@ NTSTATUS NTAPI NtAlpcSendWaitReceivePort(HANDLE handle, ULONG flags, PVOID send,
             if (length && room < total) {
                 status = STATUS_BUFFER_TOO_SMALL;
             } else {
-                status = deliver(reply, m->Id, m->CallbackId, receive_buffer, receive_attributes,
+                status = deliver(port, reply, m->Id, m->CallbackId, receive_buffer, receive_attributes,
                                  (flags & ALPC_MSGFLG_WOW64_CALL) != 0);
                 if (NT_SUCCESS(status) && length)
                     write_caller(length, &total, sizeof(total));
@@ -1711,9 +1800,58 @@ NTSTATUS NTAPI NtAlpcOpenSenderThread(PHANDLE handle, HANDLE port_handle, PVOID 
     return open_sender(handle, port_handle, message, access, TRUE);
 }
 
+/* AlpcMessageHandleInformation: a handle a message carried, made in the receiver as the sender asked. */
+static NTSTATUS take_handle(HANDLE port_handle, PVOID message, PVOID info, ULONG length)
+{
+    struct {
+        ULONG Index, Flags, Handle, ObjectType;
+        ACCESS_MASK GrantedAccess;
+    } hi;
+    if (length < sizeof(hi))
+        return STATUS_INFO_LENGTH_MISMATCH;
+    ALPC_PORT_HEADER header;
+    NTSTATUS status = read_caller(&header, message, sizeof(header));
+    if (NT_SUCCESS(status))
+        status = read_caller(&hi, info, sizeof(hi));
+    if (!NT_SUCCESS(status))
+        return status;
+    ALPC_PORT *port;
+    status = reference_port(port_handle, &port);
+    if (!NT_SUCCESS(status))
+        return status;
+    ALPC_PENDING *found = nullptr;
+    for (LIST_ENTRY *e = port->Handles.Flink; e != &port->Handles && !found; e = e->Flink) {
+        ALPC_PENDING *p = CONTAINING_RECORD(e, ALPC_PENDING, Links);
+        if (p->MessageId == header.MessageId)
+            found = p;
+    }
+    if (!found || hi.Index) {
+        status = STATUS_NOT_FOUND;
+    } else {
+        HANDLE h;
+        /* the handle takes the reference the pending entry held. */
+        status = ObCreateHandle(PsCurrentProcess(), found->Object, found->Access, 0, &h);
+        if (NT_SUCCESS(status)) {
+            hi.Flags = 0;
+            hi.Handle = (ULONG)(ULONG_PTR)h;
+            hi.ObjectType = found->ObjectType;
+            hi.GrantedAccess = found->Access;
+            status = write_caller(info, &hi, sizeof(hi));
+        } else {
+            ObDereferenceObject(found->Object);
+        }
+        RemoveEntryList(&found->Links);
+        ExFreePool(found);
+    }
+    ObDereferenceObject(port);
+    return status;
+}
+
 NTSTATUS NTAPI NtAlpcQueryInformationMessage(HANDLE port_handle, PVOID message, ULONG klass, PVOID info, ULONG length,
                                              PULONG returned)
 {
+    if (klass == 3)
+        return take_handle(port_handle, message, info, length);
     ALPC_PORT *port;
     ALPC_MESSAGE *m;
     NTSTATUS status = find_received(port_handle, message, &port, &m);

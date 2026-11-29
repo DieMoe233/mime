@@ -214,6 +214,16 @@ UINT MimeMsiOpenProductEx(PCWSTR product, PCWSTR package, MSIHANDLE *out)
         if (!error && !path)
             error = ERROR_NOT_ENOUGH_MEMORY;
     }
+    /* a cached package that is gone is read from the source of the product. */
+    if (!error && !package && *path && GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {
+        WCHAR found[MAX_PATH];
+        if (!MimeMsiFindPackageSource(product, found, RTL_NUMBER_OF(found))) {
+            MimeMsiFree(path);
+            path = MimeMsiDuplicate(found);
+            if (!path)
+                error = ERROR_NOT_ENOUGH_MEMORY;
+        }
+    }
     if (!error && !package && (!*path || wcslen(path) > 32760))
         error = ERROR_BAD_CONFIGURATION;
     if (!error)

@@ -30,14 +30,6 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
     return TRUE;
 }
 
-/* The table of the client that advapi32 asks for, there is none. */
-FECLIENT DWORD WINAPI FeClientInitialize(DWORD version, void **table)
-{
-    if (table)
-        *table = nullptr;
-    return ERROR_NOT_SUPPORTED;
-}
-
 FECLIENT DWORD WINAPI FeClClearCaches(void)
 {
     return ERROR_SUCCESS;
@@ -119,3 +111,51 @@ EFS_UNSUPPORTED(FeClQueryInfo, (ULONG_PTR a0, ULONG_PTR a1, ULONG_PTR a2, ULONG_
 EDP_UNSUPPORTED(GetLockSessionUnwrappedKey, (ULONG_PTR a0, ULONG_PTR a1, ULONG_PTR a2, ULONG_PTR a3, ULONG_PTR a4, ULONG_PTR a5, ULONG_PTR a6))
 EDP_UNSUPPORTED(GetLockSessionWrappedKey, (ULONG_PTR a0, ULONG_PTR a1, ULONG_PTR a2, ULONG_PTR a3, ULONG_PTR a4, ULONG_PTR a5, ULONG_PTR a6))
 EFS_UNSUPPORTED(OefsCheckSupport, (ULONG_PTR a0, ULONG_PTR a1))
+
+#define EFS_TABLE_ONLY(name, parameters)                                                                               \
+    static DWORD WINAPI name parameters                                                                                \
+    {                                                                                                                  \
+        return ERROR_NOT_SUPPORTED;                                                                                    \
+    }
+
+EFS_TABLE_ONLY(EfsClientSetEncryptionKey, (ULONG_PTR a0, ULONG_PTR a1, ULONG_PTR a2))
+EFS_TABLE_ONLY(EfsClientEncryptionDisable, (ULONG_PTR a0, ULONG_PTR a1))
+EFS_TABLE_ONLY(EfsClientUsePinForEncryptedFiles, (ULONG_PTR a0, ULONG_PTR a1, ULONG_PTR a2))
+EFS_TABLE_ONLY(EfsClientAddUsersEx, (ULONG_PTR a0, ULONG_PTR a1, ULONG_PTR a2))
+EFS_TABLE_ONLY(EfsClientFlushEfsCache, (ULONG_PTR a0))
+
+/* The dispatch table of feclient 26300, advapi32 calls its file encryption exports through it by slot. */
+static const void *const dispatch_table[] = {
+    EfsClientEncryptFile,
+    EfsClientDecryptFile,
+    EfsClientFileEncryptionStatus,
+    EfsClientOpenFileRaw,
+    EfsClientReadFileRaw,
+    EfsClientWriteFileRaw,
+    EfsClientCloseFileRaw,
+    EfsClientAddUsers,
+    EfsClientRemoveUsers,
+    EfsClientQueryRecoveryAgents,
+    EfsClientQueryUsers,
+    EfsClientSetEncryptionKey,
+    EfsClientFreeHashList,
+    EfsClientDuplicateEncryptionInfo,
+    EfsClientEncryptionDisable,
+    EfsClientGetKeyInfo,
+    EfsClientFreeKeyInfo,
+    EfsClientUsePinForEncryptedFiles,
+    EfsClientAddUsersEx,
+    EfsClientFlushEfsCache,
+};
+
+static const struct
+{
+    DWORD revision;
+    const void *const *table;
+} client_info = {0x10000, dispatch_table};
+
+FECLIENT BOOL WINAPI FeClientInitialize(DWORD revision, const void **info)
+{
+    *info = &client_info;
+    return TRUE;
+}

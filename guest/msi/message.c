@@ -29,6 +29,14 @@ BOOL MimeMsiLogEnabled(void)
     return log_file != nullptr;
 }
 
+HWND MimeMsiInterfaceOwner(void)
+{
+    AcquireSRWLockShared(&MimeMsiLock);
+    HWND window = ui_window;
+    ReleaseSRWLockShared(&MimeMsiLock);
+    return window;
+}
+
 INSTALLUILEVEL WINAPI MsiSetInternalUI(INSTALLUILEVEL level, HWND *window)
 {
     if (((UINT)level & 0x1f) > INSTALLUILEVEL_FULL || ((UINT)level & ~0x3ffu))
@@ -229,9 +237,14 @@ int WINAPI MsiProcessMessage(MSIHANDLE install, INSTALLMESSAGE type, MSIHANDLE h
             MimeMsiFree(ansi);
         }
     }
+    /* what no handler of the program took goes to the dialogs of the package. */
+    if (!result && !error)
+        result = MimeMsiDialogMessage(install, kind, (UINT)type & 0x00ffffff, handle, text);
     if (!result && kind <= 3 && ((UINT)level & 0x1f) != INSTALLUILEVEL_NONE &&
-        !(level & INSTALLUILEVEL_PROGRESSONLY))
-        result = MessageBoxW(window, text, L"Windows Installer", (UINT)type & 0x00ffffff);
+        !(level & INSTALLUILEVEL_PROGRESSONLY)) {
+        HWND owner = MimeMsiDialogOwner();
+        result = MessageBoxW(owner ? owner : window, text, L"Windows Installer", (UINT)type & 0x00ffffff);
+    }
     MimeMsiFree(text);
     return result;
 }

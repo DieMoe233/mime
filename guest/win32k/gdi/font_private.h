@@ -115,4 +115,7 @@ BOOLEAN FntPixel(const UCHAR *fnt, const FNT_INFO *info, ULONG bits, ULONG x, UL
 WCHAR FntToUnicode(UINT codepage, UCHAR c);
 int FntFromUnicode(UINT codepage, WCHAR c);
 
+/* a 16.16 product rounded to the nearest, a half away from zero. */
+LONG FontFixMul(LONG a, LONG b);
+
 #endif

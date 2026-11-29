@@ -61,7 +61,8 @@ static MimeRect mime_rect(const RECT *r)
  */
 static uint32_t corner_radius(WND *w, const FRAME_METRICS *m)
 {
-    if (w->Style & WS_MAXIMIZE)
+    /* a popup menu is square: the windows it was measured on has no gpu and rounds nothing. */
+    if ((w->Style & WS_MAXIMIZE) || w->Fnid == FNID_MENU)
         return 0;
     switch ((ULONG_PTR)PropGetData(w, PropAtom(L"DwmCorner"))) {
     case 1 + 1: /* DWMWCP_DONOTROUND */
@@ -743,6 +744,7 @@ HDC PaintBegin(WND *w, PAINTSTRUCT *ps)
 {
     memset(ps, 0, sizeof(*ps));
     UserReference(&w->Header);
+    w->SyncPaint = FALSE;
     if (w->Flags & WNDF_FRAME_DIRTY) {
         *WndEdit(w, Flags) &= ~WNDF_FRAME_DIRTY;
         MsgSend(w, WM_NCPAINT, 1, 0);
@@ -1040,7 +1042,17 @@ BOOL NTAPI NtUserPrintWindow(HWND hwnd, HDC hdc, UINT flags)
     WND *w = WndLookup(hwnd);
     WND *top = w ? WndTopLevel(w) : nullptr;
     BOOL ok = FALSE;
-    if (w && w != WndDesktop() && top) {
+    /* NtUserPrintWindow: a handle that is no window, then flags past PW_CLIENTONLY and PW_RENDERFULLCONTENT, fail. */
+    if (!w) {
+        W32SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    } else if (w != WndDesktop() && (flags & 3) != flags) {
+        W32SetLastError(ERROR_INVALID_PARAMETER);
+        w = nullptr;
+    }
+    /* nowhere to print to prints nothing and succeeds. */
+    if (w && w != WndDesktop() && top && !hdc) {
+        ok = TRUE;
+    } else if (w && w != WndDesktop() && top) {
         BOOLEAN client = (flags & 1) != 0; /* PW_CLIENTONLY */
         RECT r = client ? w->ClientRect : w->WindowRect;
         LONG width = r.right - r.left, height = r.bottom - r.top;

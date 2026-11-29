@@ -87,6 +87,9 @@ void QueuePostInput(W32THREAD *t, const MimeInputEvent *ev, WPARAM mouse_state, 
 LRESULT MsgCallWindowProc(WND *w, WNDPROC proc, BOOLEAN ansi, UINT msg, WPARAM wparam, LPARAM lparam,
                           ULONG lparam_kind, ULONG lparam_size)
 {
+    /* the procedure of a popup menu runs in the kernel. */
+    if (!proc && w->Fnid == FNID_MENU && w->Thread == W32GetThread())
+        return MenuWindowProc(w, msg, wparam, lparam);
     if (!proc || !w->Thread)
         return DefWindowProcKernel(w, msg, wparam, lparam);
     if (w->Thread != W32GetThread())
@@ -225,7 +228,16 @@ static LRESULT call_sent(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, ULONG k
         if (gone)
             return 0;
     }
-    LRESULT r = MsgCallWindowProc(w, w->Proc, w->Ansi, msg, wparam, lparam, kind, size);
+    /* a call of FNID_CALLWINDOWPROC runs the procedure user32 named, once, and it is a unicode one. */
+    W32THREAD *self = W32GetThread();
+    WNDPROC proc = w->Proc;
+    BOOLEAN ansi = w->Ansi;
+    if (own && self && self->CallProc && w->Thread == self) {
+        proc = self->CallProc;
+        ansi = FALSE;
+        self->CallProc = nullptr;
+    }
+    LRESULT r = MsgCallWindowProc(w, proc, ansi, msg, wparam, lparam, kind, size);
     if (HookActive(WH_CALLWNDPROCRET, t))
         call_wnd_hook(WH_CALLWNDPROCRET, t, own, r, shown, wparam, msg, hwnd, kind, lparam, size);
     return r;
@@ -1317,6 +1329,12 @@ BOOL NTAPI NtUserTranslateMessage(const MSG *user_msg, UINT flags)
         if (found) {
             for (ULONG i = 0; i < found->Count; i++)
                 QueuePost(t, m.hwnd, found->Chars[i].Message, found->Chars[i].Char, m.lParam);
+            /* a press SendInput made has no characters of the host: the layout gives them, as ToUnicode on windows. */
+            if (found->Injected && !found->Count && !ch) {
+                WCHAR typed = KeyboardChar((UINT)m.wParam & 0xFF, keys);
+                if (typed)
+                    QueuePost(t, m.hwnd, m.message == WM_SYSKEYDOWN ? WM_SYSCHAR : WM_CHAR, typed, m.lParam);
+            }
             found->Count = 0;
             found->Translated = TRUE;
         }
@@ -1691,14 +1709,23 @@ LRESULT NTAPI NtUserMessageCall(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
      * window, the desktop and the menu run in the kernel, SendMessageFF is a send to every top level window through
      * the desktop, with the times of SendMessageTimeout when there are some.
      */
+    WNDPROC call_proc = nullptr;
     switch (type) {
     case FNID_MENU:
     case FNID_DESKTOP:
     case FNID_DEFWINDOWPROC:
     case FNID_MESSAGEWND:
     case FNID_ICONTITLE:
-    case FNID_CALLWINDOWPROC:
         type = MIME_MSGCALL_DEFWINDOWPROC;
+        break;
+    case FNID_CALLWINDOWPROC:
+        /*
+         * xxxWrapCallWindowProc of win32kfull: user32 has a message of the other kind of string than the procedure
+         * takes, and asks for the procedure it names to be run with the message turned around.
+         */
+        type = MIME_MSGCALL_SEND;
+        call_proc = (WNDPROC)result_info;
+        result_info = 0;
         break;
     case FNID_SENDMESSAGE:
         type = MIME_MSGCALL_SEND;
@@ -1727,8 +1754,11 @@ LRESULT NTAPI NtUserMessageCall(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
     LRESULT r = 0;
     W32THREAD *caller = W32GetThread();
     BOOLEAN was_ansi = caller ? caller->SendAnsi : FALSE;
-    if (caller)
+    if (caller) {
         caller->SendAnsi = ansi != 0;
+        /* a procedure is an address of the program, a smaller value is a handle to call data this kernel does not make. */
+        caller->CallProc = (ULONG_PTR)call_proc >= 0x10000 ? call_proc : nullptr;
+    }
     switch (type) {
     case MIME_MSGCALL_DEFWINDOWPROC: {
         WND *w = WndLookup(hwnd);
@@ -1745,8 +1775,10 @@ LRESULT NTAPI NtUserMessageCall(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
         r = send_user(hwnd, msg, wparam, lparam, type, result_info);
         break;
     }
-    if (caller)
+    if (caller) {
         caller->SendAnsi = was_ansi;
+        caller->CallProc = nullptr;
+    }
     UserLeave();
     return r;
 }
@@ -1975,11 +2007,116 @@ static HCURSOR system_cursor_for_hit(LONG hit)
     }
 }
 
+/* the windows a WM_PRINT goes on to: the children of w, or the top level windows it owns. */
+static ULONG print_targets(WND *w, BOOLEAN owned, HWND **out)
+{
+    ULONG count = 0;
+    WND *first = owned ? WndDesktop()->FirstChild : w->FirstChild;
+    for (WND *c = first; c; c = c->Next)
+        count++;
+    *out = count ? W32Alloc(count * sizeof(HWND)) : nullptr;
+    if (!*out)
+        return 0;
+    ULONG n = 0;
+    for (WND *c = first; c && n < count; c = c->Next)
+        if ((c->Style & WS_VISIBLE) && !(c->Flags & WNDF_DESTROYING) && (!owned || c->Owner == w))
+            (*out)[n++] = WndHandle(c);
+    return n;
+}
+
+/* each child or owned window prints at its place in w's window, the children in the order of the list. */
+static void print_others(WND *w, HDC hdc, POINT base, ULONG flags, BOOLEAN owned)
+{
+    HWND *list;
+    ULONG n = print_targets(w, owned, &list);
+    for (ULONG i = 0; i < n; i++) {
+        WND *c = WndLookup(list[i]);
+        if (!c)
+            continue;
+        int saved = NtGdiSaveDC(hdc);
+        if (!saved)
+            break;
+        NtGdiSetWindowOrgEx(hdc, base.x - c->WindowRect.left, base.y - c->WindowRect.top, nullptr);
+        if (!owned && !(c->Class && (c->Class->Style & CS_PARENTDC)))
+            NtGdiIntersectClipRect(hdc, 0, 0, c->WindowRect.right - c->WindowRect.left,
+                                   c->WindowRect.bottom - c->WindowRect.top);
+        UserReference(&c->Header);
+        MsgSend(c, WM_PRINT, (WPARAM)hdc, flags);
+        UserDereference(&c->Header);
+        NtGdiRestoreDC(hdc, saved);
+    }
+    W32Free(list);
+}
+
+/*
+ * as win32kfull's xxxDWPPrint: the frame, then the client area at its place in the window through WM_ERASEBKGND and
+ * WM_PRINTCLIENT, then the children with their frames and backgrounds, then the owned windows. the origin of the
+ * context is the window's top left corner.
+ */
+static LRESULT print_window(WND *w, HDC hdc, ULONG flags)
+{
+    if ((flags & PRF_CHECKVISIBLE) && !WndIsVisible(w))
+        return 0;
+    if (flags & PRF_NONCLIENT) {
+        DC *dc = DcLookup(hdc);
+        if (dc)
+            FramePrint(w, dc);
+    }
+    if (!(flags & PRF_CLIENT))
+        return 1;
+    int saved = NtGdiSaveDC(hdc);
+    if (!saved)
+        return 0;
+    DC *dc = DcLookup(hdc);
+    POINT org = dc ? dc->State.WindowOrg : (POINT){0, 0};
+    if (flags & PRF_NONCLIENT)
+        NtGdiSetWindowOrgEx(hdc, org.x + w->WindowRect.left - w->ClientRect.left,
+                            org.y + w->WindowRect.top - w->ClientRect.top, nullptr);
+    NtGdiIntersectClipRect(hdc, 0, 0, w->ClientRect.right - w->ClientRect.left,
+                           w->ClientRect.bottom - w->ClientRect.top);
+    UserReference(&w->Header);
+    if (flags & PRF_ERASEBKGND)
+        MsgSend(w, WM_ERASEBKGND, (WPARAM)hdc, 0);
+    if (!w->Header.Destroyed)
+        MsgSend(w, WM_PRINTCLIENT, (WPARAM)hdc, flags);
+    NtGdiRestoreDC(hdc, saved);
+    POINT base = {org.x + w->WindowRect.left, org.y + w->WindowRect.top};
+    if ((flags & PRF_CHILDREN) && !w->Header.Destroyed)
+        print_others(w, hdc, base, (flags & ~(PRF_CHECKVISIBLE | PRF_NONCLIENT | PRF_ERASEBKGND)) | PRF_NONCLIENT |
+                     PRF_ERASEBKGND, FALSE);
+    if ((flags & PRF_OWNED) && !w->Header.Destroyed)
+        print_others(w, hdc, base, flags, TRUE);
+    UserDereference(&w->Header);
+    return 1;
+}
+
 static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN user)
 {
     UINT dpi = WndFrameDpi(w);
     switch (msg) {
+    case WM_NCLBUTTONDOWN:
+    case WM_SYSCOMMAND:
+    case WM_CONTEXTMENU:
+    case WM_SYSKEYDOWN:
+    case WM_SYSKEYUP:
+    case WM_SYSCHAR:
+    case WM_KEYUP: {
+        LRESULT result;
+        if (MenuDefault(w, msg, wparam, lparam, &result))
+            return result;
+        break;
+    }
+    }
+    switch (msg) {
     case WM_NCCREATE:
+        if (w->CreateName) {
+            W32Free((PVOID)w->Text);
+            *WndEdit(w, Text) = w->CreateName;
+            *WndEdit(w, TextLength) = w->CreateNameChars;
+            w->CreateName = nullptr;
+            if (WndIsTopLevel(w))
+                WndUpdateHostConfig(w, FALSE);
+        }
         return TRUE;
 
     case WM_NCCALCSIZE: {
@@ -2038,6 +2175,9 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
         FramePaint(w);
         return 0;
 
+    case WM_PRINT:
+        return print_window(w, (HDC)wparam, (ULONG)lparam);
+
     case WM_GETTITLEBARINFOEX: {
         TITLEBARINFOEX info;
         if (!read_lparam(&info.cbSize, lparam, sizeof(info.cbSize), user) || info.cbSize != sizeof(info))
@@ -2083,6 +2223,9 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
             return 0;
         }
         LRESULT r = FrameMouse(w, msg, (LONG)wparam, pt);
+        /* a release of the right button on the caption asks for the system menu. */
+        if (msg == WM_NCRBUTTONUP && !w->Header.Destroyed && (wparam == HTCAPTION || wparam == HTSYSMENU))
+            MsgSend(w, WM_CONTEXTMENU, (WPARAM)WndHandle(w), lparam);
         /* a press that no caption button took moves or sizes the window. */
         if (msg == WM_NCLBUTTONDOWN && !w->Header.Destroyed && !w->CaptionTracking)
             MoveSizeDefault(w, msg, wparam, lparam);
@@ -2318,9 +2461,17 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
         return ClientShutdown(w, (ULONG)wparam);
 
     case WM_CANCELMODE:
+        MenuCancel(w);
         if (w->Thread && w->Thread->Capture == WndHandle(w))
             InputSetCapture(w->Thread, nullptr, 0);
         return 0;
+
+    /* a release of the right button asks for the context menu, at the point of the screen. */
+    case WM_RBUTTONUP: {
+        POINT pt = {(SHORT)LOWORD(lparam) + w->ClientRect.left, (SHORT)HIWORD(lparam) + w->ClientRect.top};
+        MsgSend(w, WM_CONTEXTMENU, (WPARAM)WndHandle(w), MAKELPARAM(pt.x, pt.y));
+        return 0;
+    }
 
     case WM_MOUSEWHEEL:
     case WM_MOUSEHWHEEL:

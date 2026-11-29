@@ -201,6 +201,8 @@ static UINT execute_package(MSIHANDLE handle)
     PCWSTR ui_sequence = L"InstallUISequence", execute_sequence = L"InstallExecuteSequence";
     AcquireSRWLockExclusive(&MimeMsiLock);
     MIME_MSI_PACKAGE *package = (void *)MimeMsiGetHandle(handle, MIME_MSI_KIND_PACKAGE);
+    if (!error && package)
+        error = MimeMsiResolveScope(package);
     if (!error) {
         PCWSTR action = MimeMsiGetProperty(package, L"ACTION");
         BOOL admin = !_wcsicmp(action, L"ADMIN"), advertise = !_wcsicmp(action, L"ADVERTISE");
@@ -229,27 +231,37 @@ static UINT execute_package(MSIHANDLE handle)
         } else
             error = MimeMsiSetProperty(package, L"ACTION", L"INSTALL");
     }
-    BOOL shown_sequence = FALSE;
+    BOOL shown_sequence = FALSE, has_dialogs = FALSE;
+    if (package && !error) {
+        package->ExecuteSequence = execute_sequence;
+        package->Executed = FALSE;
+    }
     if (!error && level > INSTALLUILEVEL_BASIC) {
         MIME_MSI_TABLE *ui, *dialogs;
         UINT status = MimeMsiLoadTable(package->Database, ui_sequence, &ui);
         if (!status && ui->Rows) {
-            /* a package with dialogs needs a window to show them, one that only checks things runs its sequence. */
             UINT found = MimeMsiLoadTable(package->Database, L"Dialog", &dialogs);
-            if (!found && dialogs->Rows)
-                error = ERROR_CALL_NOT_IMPLEMENTED;
-            else if (found && found != ERROR_BAD_QUERY_SYNTAX)
+            if (found && found != ERROR_BAD_QUERY_SYNTAX)
                 error = found;
             else
                 shown_sequence = TRUE;
+            has_dialogs = !found && dialogs->Rows;
         } else if (status && status != ERROR_BAD_QUERY_SYNTAX)
             error = status;
     }
     ReleaseSRWLockExclusive(&MimeMsiLock);
+    if (has_dialogs)
+        MimeMsiDialogBegin(level, MimeMsiInterfaceOwner());
     if (!error && shown_sequence)
         error = MimeMsiRunInterfaceSequence(handle, ui_sequence);
-    if (!error)
+    AcquireSRWLockExclusive(&MimeMsiLock);
+    package = (void *)MimeMsiGetHandle(handle, MIME_MSI_KIND_PACKAGE);
+    BOOL executed = package && package->Executed;
+    ReleaseSRWLockExclusive(&MimeMsiLock);
+    if (!error && !executed)
         error = MsiSequenceW(handle, execute_sequence, 0);
+    if (has_dialogs)
+        MimeMsiDialogEnd();
     AcquireSRWLockExclusive(&MimeMsiLock);
     package = (void *)MimeMsiGetHandle(handle, MIME_MSI_KIND_PACKAGE);
     if (!error && (!package || !package->TransactionCommitted))

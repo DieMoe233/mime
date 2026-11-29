@@ -224,7 +224,7 @@ int NTAPI NtUserSetScrollInfo(HWND hwnd, int bar, const SCROLLINFO *user_info, B
 {
     SCROLLINFO si;
     if (!NT_SUCCESS(MimeCopyFromUser(&si, user_info, sizeof(si))) ||
-        (si.cbSize != sizeof(si) && si.cbSize != sizeof(si) - sizeof(si.nTrackPos)) || (si.fMask & ~0x1F)) {
+        (si.cbSize != sizeof(si) && si.cbSize != sizeof(si) - sizeof(si.nTrackPos)) || (si.fMask & ~0x301F)) {
         W32SetLastError(ERROR_INVALID_PARAMETER);
         return 0;
     }
@@ -240,6 +240,8 @@ int NTAPI NtUserSetScrollInfo(HWND hwnd, int bar, const SCROLLINFO *user_info, B
         if (!d) {
             W32SetLastError(ERROR_INVALID_PARAMETER);
         } else {
+            /* user32's SetScrollPos asks with 0x1000 for the position the bar had. */
+            int before = d->Pos;
             if (si.fMask & SIF_RANGE) {
                 d->Min = si.nMin;
                 d->Max = si.nMax < si.nMin ? si.nMin : si.nMax;
@@ -249,7 +251,7 @@ int NTAPI NtUserSetScrollInfo(HWND hwnd, int bar, const SCROLLINFO *user_info, B
             if (si.fMask & SIF_POS)
                 d->Pos = si.nPos;
             scroll_clamp(d);
-            result = d->Pos;
+            result = si.fMask & 0x1000 ? before : d->Pos;
             DWORD style = bar == SB_VERT ? WS_VSCROLL : WS_HSCROLL;
             BOOLEAN shown = (w->Style & style) != 0;
             BOOLEAN needed = scroll_needed(d) || (si.fMask & SIF_DISABLENOSCROLL);
@@ -498,6 +500,23 @@ UINT NTAPI NtUserGetKeyboardLayoutList(int count, HKL *user_list)
         return 1;
     HKL one = KeyboardCurrentLayout();
     return NT_SUCCESS(MimeCopyToUser(user_list, &one, sizeof(one))) ? 1 : 0;
+}
+
+/*
+ * GetKeyboardType, as win32kbase 26300 does it: 0 is the type of the keyboard, 1 its subtype under the identifier of
+ * the maker, 2 the count of its function keys, and anything else is 0. the keyboard here is the enhanced one of 101
+ * or 102 keys, which has no subtype.
+ */
+int NTAPI NtUserGetKeyboardType(int kind)
+{
+    switch (kind) {
+    case 0:
+        return 4;
+    case 2:
+        return 12;
+    default:
+        return 0;
+    }
 }
 
 /*

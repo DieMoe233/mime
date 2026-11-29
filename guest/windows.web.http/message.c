@@ -146,8 +146,9 @@ HRESULT HttpMethodFactory(IActivationFactory **out)
 struct REQUEST {
     WRT_AGILE Object;
     SRWLOCK Lock;
-    IUnknown *Method, *Uri, *Content;
+    IUnknown *Method, *Uri, *Content, *Properties, *Transport;
     HEADERS *Headers;
+    HSTRING Annotation;
 };
 
 static REQUEST *request_of(void *iface)
@@ -204,6 +205,73 @@ static HRESULT STDMETHODCALLTYPE request_put_uri(void *This, IUnknown *value)
 {
     REQUEST *r = request_of(This);
     swap(&r->Lock, &r->Uri, value);
+    return S_OK;
+}
+
+/* a PropertySet of WinTypes, made when it is first asked for. */
+static HRESULT STDMETHODCALLTYPE request_get_properties(void *This, void **out)
+{
+    static const WCHAR name[] = L"Windows.Foundation.Collections.PropertySet";
+    if (!out)
+        return E_POINTER;
+    *out = nullptr;
+    REQUEST *r = request_of(This);
+    AcquireSRWLockShared(&r->Lock);
+    BOOL have = r->Properties != nullptr;
+    ReleaseSRWLockShared(&r->Lock);
+    if (!have) {
+        HSTRING_HEADER header;
+        HSTRING class_id;
+        IInspectable *set = nullptr;
+        IUnknown *map = nullptr;
+        HRESULT hr = WindowsCreateStringReference(name, RTL_NUMBER_OF(name) - 1, &header, &class_id);
+        if (SUCCEEDED(hr))
+            hr = RoActivateInstance(class_id, &set);
+        if (SUCCEEDED(hr))
+            hr = set->lpVtbl->QueryInterface(set, &IID_IMap_String_Object, (void **)&map);
+        HttpRelease(set);
+        if (FAILED(hr))
+            return hr;
+        AcquireSRWLockExclusive(&r->Lock);
+        if (!r->Properties) {
+            r->Properties = map;
+            map = nullptr;
+        }
+        ReleaseSRWLockExclusive(&r->Lock);
+        HttpRelease(map);
+    }
+    return read_slot(&r->Lock, &r->Properties, out);
+}
+
+static HRESULT STDMETHODCALLTYPE request_get_transport(void *This, void **out)
+{
+    REQUEST *r = request_of(This);
+    return read_slot(&r->Lock, &r->Transport, out);
+}
+
+static HRESULT STDMETHODCALLTYPE request_get_annotation(void *This, HSTRING *out)
+{
+    if (!out)
+        return E_POINTER;
+    REQUEST *r = request_of(This);
+    AcquireSRWLockShared(&r->Lock);
+    HRESULT hr = WindowsDuplicateString(r->Annotation, out);
+    ReleaseSRWLockShared(&r->Lock);
+    return hr;
+}
+
+static HRESULT STDMETHODCALLTYPE request_put_annotation(void *This, HSTRING value)
+{
+    REQUEST *r = request_of(This);
+    HSTRING copy;
+    HRESULT hr = WindowsDuplicateString(value, &copy);
+    if (FAILED(hr))
+        return hr;
+    AcquireSRWLockExclusive(&r->Lock);
+    HSTRING old = r->Annotation;
+    r->Annotation = copy;
+    ReleaseSRWLockExclusive(&r->Lock);
+    WindowsDeleteString(old);
     return S_OK;
 }
 
@@ -269,8 +337,9 @@ static HRESULT STDMETHODCALLTYPE request_to_string(void *This, HSTRING *out)
 }
 
 static const void *const g_request_vtbl[] = {
-    WRT_SLOTS_INSPECTABLE, request_get_content, request_put_content, request_get_headers, request_get_method,
-    request_put_method,    WRT_SLOT_NONE,       request_get_uri,     request_put_uri,     WRT_SLOT_NONE};
+    WRT_SLOTS_INSPECTABLE,  request_get_content, request_put_content, request_get_headers,  request_get_method,
+    request_put_method,     request_get_properties, request_get_uri,  request_put_uri,      request_get_transport};
+static const void *const g_request2_vtbl[] = {WRT_SLOTS_INSPECTABLE, request_get_annotation, request_put_annotation};
 static const void *const g_request_closable_vtbl[] = {WRT_SLOTS_INSPECTABLE, request_close};
 static const void *const g_request_string_vtbl[] = {WRT_SLOTS_INSPECTABLE, request_to_string};
 
@@ -280,16 +349,20 @@ static void request_destroy(WRT_OBJECT *object)
     HttpRelease(r->Method);
     HttpRelease(r->Uri);
     HttpRelease(r->Content);
+    HttpRelease(r->Properties);
+    HttpRelease(r->Transport);
+    WindowsDeleteString(r->Annotation);
     if (r->Headers)
         HttpRelease(HttpHeadersIface(r->Headers));
     HeapFree(GetProcessHeap(), 0, r);
 }
 
-static const WRT_CLASS g_request_class = {L"Windows.Web.Http.HttpRequestMessage",
-                                          3,
-                                          {&IID_IHttpRequestMessage, &IID_IClosable, &IID_IWrtStringable},
-                                          0,
-                                          request_destroy};
+static const WRT_CLASS g_request_class = {
+    L"Windows.Web.Http.HttpRequestMessage",
+    4,
+    {&IID_IHttpRequestMessage, &IID_IHttpRequestMessage2, &IID_IClosable, &IID_IWrtStringable},
+    0,
+    request_destroy};
 
 HRESULT HttpRequestNew(IUnknown *method, IUnknown *uri, REQUEST **out)
 {
@@ -297,7 +370,7 @@ HRESULT HttpRequestNew(IUnknown *method, IUnknown *uri, REQUEST **out)
     REQUEST *r = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*r));
     if (!r)
         return E_OUTOFMEMORY;
-    const void *vtables[] = {g_request_vtbl, g_request_closable_vtbl, g_request_string_vtbl};
+    const void *vtables[] = {g_request_vtbl, g_request2_vtbl, g_request_closable_vtbl, g_request_string_vtbl};
     WrtAgileInit(&r->Object, &g_request_class, vtables);
     InitializeSRWLock(&r->Lock);
     HRESULT hr = HttpHeadersNew(HEADERS_REQUEST, &r->Headers);
@@ -306,12 +379,57 @@ HRESULT HttpRequestNew(IUnknown *method, IUnknown *uri, REQUEST **out)
     else
         HttpAddRef(r->Method = method);
     HttpAddRef(r->Uri = uri);
+    /* windows makes the transport information with the message, empty until the message is sent. */
+    if (SUCCEEDED(hr))
+        hr = HttpTransportNew(&r->Transport);
     if (FAILED(hr)) {
         WrtAgileRelease((WRT_IFACE *)WrtAgileIface(&r->Object));
         return hr;
     }
     *out = r;
     return S_OK;
+}
+
+IUnknown *HttpRequestTransport(REQUEST *r)
+{
+    HttpAddRef(r->Transport);
+    return r->Transport;
+}
+
+/*
+ * SendRequestOperation::SendingRequestCallback: the uri of a redirect is the uri of the message from then on. the url
+ * wininet sends to is read through a Uri, so a message keeps its own Uri while the two say the same.
+ */
+void HttpRequestSending(REQUEST *r, const WCHAR *url)
+{
+    static const WCHAR name[] = L"Windows.Foundation.Uri";
+    HSTRING_HEADER header, url_header;
+    HSTRING class_id, url_string, sent = nullptr, current_text = nullptr;
+    void *factory = nullptr;
+    IUnknown *uri = nullptr;
+    HRESULT hr = WindowsCreateStringReference(name, RTL_NUMBER_OF(name) - 1, &header, &class_id);
+    if (SUCCEEDED(hr))
+        hr = RoGetActivationFactory(class_id, &IID_IUriRuntimeClassFactory_, &factory);
+    if (SUCCEEDED(hr))
+        hr = WindowsCreateStringReference(url, (UINT32)wcslen(url), &url_header, &url_string);
+    if (SUCCEEDED(hr))
+        hr = ((HRESULT(STDMETHODCALLTYPE *)(void *, HSTRING, IUnknown **))SLOT(factory, 6))(factory, url_string, &uri);
+    HttpRelease(factory);
+    if (SUCCEEDED(hr))
+        hr = ((GET_STRING)SLOT(uri, 6))(uri, &sent);
+    AcquireSRWLockShared(&r->Lock);
+    IUnknown *current = r->Uri;
+    HttpAddRef(current);
+    ReleaseSRWLockShared(&r->Lock);
+    INT32 order = 1;
+    if (SUCCEEDED(hr) && current && SUCCEEDED(((GET_STRING)SLOT(current, 6))(current, &current_text)))
+        WindowsCompareStringOrdinal(sent, current_text, &order);
+    if (SUCCEEDED(hr) && order)
+        swap(&r->Lock, &r->Uri, uri);
+    WindowsDeleteString(sent);
+    WindowsDeleteString(current_text);
+    HttpRelease(current);
+    HttpRelease(uri);
 }
 
 HEADERS *HttpRequestHeaders(REQUEST *r)

@@ -33,6 +33,7 @@ typedef struct MENU {
     const HBRUSH Background;
     const DWORD HelpId;
     const ULONG_PTR MenuData;
+    BOOLEAN RightToLeft; /* NtUserSetMenuFlagRtoL: its popups are laid out from the right. */
     ULONG Serial; /* changes with every edit, so a menu bar layout knows it is stale. */
     LONG Users;   /* windows that have it as their menu bar. */
     ULONG DeskItems, DeskItemsSize; /* its items and their text in the desktop heap, deskheap.c. */
@@ -53,5 +54,17 @@ typedef struct MENUBAR {
     ULONG Count;
     RECT *Items;      /* relative to the window. */
 } MENUBAR;
+
+ULONG MenuItemLabel(const MENU_ITEM *it, PWSTR out, ULONG cap, LONG *underline);
+void MenuItemBitmapSize(WND *w, const MENU_ITEM *it, UINT dpi, LONG *cx, LONG *cy);
+void MenuDrawItemBitmap(WND *w, SURFACE *s, const REGION *clip, const MENU_ITEM *it, const RECT *r, COLORREF color,
+                        UINT dpi, POINT origin);
+
+/* menu.c. */
+BOOLEAN MenuSetItemHilite(HMENU menu, UINT item, BOOLEAN by_position, BOOLEAN hilite);
+
+/* tray.c: the menu of a notification icon, which the desktop shows. */
+BOOLEAN TrayMenuOffer(W32PROCESS *p, HMENU menu);
+ULONG TrayMenuAnswer(W32PROCESS *p);
 
 #endif

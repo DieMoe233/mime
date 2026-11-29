@@ -1,0 +1,6 @@
+; the exports of vaultcli.dll of windows that are served, with their ordinals.
+LIBRARY vaultcli.dll
+EXPORTS
+    DllCanUnloadNow @108 PRIVATE
+    DllGetActivationFactory @109 PRIVATE
+    DllGetClassObject @110 PRIVATE

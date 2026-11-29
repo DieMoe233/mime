@@ -1,0 +1,5 @@
+LIBRARY CertEnroll.dll
+EXPORTS
+    DllCanUnloadNow@0 @17
+    DllGetActivationFactory@8 @55
+    DllGetClassObject@12 @56
