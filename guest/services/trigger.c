@@ -22,8 +22,11 @@
 #include "services.h"
 #include <mime/win32/rpc.h>
 #include "services/trigger.h"
+#include <mime/ntapi.h>
+#include <mime/ntrtl.h>
 
 #define SERVICE_TRIGGER_TYPE_NETWORK_ENDPOINT 6
+#define SERVICE_TRIGGER_TYPE_CUSTOM 20
 #define SERVICE_TRIGGER_ACTION_SERVICE_START 1
 #define SERVICE_TRIGGER_DATA_TYPE_STRING 2
 #define SERVICES L"SYSTEM\\CurrentControlSet\\Services"
@@ -38,6 +41,26 @@ typedef struct TRIGGER {
 } TRIGGER;
 
 static TRIGGER *g_triggers;
+
+/*
+ * the custom triggers of an etw provider that ntdll also publishes through a wnf name, which windows' UBPM subscribes:
+ * on windows 11 26300 WNF_WER_SERVICE_START has subscribers while WerSvc is stopped, and SignalStartWerSvc updates it
+ * before it writes the event of Microsoft-Windows-Feedback-Service-TriggerProvider.
+ */
+typedef struct CUSTOM {
+    struct CUSTOM *Next;
+    WCHAR Service[SVC_NAME_MAX + 1];
+    PVOID Subscription;
+} CUSTOM;
+
+static const struct {
+    GUID Provider;
+    WNF_STATE_NAME Name;
+} g_mirrored[] = {
+    {{0xe46eead8, 0x0c54, 0x4489, {0x98, 0x98, 0x8f, 0xa7, 0x9d, 0x05, 0x9e, 0x0e}}, {{0xA3BC0875, 0x41940B3A}}},
+};
+
+static CUSTOM *g_custom;
 static SRWLOCK g_triggers_lock = SRWLOCK_INIT;
 
 static void guid_text(const GUID *g, WCHAR *out, size_t chars)
@@ -57,7 +80,39 @@ static void publish(const TRIGGER *t)
         RegCloseKey(key);
 }
 
-/* the network endpoint triggers of one service that start it, each with every string of its data. */
+static NTSTATUS NTAPI custom_fired(WNF_STATE_NAME name, WNF_CHANGE_STAMP stamp, PWNF_TYPE_ID type, PVOID context,
+                                    const VOID *buffer, ULONG size)
+{
+    CUSTOM *c = context;
+    EnterCriticalSection(&g_lock);
+    SERVICE *s = DbFind(c->Service);
+    if (s && DbLoadRecord(s))
+        RunStart(s, 0, nullptr, START_CLIENT);
+    LeaveCriticalSection(&g_lock);
+    return STATUS_SUCCESS;
+}
+
+static void add_custom(const WCHAR *service, const GUID *provider)
+{
+    for (ULONG i = 0; i < RTL_NUMBER_OF(g_mirrored); i++) {
+        if (memcmp(&g_mirrored[i].Provider, provider, sizeof(GUID)))
+            continue;
+        CUSTOM *c = SvcAllocZero(sizeof(*c));
+        if (!c)
+            return;
+        wcscpy(c->Service, service);
+        if (RtlSubscribeWnfStateChangeNotification(&c->Subscription, g_mirrored[i].Name, 0xFFFFFFFF, custom_fired, c,
+                                                   nullptr, 0, 0) < 0) {
+            SvcLog("triggers: %ls cannot wait for its provider", service);
+            SvcFree(c);
+            return;
+        }
+        c->Next = g_custom;
+        g_custom = c;
+    }
+}
+
+/* the network endpoint triggers of one service that start it, each with every string of its data, and its custom ones. */
 static void read_service(HKEY services, const WCHAR *name)
 {
     WCHAR path[SVC_NAME_MAX + 16];
@@ -76,7 +131,10 @@ static void read_service(HKEY services, const WCHAR *name)
         DWORD type = 0, action = 0, size = sizeof(GUID);
         GUID event;
         if (DbReadDword(key, L"Type", &type) && DbReadDword(key, L"Action", &action) &&
-            type == SERVICE_TRIGGER_TYPE_NETWORK_ENDPOINT && action == SERVICE_TRIGGER_ACTION_SERVICE_START &&
+            type == SERVICE_TRIGGER_TYPE_CUSTOM && action == SERVICE_TRIGGER_ACTION_SERVICE_START &&
+            !RegQueryValueExW(key, L"GUID", nullptr, nullptr, (BYTE *)&event, &size) && size == sizeof(GUID)) {
+            add_custom(name, &event);
+        } else if (type == SERVICE_TRIGGER_TYPE_NETWORK_ENDPOINT && action == SERVICE_TRIGGER_ACTION_SERVICE_START &&
             !RegQueryValueExW(key, L"GUID", nullptr, nullptr, (BYTE *)&event, &size) && size == sizeof(GUID)) {
             for (DWORD item = 0;; item++) {
                 WCHAR value[24], data[160];
