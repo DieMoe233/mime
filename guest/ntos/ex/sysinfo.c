@@ -697,9 +697,29 @@ static ULONG process_thread_count(PEPROCESS p)
  * thread lists. returns the size needed, which may exceed capacity; nothing is
  * written past capacity.
  */
+#define VM_FILL_MAX 2048
+
+static ULONG64 processor_idle_time(PKPRCB prcb);
+
+/* the cycles of a time in 100 ns, at the rate the processor counts, as the cycle time classes give them. */
+static ULONG64 time_cycles(ULONG64 time)
+{
+    ULONG64 hz = KiProcessorMhz() ? (ULONG64)KiProcessorMhz() * 1000000 : 3000000000ull;
+    return time / 10000000 * hz + time % 10000000 * hz / 10000000;
+}
+
+/* the memory counters of the processes listed, which the address spaces give outside the dispatcher lock. */
+typedef struct VM_FILL {
+    SYSTEM_PROCESS_INFORMATION *Info;
+    PEPROCESS Process;
+} VM_FILL;
+
 static ULONG fill_processes(PUCHAR buffer, ULONG capacity, PUCHAR user_base, BOOLEAN extended)
 {
     ULONG used = 0;
+    VM_FILL *vm = capacity ? ExAllocatePool2(POOL_FLAG_NON_PAGED, VM_FILL_MAX * sizeof(*vm), KI_TAG('P', 's', 'V', 'm'))
+                           : nullptr;
+    ULONG vm_count = 0;
     ULONG thread_size = extended ? EXTENDED_THREAD_SIZE : sizeof(SYSTEM_THREAD_INFORMATION);
     SYSTEM_PROCESS_INFORMATION *last = nullptr;
     /* measured without the debug privilege, elevated or not: the start addresses read zero. */
@@ -713,11 +733,19 @@ static ULONG fill_processes(PUCHAR buffer, ULONG capacity, PUCHAR user_base, BOO
         SYSTEM_PROCESS_INFORMATION *info = (SYSTEM_PROCESS_INFORMATION *)buffer;
         memset(info, 0, idle_size);
         info->NumberOfThreads = HalBootInfo->cpu_count;
+        info->CreateTime.QuadPart = (LONGLONG)KeBootFiletime;
         PUCHAR t = (PUCHAR)(info + 1);
+        ULONG64 idle = 0;
         for (ULONG i = 0; i < HalBootInfo->cpu_count; i++, t += thread_size) {
             ((SYSTEM_THREAD_INFORMATION *)t)->Priority = 1;
             ((SYSTEM_THREAD_INFORMATION *)t)->ThreadState = Running;
+            ULONG64 time = KiProcessorBlock[i] ? processor_idle_time(KiProcessorBlock[i]) : 0;
+            ((SYSTEM_THREAD_INFORMATION *)t)->KernelTime.QuadPart = (LONGLONG)(time - time % KI_CLOCK_TICK_HNS);
+            idle += time - time % KI_CLOCK_TICK_HNS;
         }
+        /* the idle process is as old as the boot and its threads ran the idle time of the processors. */
+        info->KernelTime.QuadPart = (LONGLONG)idle;
+        info->CycleTime = time_cycles(idle);
         last = info;
     }
     used += idle_size;
@@ -746,6 +774,11 @@ static ULONG fill_processes(PUCHAR buffer, ULONG capacity, PUCHAR user_base, BOO
             info->SessionId = p->SessionId;
             /* the key is the identifier in the extended class and zero in the plain one. */
             info->UniqueProcessKey = extended ? (ULONG_PTR)p->UniqueProcessId : 0;
+            for (int i = 0; i < 3; i++) {
+                (&info->ReadOperationCount)[i].QuadPart = __atomic_load_n(&p->IoCounts[i], __ATOMIC_RELAXED);
+                (&info->ReadTransferCount)[i].QuadPart = __atomic_load_n(&p->IoCounts[3 + i], __ATOMIC_RELAXED);
+            }
+            ULONG64 kernel = p->GoneKernelTime, user = p->GoneUserTime, run = p->GoneKernelTime + p->GoneUserTime;
             PUCHAR at = (PUCHAR)(info + 1);
             ULONG64 switches = 0;
             for (PLIST_ENTRY te = p->ThreadListHead.Flink; te != &p->ThreadListHead; te = te->Flink) {
@@ -764,6 +797,12 @@ static ULONG fill_processes(PUCHAR buffer, ULONG capacity, PUCHAR user_base, BOO
                 t->ThreadState = thread == current ? Running : thread->Tcb.State;
                 t->WaitReason = thread->Tcb.WaitReason;
                 switches += thread->Tcb.ContextSwitches;
+                /* windows charges whole clock ticks to each thread. */
+                run += thread->Tcb.KernelTime + thread->Tcb.UserTime;
+                kernel += thread->Tcb.KernelTime - thread->Tcb.KernelTime % KI_CLOCK_TICK_HNS;
+                user += thread->Tcb.UserTime - thread->Tcb.UserTime % KI_CLOCK_TICK_HNS;
+                t->KernelTime.QuadPart = (LONGLONG)(thread->Tcb.KernelTime - thread->Tcb.KernelTime % KI_CLOCK_TICK_HNS);
+                t->UserTime.QuadPart = (LONGLONG)(thread->Tcb.UserTime - thread->Tcb.UserTime % KI_CLOCK_TICK_HNS);
                 if (extended) {
                     /* stack base, stack limit and start address read zero; the teb is told, of any process. */
                     PVOID *more = (PVOID *)(t + 1);
@@ -783,6 +822,13 @@ static ULONG fill_processes(PUCHAR buffer, ULONG capacity, PUCHAR user_base, BOO
                 info->ImageName.MaximumLength = (USHORT)(((chars + 1) * sizeof(WCHAR) + 7) & ~7u);
                 info->ImageName.Buffer = (PWSTR)(user_base + (at - buffer));
             }
+            info->KernelTime.QuadPart = (LONGLONG)kernel;
+            info->UserTime.QuadPart = (LONGLONG)user;
+            info->CycleTime = time_cycles(run);
+            if (vm && vm_count < VM_FILL_MAX) {
+                ObReferenceObject(p);
+                vm[vm_count++] = (VM_FILL){info, p};
+            }
             if (last)
                 last->NextEntryOffset = (ULONG)((PUCHAR)info - (PUCHAR)last);
             last = info;
@@ -790,6 +836,27 @@ static ULONG fill_processes(PUCHAR buffer, ULONG capacity, PUCHAR user_base, BOO
         used += size;
     }
     KiReleaseDispatcherLock(lock);
+    for (ULONG i = 0; i < vm_count; i++) {
+        SIZE_T v[14] = {};
+        MmQueryVmCounters(vm[i].Process, v, sizeof(v));
+        SYSTEM_PROCESS_INFORMATION *info = vm[i].Info;
+        info->PeakVirtualSize = v[0];
+        info->VirtualSize = v[1];
+        info->PageFaultCount = (ULONG)v[2];
+        info->PeakWorkingSetSize = v[3];
+        info->WorkingSetSize = v[4];
+        info->QuotaPeakPagedPoolUsage = v[5];
+        info->QuotaPagedPoolUsage = v[6];
+        info->QuotaPeakNonPagedPoolUsage = v[7];
+        info->QuotaNonPagedPoolUsage = v[8];
+        info->PagefileUsage = v[9];
+        info->PeakPagefileUsage = v[10];
+        info->PrivatePageCount = v[11];
+        info->WorkingSetPrivateSize.QuadPart = (LONGLONG)v[12];
+        ObDereferenceObject(vm[i].Process);
+    }
+    if (vm)
+        ExFreePool(vm);
     return used;
 }
 
