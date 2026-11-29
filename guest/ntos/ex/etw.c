@@ -211,6 +211,7 @@ typedef struct ETW_PROCESS {
 typedef struct ETW_BUFFER {
     LIST_ENTRY Link;
     ULONG Offset;
+    ULONG64 First; /* when its first event came, which its age counts from. */
     UCHAR Data[];
 } ETW_BUFFER;
 
@@ -731,6 +732,7 @@ static ETW_BUFFER *new_buffer(ETW_SESSION *s)
     if (!b)
         return nullptr;
     b->Offset = BUFFER_HEADER_SIZE;
+    b->First = qpc();
     memset(b->Data, 0, BUFFER_HEADER_SIZE);
     return b;
 }
@@ -1118,13 +1120,19 @@ static BOOLEAN deliver(ETW_SESSION *s, ETW_CONSUMER *c, ETW_BUFFER *b)
     return done;
 }
 
-/* hands the sealed buffers of the session to its consumers; with none they wait for one. */
-static void deliver_ready(ETW_SESSION *s)
+/*
+ * hands the sealed buffers of the session to its consumers, those older than the age given when there is one; with no
+ * consumer they wait for one.
+ */
+static void deliver_ready(ETW_SESSION *s, ULONG64 now, ULONG64 age)
 {
     if (!s->ConsumerCount)
         return;
     while (!IsListEmpty(&s->Ready)) {
-        ETW_BUFFER *b = CONTAINING_RECORD(RemoveHeadList(&s->Ready), ETW_BUFFER, Link);
+        ETW_BUFFER *b = CONTAINING_RECORD(s->Ready.Flink, ETW_BUFFER, Link);
+        if (age && now - b->First < age)
+            break;
+        RemoveHeadList(&s->Ready);
         s->ReadyCount--;
         BOOLEAN anyone = FALSE;
         for (LIST_ENTRY *e = s->Consumers.Flink; e != &s->Consumers; e = e->Flink)
@@ -1142,28 +1150,43 @@ static void flush(ETW_SESSION *s)
         s->Current = nullptr;
     }
     s->LastFlush = qpc();
-    deliver_ready(s);
+    deliver_ready(s, 0, 0);
 }
 
-/* the logger thread: what is ready goes out at once, and what fills a buffer goes out every FlushTimer seconds. */
+/*
+ * the logger thread. measured on windows 11, a buffer goes out twice the flush timer after its first event, whether it
+ * filled before or not; a session without a flush timer sends its buffers as they fill.
+ */
 static void NTAPI logger_thread(PVOID context)
 {
+    LONG64 wait = 10000000LL / 4;
     for (;;) {
-        LARGE_INTEGER timeout = {.QuadPart = -10000000LL / 4};
+        LARGE_INTEGER timeout = {.QuadPart = -wait};
         KeWaitForSingleObject(&g_wake, Executive, KernelMode, FALSE, &timeout);
         lock();
-        ULONG64 now = qpc(), f = frequency();
+        ULONG64 now = qpc(), f = frequency(), next = f / 4;
         for (ULONG i = 0; i < ETW_SESSION_SLOTS; i++) {
             ETW_SESSION *s = g_sessions[i];
             if (!s)
                 continue;
-            if (s->Current && s->Current->Offset > BUFFER_HEADER_SIZE && s->FlushTimer &&
-                now - s->LastFlush >= (ULONG64)s->FlushTimer * f)
-                flush(s);
-            else
-                deliver_ready(s);
+            ULONG64 age = (ULONG64)s->FlushTimer * 2 * f;
+            if (age && s->Current && s->Current->Offset > BUFFER_HEADER_SIZE && now - s->Current->First >= age) {
+                seal(s, s->Current);
+                s->Current = nullptr;
+                s->LastFlush = now;
+            }
+            deliver_ready(s, now, age);
+            if (!age)
+                continue;
+            ETW_BUFFER *oldest = !IsListEmpty(&s->Ready) && s->ConsumerCount
+                                     ? CONTAINING_RECORD(s->Ready.Flink, ETW_BUFFER, Link)
+                                 : s->Current && s->Current->Offset > BUFFER_HEADER_SIZE ? s->Current
+                                                                                          : nullptr;
+            if (oldest && oldest->First + age > now && oldest->First + age - now < next)
+                next = oldest->First + age - now;
         }
         unlock();
+        wait = (LONG64)(next * 10000000ULL / f) + 1;
     }
 }
 
