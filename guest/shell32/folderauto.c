@@ -386,7 +386,7 @@ static HRESULT STDMETHODCALLTYPE item_get_is_link(FolderItem *This, VARIANT_BOOL
     if (!value)
         return E_POINTER;
     *value = VARIANT_FALSE;
-    if (SUCCEEDED(display_text(item->Shell, item->Child, SHGDN_INFOLDER, &name))) {
+    if (SUCCEEDED(display_text(item->Shell, item->Child, SHGDN_INFOLDER | SHGDN_FORPARSING, &name))) {
         SIZE_T length = wcslen(name);
         if (length > 4 && !_wcsicmp(name + length - 4, L".lnk"))
             *value = VARIANT_TRUE;
@@ -455,7 +455,7 @@ static HRESULT STDMETHODCALLTYPE item_get_type(FolderItem *This, BSTR *type)
     if (!type)
         return E_POINTER;
     *type = nullptr;
-    HRESULT hr = display_text(item->Shell, item->Child, SHGDN_INFOLDER, &name);
+    HRESULT hr = display_text(item->Shell, item->Child, SHGDN_INFOLDER | SHGDN_FORPARSING, &name);
     if (FAILED(hr))
         return hr;
     SHFILEINFOW info = {};
@@ -605,7 +605,8 @@ static HRESULT STDMETHODCALLTYPE items_item(FolderItems *This, VARIANT index, ID
     if (value && value->vt == VT_BSTR) {
         for (ULONG i = 0; i < items->Count; i++) {
             LPWSTR name;
-            if (FAILED(display_text(items->Shell, items->Children[i], SHGDN_INFOLDER, &name)))
+            /* an item is asked for by its file name, of which Name may hide the extension. measured on windows 11. */
+            if (FAILED(display_text(items->Shell, items->Children[i], SHGDN_INFOLDER | SHGDN_FORPARSING, &name)))
                 continue;
             BOOL match = value->bstrVal && !_wcsicmp(name, value->bstrVal);
             ShFree(name);

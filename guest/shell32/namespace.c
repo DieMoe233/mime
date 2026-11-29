@@ -471,6 +471,7 @@ static SFGAOF item_attributes(const FS_FOLDER *f, PCUIDLIST_RELATIVE pidl)
 static BOOL item_display_name(const FS_FOLDER *f, PCUIDLIST_RELATIVE pidl, SHGDNF flags, LPWSTR text)
 {
     BOOL parsing = (flags & SHGDN_FORPARSING) != 0;
+    int kind;
     if (!pidl->mkid.cb) {
         if (f->Kind != FOLDER_DESKTOP)
             return FALSE;
@@ -480,7 +481,7 @@ static BOOL item_display_name(const FS_FOLDER *f, PCUIDLIST_RELATIVE pidl, SHGDN
     GUID clsid;
     WCHAR path[MAX_PATH];
     BOOL has_path = item_path(f, pidl, path);
-    switch (ShItemKind((const BYTE *)ILFindLastID(pidl), &clsid)) {
+    switch (kind = ShItemKind((const BYTE *)ILFindLastID(pidl), &clsid)) {
     case SH_ITEM_COMPUTER:
     case SH_ITEM_NETWORK:
     case SH_ITEM_CLASS:
@@ -511,7 +512,12 @@ static BOOL item_display_name(const FS_FOLDER *f, PCUIDLIST_RELATIVE pidl, SHGDN
             wcscpy(text, path);
         return has_path;
     }
-    return ShIdListLastName(pidl, text, MAX_PATH);
+    if (!ShIdListLastName(pidl, text, MAX_PATH))
+        return FALSE;
+    /* every form but the parsing ones hides the extension, the editing one too. measured on windows 11. */
+    if (!parsing && kind == SH_ITEM_FILE)
+        ShDisplayFileName(text);
+    return TRUE;
 }
 
 static BOOL add_item(PITEMID_CHILD **items, ULONG *count, ULONG *capacity, PITEMID_CHILD child)
@@ -665,7 +671,8 @@ static HRESULT STDMETHODCALLTYPE folder_compare_ids(IShellFolder *This, LPARAM c
     int kind_b = ShItemKind((const BYTE *)ILFindLastID(b), nullptr);
     if (kind_a != kind_b)
         return SHELL_COMPARE_RESULT(kind_a < kind_b ? -1 : 1);
-    if (!item_display_name(f, a, SHGDN_INFOLDER, name_a) || !item_display_name(f, b, SHGDN_INFOLDER, name_b))
+    SHGDNF form = kind_a == SH_ITEM_FILE ? SHGDN_INFOLDER | SHGDN_FORPARSING : SHGDN_INFOLDER;
+    if (!item_display_name(f, a, form, name_a) || !item_display_name(f, b, form, name_b))
         return E_INVALIDARG;
     return SHELL_COMPARE_RESULT(_wcsicmp(name_a, name_b));
 }

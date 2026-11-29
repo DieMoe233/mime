@@ -82,6 +82,12 @@ HRESULT ShCopyPath(LPCWSTR path, LPCWSTR directory, DWORD flags, BOOL move);
 HRESULT ShBindAbsolute(PCIDLIST_ABSOLUTE pidl, REFIID riid, void **object);
 BOOL ShListDisplayName(PCIDLIST_ABSOLUTE pidl, LPWSTR name);
 
+/* fileclass.c */
+void ShDisplayFileName(LPWSTR name);
+
+/* settings.c */
+BOOL ShShowExtensions(void);
+
 /* defview.c */
 HRESULT ShCreateView(IShellFolder *folder, REFIID riid, void **object);
 

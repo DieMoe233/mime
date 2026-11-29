@@ -440,9 +440,14 @@ static HRESULT STDMETHODCALLTYPE item_get_display_name(IShellItem *This, SIGDN f
         *name = make_url(item->Path);
         break;
     case SIGDN_PARENTRELATIVEPARSING:
-    case SIGDN_PARENTRELATIVEEDITING:
         *name = ShDuplicate(root ? item->Path : file_name(item->Path));
         break;
+    case SIGDN_PARENTRELATIVEEDITING:
+        if (root) {
+            *name = ShDuplicate(item->Path);
+            break;
+        }
+        [[fallthrough]];
     case SIGDN_NORMALDISPLAY:
     case SIGDN_PARENTRELATIVE:
     case SIGDN_PARENTRELATIVEFORUI:
@@ -453,7 +458,13 @@ static HRESULT STDMETHODCALLTYPE item_get_display_name(IShellItem *This, SIGDN f
             label[RTL_NUMBER_OF(label) - 1] = 0;
             *name = ShDuplicate(label);
         } else {
-            *name = ShDuplicate(file_name(item->Path));
+            WCHAR shown[MAX_PATH];
+            wcscpy(shown, file_name(item->Path));
+            /* the address bar form is the one display form that keeps the extension. measured on windows 11. */
+            if (form != SIGDN_PARENTRELATIVEFORADDRESSBAR &&
+                ShItemKind((const BYTE *)ILFindLastID(item->Pidl), nullptr) == SH_ITEM_FILE)
+                ShDisplayFileName(shown);
+            *name = ShDuplicate(shown);
         }
         break;
     default:

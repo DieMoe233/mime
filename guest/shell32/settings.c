@@ -155,6 +155,15 @@ SHSTDAPI void WINAPI SHGetSetSettings(LPSHELLSTATEW state_out, DWORD mask, BOOL 
     ReleaseSRWLockExclusive(&g_lock);
 }
 
+BOOL ShShowExtensions(void)
+{
+    AcquireSRWLockExclusive(&g_lock);
+    load_locked();
+    BOOL show = (g_state.Flags & F_SHOWEXTENSIONS) != 0;
+    ReleaseSRWLockExclusive(&g_lock);
+    return show;
+}
+
 /* the older form: the flags in a word, with the check boxes of the folder options at the top of it. */
 SHSTDAPI void WINAPI SHGetSettings(LPSHELLFLAGSTATE flags_out, DWORD mask)
 {

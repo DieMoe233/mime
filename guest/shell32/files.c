@@ -253,6 +253,7 @@ SHSTDAPI DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path, DWORD attributes, SHFILEI
 {
     WCHAR full[MAX_PATH];
     int kind = 0;
+    BOOL missing = FALSE;
     if (!path)
         return 0;
     if (flags & SHGFI_PIDL) {
@@ -302,8 +303,19 @@ SHSTDAPI DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path, DWORD attributes, SHFILEI
             flags &= ~SHGFI_USEFILEATTRIBUTES;
         if (!(flags & SHGFI_USEFILEATTRIBUTES)) {
             attributes = GetFileAttributesW(full);
-            if (attributes == INVALID_FILE_ATTRIBUTES)
-                return 0;
+            if (attributes == INVALID_FILE_ATTRIBUTES) {
+                /*
+                 * the list of a file that is not there answers its name and type from what it holds, and no attributes.
+                 * measured on windows 11.
+                 */
+                BOOL folder;
+                if (!(flags & SHGFI_PIDL) || !ShIdListLastFile((PCIDLIST_ABSOLUTE)path, &folder, &attributes))
+                    return 0;
+                if (folder)
+                    attributes |= FILE_ATTRIBUTE_DIRECTORY;
+                flags |= SHGFI_USEFILEATTRIBUTES;
+                missing = TRUE;
+            }
         }
         if (flags & SHGFI_EXETYPE)
             return (attributes & FILE_ATTRIBUTE_DIRECTORY) ? 0 : exe_type(full);
@@ -345,12 +357,14 @@ SHSTDAPI DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path, DWORD attributes, SHFILEI
                 full[--length] = 0;
             LPCWSTR slash = wcsrchr(full, L'\\');
             wcscpy(info->szDisplayName, slash ? slash + 1 : full);
+            if (!(attributes & FILE_ATTRIBUTE_DIRECTORY))
+                ShDisplayFileName(info->szDisplayName);
         }
     }
     if (flags & SHGFI_TYPENAME)
         type_name(full, attributes, info->szTypeName);
     if (flags & SHGFI_ATTRIBUTES) {
-        SFGAOF value = ShAttributesFromFile(attributes);
+        SFGAOF value = missing ? 0 : ShAttributesFromFile(attributes);
         if (flags & SHGFI_ATTR_SPECIFIED)
             value &= info->dwAttributes;
         info->dwAttributes = value;
