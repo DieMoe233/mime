@@ -108,6 +108,9 @@ void NtGdiGetDIBitsInternal(void);
 void NtGdiGetDeviceCaps(void);
 void NtGdiGetFontData(void);
 void NtGdiGetKerningPairs(void);
+void NtGdiGetRasterizerCaps(void);
+void NtGdiExtFloodFill(void);
+void NtGdiPolyTextOutW(void);
 void NtGdiGetFontUnicodeRanges(void);
 void NtGdiGetGlyphIndicesW(void);
 void NtGdiGetGlyphOutline(void);
@@ -951,6 +954,21 @@ void Win32kInitializeServices(SERVICE *table)
     table[MIME_SVC_NtGdiGetDeviceCaps & 0xFFF] = (SERVICE){(void *)NtGdiGetDeviceCaps, STACK_ARGS(2), 1, 0};
 #else
 #warning "NtGdiGetDeviceCaps has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiExtFloodFill
+    table[MIME_SVC_NtGdiExtFloodFill & 0xFFF] = (SERVICE){(void *)NtGdiExtFloodFill, STACK_ARGS(5), 1, 0};
+#else
+#warning "NtGdiExtFloodFill has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiPolyTextOutW
+    table[MIME_SVC_NtGdiPolyTextOutW & 0xFFF] = (SERVICE){(void *)NtGdiPolyTextOutW, STACK_ARGS(4), 1, 0};
+#else
+#warning "NtGdiPolyTextOutW has no syscall number"
+#endif
+#ifdef MIME_SVC_NtGdiGetRasterizerCaps
+    table[MIME_SVC_NtGdiGetRasterizerCaps & 0xFFF] = (SERVICE){(void *)NtGdiGetRasterizerCaps, STACK_ARGS(2), 1, 0};
+#else
+#warning "NtGdiGetRasterizerCaps has no syscall number"
 #endif
 #ifdef MIME_SVC_NtGdiGetKerningPairs
     table[MIME_SVC_NtGdiGetKerningPairs & 0xFFF] = (SERVICE){(void *)NtGdiGetKerningPairs, STACK_ARGS(3), 1, 0};

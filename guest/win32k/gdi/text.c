@@ -593,3 +593,25 @@ DWORD NTAPI NtGdiGetDCDpiScaleValue(HDC hdc)
 {
     return 1;
 }
+
+/* PolyTextOutW: each run is an ExtTextOut, and the first that fails ends it. */
+typedef struct POLY_TEXT {
+    int X, Y;
+    UINT Count;
+    LPCWSTR Text;
+    UINT Flags;
+    RECT Rect;
+    INT *Dx;
+} POLY_TEXT;
+
+BOOL NTAPI NtGdiPolyTextOutW(HDC hdc, POLY_TEXT *user_runs, UINT count, DWORD code_page)
+{
+    for (UINT i = 0; i < count; i++) {
+        POLY_TEXT run;
+        if (!NT_SUCCESS(MimeCopyFromUser(&run, user_runs + i, sizeof(run))))
+            return FALSE;
+        if (!NtGdiExtTextOutW(hdc, run.X, run.Y, run.Flags, &user_runs[i].Rect, run.Text, (int)run.Count, run.Dx, code_page))
+            return FALSE;
+    }
+    return TRUE;
+}

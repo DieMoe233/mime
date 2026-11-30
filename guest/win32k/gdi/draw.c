@@ -128,6 +128,23 @@ void DrawFillRectRop(SURFACE *s, const REGION *clip, const RECT *rect, ULONG pix
     }
 }
 
+/* whether a pixel is on a line of a hatch, x and y from the origin of the dc. */
+static BOOLEAN hatch_on(DC *dc, BRUSH *b, LONG x, LONG y)
+{
+    x -= dc->State.BrushOrg.x;
+    y -= dc->State.BrushOrg.y;
+    LONG hx = ((x % 8) + 8) % 8, hy = ((y % 8) + 8) % 8;
+    switch (b->Hatch) {
+    case 0: return hy == 4;            /* HS_HORIZONTAL */
+    case 1: return hx == 4;            /* HS_VERTICAL */
+    case 2: return hx == hy;           /* HS_FDIAGONAL */
+    case 3: return hx == 7 - hy;       /* HS_BDIAGONAL */
+    case 4: return hx == 4 || hy == 4; /* HS_CROSS */
+    case 5: return hx == hy || hx == 7 - hy;
+    }
+    return FALSE;
+}
+
 static ULONG brush_pixel(DC *dc, BRUSH *b, LONG x, LONG y)
 {
     if (b->Header.Handle == GdiStockHandle(DC_BRUSH))
@@ -144,23 +161,12 @@ static ULONG brush_pixel(DC *dc, BRUSH *b, LONG x, LONG y)
             return DcColorPixel(dc, (v & 0xFFFFFF) ? dc->State.BkColor : dc->State.TextColor);
         return v & 0xFFFFFF;
     }
-    if (b->Style == BS_HATCHED) {
-        LONG hx = ((x % 8) + 8) % 8, hy = ((y % 8) + 8) % 8;
-        BOOLEAN on = FALSE;
-        switch (b->Hatch) {
-        case 0: on = hy == 4; break;           /* HS_HORIZONTAL */
-        case 1: on = hx == 4; break;           /* HS_VERTICAL */
-        case 2: on = hx == hy; break;          /* HS_FDIAGONAL */
-        case 3: on = hx == 7 - hy; break;      /* HS_BDIAGONAL */
-        case 4: on = hx == 4 || hy == 4; break; /* HS_CROSS */
-        case 5: on = hx == hy || hx == 7 - hy; break;
-        }
-        return DcColorPixel(dc, on ? b->Color : dc->State.BkColor);
-    }
+    if (b->Style == BS_HATCHED)
+        return DcColorPixel(dc, hatch_on(dc, b, x + dc->State.BrushOrg.x, y + dc->State.BrushOrg.y) ? b->Color : dc->State.BkColor);
     return DcColorPixel(dc, b->Color);
 }
 
-void DrawBrushRect(DC *dc, const REGION *clip, const RECT *rect, BRUSH *brush, DWORD rop)
+static void brush_rect(DC *dc, const REGION *clip, const RECT *rect, BRUSH *brush, DWORD rop, BOOLEAN shape)
 {
     if (!brush || brush->Style == BS_NULL)
         return;
@@ -174,18 +180,30 @@ void DrawBrushRect(DC *dc, const REGION *clip, const RECT *rect, BRUSH *brush, D
     }
     BOOLEAN needs_dst = ((code >> 1) & 0x55) != (code & 0x55);
     ULONG solid_raw = SurfaceRawOf(s, solid_pixel);
+    /*
+     * measured on windows 11: the hatch of a shape, a region or a flood fill leaves what is between its lines when
+     * the background mode is transparent. PatBlt and FillRect paint the background color there all the same.
+     */
+    BOOLEAN gaps = shape && brush->Style == BS_HATCHED && !brush->Pattern && brush->SysColor < 0 && dc->State.BkMode == TRANSPARENT;
     for (ULONG i = 0; i < clip->Count; i++) {
         RECT r;
         if (!RectIntersect(&r, &clip->Rects[i], rect))
             continue;
         for (LONG y = r.top; y < r.bottom; y++) {
             for (LONG x = r.left; x < r.right; x++) {
+                if (gaps && !hatch_on(dc, brush, x - dc->Origin.x, y - dc->Origin.y))
+                    continue;
                 ULONG p = solid ? solid_raw : SurfaceRawOf(s, brush_pixel(dc, brush, x - dc->Origin.x, y - dc->Origin.y));
                 ULONG d = needs_dst ? SurfaceGetRaw(s, x, y) : 0;
                 SurfacePutRaw(s, x, y, rop3(code, p, 0, d));
             }
         }
     }
+}
+
+void DrawBrushRect(DC *dc, const REGION *clip, const RECT *rect, BRUSH *brush, DWORD rop)
+{
+    brush_rect(dc, clip, rect, brush, rop, FALSE);
 }
 
 /* ------------------------------------------------------------------ blits */
@@ -1112,7 +1130,7 @@ BOOL NTAPI NtGdiRectangle(HDC hdc, int left, int top, int right, int bottom)
         } else {
             inner = (RECT){r.left + 1, r.top + 1, r.right - 1, r.bottom - 1};
         }
-        DrawBrushRect(ctx.Dc, &ctx.Clip, &inner, ctx.Dc->State.Brush, brush_rop(ctx.Dc));
+        brush_rect(ctx.Dc, &ctx.Clip, &inner, ctx.Dc->State.Brush, brush_rop(ctx.Dc), TRUE);
         frame_rect_pen(ctx.Dc, &ctx.Clip, &r, &dirty);
         RectUnion(&dirty, &dirty, &inner);
         ok = TRUE;
@@ -1156,7 +1174,7 @@ static BOOL draw_round_rect(HDC hdc, int left, int top, int right, int bottom, i
             RgnRoundRect(&inner, r.left, r.top, r.right, r.bottom, ew, eh);
         if (dc->State.Brush->Style != BS_NULL) {
             RgnCombine(&part, &inner, &ctx.Clip, RGN_AND);
-            DrawBrushRect(dc, &part, &part.Extents, dc->State.Brush, brush_rop(dc));
+            brush_rect(dc, &part, &part.Extents, dc->State.Brush, brush_rop(dc), TRUE);
         }
         if (w) {
             RgnCombine(&part, &outer, &inner, RGN_DIFF);
@@ -1312,7 +1330,7 @@ static ULONG poly_draw(HDC hdc, POINT *pts, const ULONG *counts, ULONG count, in
                                     dc->State.PolyFillMode == WINDING ? WINDING : ALTERNATE)) {
                     RgnCombine(&c, &ctx.Clip, &area, RGN_AND);
                     if (!RgnIsEmpty(&c)) {
-                        DrawBrushRect(dc, &c, &c.Extents, dc->State.Brush, PATCOPY);
+                        brush_rect(dc, &c, &c.Extents, dc->State.Brush, PATCOPY, TRUE);
                         RectUnion(&dirty, &dirty, &c.Extents);
                     }
                 }
@@ -1366,6 +1384,8 @@ static ULONG poly_draw(HDC hdc, POINT *pts, const ULONG *counts, ULONG count, in
  */
 ULONG_PTR NTAPI NtGdiPolyPolyDraw(HDC hdc, POINT *user_points, ULONG *user_counts, ULONG count, int function)
 {
+    if (function == MIME_POLY_REGION && count > 0x9C4000)
+        W32SetLastError(ERROR_INVALID_PARAMETER);
     if (count == 0 || count > 0x9C4000 || function < MIME_POLY_POLYGON || function > MIME_POLY_REGION)
         return 0;
     if (function >= MIME_POLY_BEZIER && function <= MIME_POLY_BEZIERTO && count != 1)
@@ -1384,10 +1404,19 @@ ULONG_PTR NTAPI NtGdiPolyPolyDraw(HDC hdc, POINT *user_points, ULONG *user_count
     if ((function == MIME_POLY_BEZIER && (counts[0] < 1 || (counts[0] - 1) % 3)) ||
         (function == MIME_POLY_BEZIERTO && counts[0] % 3) || !total)
         ok = FALSE;
+    /* measured on windows 11: a polygon of a region needs two points. */
+    for (ULONG i = 0; i < count && function == MIME_POLY_REGION; i++) {
+        if (counts[i] < 2) {
+            W32SetLastError(ERROR_INVALID_PARAMETER);
+            ok = FALSE;
+        }
+    }
     POINT *pts = ok ? W32Alloc((SIZE_T)total * sizeof(POINT)) : nullptr;
     ULONG_PTR result = 0;
     if (pts && NT_SUCCESS(MimeCopyFromUser(pts, user_points, (SIZE_T)total * sizeof(POINT)))) {
-        if (function == MIME_POLY_REGION) {
+        /* measured on windows 11: no region for a fill mode that is neither. */
+        if (function == MIME_POLY_REGION && (int)(ULONG_PTR)hdc != WINDING && (int)(ULONG_PTR)hdc != ALTERNATE) {
+        } else if (function == MIME_POLY_REGION) {
             UserEnter();
             GDI_REGION *r = GdiCreateRegion();
             if (r && !RgnFromPolygons(&r->Region, pts, counts, count, (int)(ULONG_PTR)hdc == WINDING ? WINDING : ALTERNATE)) {
@@ -1625,6 +1654,97 @@ COLORREF NTAPI NtGdiSetPixel(HDC hdc, int x, int y, COLORREF color)
     return result;
 }
 
+/*
+ * measured on windows 11: the fill spreads to the four neighbours of a pixel and never across a corner, stays in
+ * the clip, and is drawn with the brush through the drawing mode. FLOODFILLBORDER takes the pixels that are not of
+ * the color, any other kind those of it. a start that is out of the clip or does not qualify is FALSE.
+ */
+BOOL NTAPI NtGdiExtFloodFill(HDC hdc, int x, int y, COLORREF color, UINT kind)
+{
+    UserEnter();
+    DRAW_CONTEXT ctx;
+    BOOL ok = FALSE;
+    RECT dirty = {0, 0, 0, 0};
+    if (begin_draw(hdc, &ctx)) {
+        DC *dc = ctx.Dc;
+        SURFACE *s = dc->Surface;
+        LONG sx = x, sy = y;
+        DcLogicalToSurface(dc, &sx, &sy);
+        RECT box = ctx.Clip.Extents, whole = {0, 0, s->Width, s->Height};
+        BOOLEAN some = !RgnIsEmpty(&ctx.Clip) && RectIntersect(&box, &box, &whole);
+        LONG w = some ? box.right - box.left : 0, h = some ? box.bottom - box.top : 0;
+        ULONG mask = s->Bpp >= 24 ? 0xFFFFFF : 0xFFFFFFFF, want = DcColorPixel(dc, color) & mask;
+        BOOLEAN surface = kind != FLOODFILLBORDER, simple = ctx.Clip.Count == 1;
+        /* 1 for a pixel that qualifies, 2 once it is taken. */
+        PUCHAR state = some ? W32Alloc((SIZE_T)w * (SIZE_T)h) : nullptr;
+        ULONG capacity = 256, depth = 0;
+        POINT *stack = state ? W32Alloc(capacity * sizeof(POINT)) : nullptr;
+        if (stack) {
+            for (LONG py = 0; py < h; py++) {
+                for (LONG px = 0; px < w; px++) {
+                    BOOLEAN same = (SurfaceGetPixel(s, box.left + px, box.top + py) & mask) == want;
+                    state[py * w + px] = same == surface && (simple || RgnPtIn(&ctx.Clip, box.left + px, box.top + py));
+                }
+            }
+            LONG fx = sx - box.left, fy = sy - box.top;
+            /* a kind past FLOODFILLSURFACE fills like it, and takes the start whatever its color. */
+            if (kind > FLOODFILLSURFACE && fx >= 0 && fy >= 0 && fx < w && fy < h &&
+                (simple || RgnPtIn(&ctx.Clip, sx, sy)))
+                state[fy * w + fx] = 1;
+            if (fx >= 0 && fy >= 0 && fx < w && fy < h && state[fy * w + fx] == 1) {
+                ok = TRUE;
+                stack[depth++] = (POINT){fx, fy};
+            }
+            REGION run;
+            RgnInit(&run);
+            BRUSH *brush = dc->State.Brush;
+            while (depth) {
+                POINT at = stack[--depth];
+                PUCHAR row = state + at.y * w;
+                if (row[at.x] != 1)
+                    continue;
+                LONG left = at.x, right = at.x + 1;
+                while (left > 0 && row[left - 1] == 1)
+                    left--;
+                while (right < w && row[right] == 1)
+                    right++;
+                memset(row + left, 2, (SIZE_T)(right - left));
+                RECT r = {box.left + left, box.top + at.y, box.left + right, box.top + at.y + 1};
+                if (brush && brush->Style != BS_NULL && RgnSetRect(&run, &r))
+                    brush_rect(dc, &run, &r, brush, brush_rop(dc), TRUE);
+                dirty = dirty.right > dirty.left ? (RECT){W32Min(dirty.left, r.left), W32Min(dirty.top, r.top),
+                                                          W32Max(dirty.right, r.right), W32Max(dirty.bottom, r.bottom)}
+                                                 : r;
+                for (LONG ny = at.y - 1; ny <= at.y + 1; ny += 2) {
+                    if (ny < 0 || ny >= h)
+                        continue;
+                    PUCHAR next = state + ny * w;
+                    for (LONG px = left; px < right; px++) {
+                        if (next[px] != 1 || (px > left && next[px - 1] == 1))
+                            continue;
+                        if (depth == capacity) {
+                            POINT *grown = W32Alloc((SIZE_T)capacity * 2 * sizeof(POINT));
+                            if (!grown)
+                                break;
+                            memcpy(grown, stack, capacity * sizeof(POINT));
+                            W32Free(stack);
+                            stack = grown;
+                            capacity *= 2;
+                        }
+                        stack[depth++] = (POINT){px, ny};
+                    }
+                }
+            }
+            RgnFree(&run);
+        }
+        W32Free(stack);
+        W32Free(state);
+    }
+    end_draw(&ctx, dirty.right > dirty.left ? &dirty : nullptr);
+    UserLeave();
+    return ok;
+}
+
 COLORREF NTAPI NtGdiGetPixel(HDC hdc, int x, int y)
 {
     UserEnter();
@@ -1694,7 +1814,7 @@ static BOOL fill_region(HDC hdc, HRGN region, HBRUSH hbrush, int frame_w, int fr
         if (invert)
             DrawFillRectRop(ctx.Dc->Surface, &ctx.Clip, &area.Extents, 0, R2_NOT);
         else
-            DrawBrushRect(ctx.Dc, &ctx.Clip, &area.Extents, b, PATCOPY);
+            brush_rect(ctx.Dc, &ctx.Clip, &area.Extents, b, PATCOPY, TRUE);
         dirty = area.Extents;
         RgnFree(&area);
         ok = TRUE;

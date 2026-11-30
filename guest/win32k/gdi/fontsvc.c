@@ -451,6 +451,18 @@ ULONG NTAPI NtGdiGetKerningPairs(HDC hdc, ULONG count, KERNINGPAIR *user_pairs)
     return give;
 }
 
+/*
+ * measured on windows 11: the size, TT_AVAILABLE and TT_ENABLED and the language, as many bytes as asked up to 6,
+ * and nothing for no bytes.
+ */
+BOOL NTAPI NtGdiGetRasterizerCaps(PVOID user_status, ULONG size)
+{
+    USHORT status[3] = {6, 3, 0x0409};
+    if (!size)
+        return FALSE;
+    return NT_SUCCESS(MimeCopyToUser(user_status, status, size < sizeof(status) ? size : sizeof(status)));
+}
+
 /* ------------------------------------------------------------------ outlines */
 
 typedef struct OUTLINE {
