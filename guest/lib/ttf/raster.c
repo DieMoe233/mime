@@ -35,7 +35,12 @@ struct Path {
     /* scan mode. */
     void *segs;
     float flat;
+    /* the contours as they are, for the scan converter of windows. */
+    void *capture;
 };
+
+static void capture_point(Path *p, float x, float y, bool on);
+static void capture_end(Path *p);
 
 static float clampf(float v)
 {
@@ -101,6 +106,8 @@ static void path_point(void *ctx, float fx, float fy, bool on)
     if (x > p->cmax_x) p->cmax_x = x;
     if (y < p->cmin_y) p->cmin_y = y;
     if (y > p->cmax_y) p->cmax_y = y;
+    if (p->capture)
+        capture_point(p, x, y, on);
 
     if (p->count++ == 0) {
         if (on) {
@@ -153,6 +160,8 @@ static void path_point(void *ctx, float fx, float fy, bool on)
 static void path_end(void *ctx)
 {
     Path *p = ctx;
+    if (p->capture)
+        capture_end(p);
     if (p->have_start) {
         if (p->have_first_off) {
             if (p->have_pending) {
@@ -508,6 +517,71 @@ static void seg_line(Path *p, float x0, float y0, float x1, float y1)
     l->v[l->count++] = (Seg){x0, y0, x1, y1};
 }
 
+typedef struct Capture {
+    const MimeAllocator *alloc;
+    int32_t (*v)[2];
+    uint8_t *on;
+    uint32_t *ends;
+    uint32_t count, cap, contours, contour_cap;
+    bool failed;
+} Capture;
+
+/* the points in 26.6 samples with y up, as the scan converter of windows has them. */
+static void capture_point(Path *p, float x, float y, bool on)
+{
+    Capture *c = p->capture;
+    double dx = (double)x * 64.0, dy = -(double)y * 64.0;
+    if (c->failed || !(dx > -1e8 && dx < 1e8) || !(dy > -1e8 && dy < 1e8)) {
+        c->failed = true;
+        return;
+    }
+    if (c->count == c->cap) {
+        uint32_t cap = c->cap ? c->cap * 2 : 256;
+        int32_t (*v)[2] = mime_alloc(c->alloc, (size_t)cap * (sizeof(*v) + 1));
+        if (!v) {
+            c->failed = true;
+            return;
+        }
+        uint8_t *o = (uint8_t *)(v + cap);
+        if (c->count) {
+            __builtin_memcpy(v, c->v, c->count * sizeof(*v));
+            __builtin_memcpy(o, c->on, c->count);
+            mime_free(c->alloc, c->v);
+        }
+        c->v = v;
+        c->on = o;
+        c->cap = cap;
+    }
+    dx += 0.5, dy += 0.5;
+    int32_t ix = (int32_t)dx, iy = (int32_t)dy;
+    c->v[c->count][0] = (double)ix > dx ? ix - 1 : ix;
+    c->v[c->count][1] = (double)iy > dy ? iy - 1 : iy;
+    c->on[c->count++] = on;
+}
+
+static void capture_end(Path *p)
+{
+    Capture *c = p->capture;
+    uint32_t start = c->contours ? c->ends[c->contours - 1] + 1 : 0;
+    if (c->failed || c->count == start)
+        return;
+    if (c->contours == c->contour_cap) {
+        uint32_t cap = c->contour_cap ? c->contour_cap * 2 : 16;
+        uint32_t *e = mime_alloc(c->alloc, cap * sizeof(uint32_t));
+        if (!e) {
+            c->failed = true;
+            return;
+        }
+        if (c->contours) {
+            __builtin_memcpy(e, c->ends, c->contours * sizeof(uint32_t));
+            mime_free(c->alloc, c->ends);
+        }
+        c->ends = e;
+        c->contour_cap = cap;
+    }
+    c->ends[c->contours++] = c->count - 1;
+}
+
 static void cross_sort(Cross *c, int n)
 {
     for (int i = 1; i < n; i++) {
@@ -640,6 +714,64 @@ static int crossings_at(const Seg *segs, size_t n, const Buckets *b, int axis, i
     }
     cross_sort(out, k);
     return k;
+}
+
+/* the crossings of the rows as the scan converter of windows finds them, filed by row. */
+typedef struct RowCrossings {
+    MimeTtfRowCross *v;
+    uint32_t *start, *list;
+} RowCrossings;
+
+static int fill_crossings_at(const Seg *segs, size_t n, const Buckets *b, const RowCrossings *rc, int row, Cross *out)
+{
+    if (!rc->start)
+        return crossings_at(segs, n, b, 0, row, out);
+    int k = 0;
+    for (uint32_t j = rc->start[row]; j < rc->start[row + 1]; j++) {
+        out[k].x = rc->v[rc->list[j]].x;
+        out[k].dir = rc->v[rc->list[j]].dir;
+        k++;
+    }
+    cross_sort(out, k);
+    return k;
+}
+
+static void row_crossings_free(const MimeAllocator *alloc, RowCrossings *rc)
+{
+    if (rc->v)
+        mime_free(alloc, rc->v);
+    if (rc->start)
+        mime_free(alloc, rc->start);
+    if (rc->list)
+        mime_free(alloc, rc->list);
+    __builtin_memset(rc, 0, sizeof(*rc));
+}
+
+/* nothing when windows would give up on the outline, the rows come from the segments then. */
+static size_t row_crossings(const MimeAllocator *alloc, const Capture *c, int rows, RowCrossings *rc)
+{
+    __builtin_memset(rc, 0, sizeof(*rc));
+    size_t count = 0;
+    if (c->failed || !c->contours ||
+        !mime_ttf_win_rows(alloc, &c->v[0][0], c->on, c->ends, c->contours, rows, &rc->v, &count))
+        return 0;
+    rc->start = mime_alloc(alloc, ((size_t)rows + 1) * sizeof(uint32_t));
+    rc->list = mime_alloc(alloc, (count + 1) * sizeof(uint32_t));
+    if (!rc->start || !rc->list) {
+        row_crossings_free(alloc, rc);
+        return 0;
+    }
+    __builtin_memset(rc->start, 0, ((size_t)rows + 1) * sizeof(uint32_t));
+    for (size_t i = 0; i < count; i++)
+        rc->start[rc->v[i].row + 1]++;
+    for (int r = 0; r < rows; r++)
+        rc->start[r + 1] += rc->start[r];
+    for (size_t i = 0; i < count; i++)
+        rc->list[rc->start[rc->v[i].row]++] = (uint32_t)i;
+    for (int r = rows; r > 0; r--)
+        rc->start[r] = rc->start[r - 1];
+    rc->start[0] = 0;
+    return count;
 }
 
 /* tolerance for a centre exactly on an edge. */
@@ -841,17 +973,26 @@ static bool scan_core(const MimeTtfFont *font, const MimeAllocator *alloc, uint1
         return true;
 
     SegList list = {alloc, nullptr, 0, 0, false};
+    Capture capture = {alloc};
     Path p;
     path_init(&p, params, params->shift_x - (float)bx0, params->shift_y - (float)by0);
     p.line = seg_line;
     p.segs = &list;
+    p.capture = &capture;
     p.flat = SCAN_FLATNESS;
     MimeTtfSink sink = {path_point, path_end, &p};
     bool ok = walk(font, params, glyph, &sink) && !list.failed;
-    Cross *cross = ok ? mime_alloc(alloc, (list.count + 1) * sizeof(Cross) * 2) : nullptr;
+    RowCrossings rs = {};
+    size_t row_count = ok ? row_crossings(alloc, &capture, height, &rs) : 0;
+    if (capture.v)
+        mime_free(alloc, capture.v);
+    if (capture.ends)
+        mime_free(alloc, capture.ends);
+    Cross *cross = ok ? mime_alloc(alloc, (list.count + row_count + 1) * sizeof(Cross) * 2) : nullptr;
     if (!cross) {
         if (list.v)
             mime_free(alloc, list.v);
+        row_crossings_free(alloc, &rs);
         return false;
     }
     const Seg *segs = list.v;
@@ -866,7 +1007,7 @@ static bool scan_core(const MimeTtfFont *font, const MimeAllocator *alloc, uint1
     /* rule 1 and 2: samples whose centre is inside or on the outline are on. */
     bool any_run = false;
     for (int y = 0; y < height; y++) {
-        int k = crossings_at(segs, n, &buckets[0], 0, y, cross);
+        int k = fill_crossings_at(segs, n, &buckets[0], &rs, y, cross);
         int wind = 0;
         double start = 0;
         for (int i = 0; i < k; i++) {
@@ -909,6 +1050,7 @@ static bool scan_core(const MimeTtfFont *font, const MimeAllocator *alloc, uint1
     buckets_free(alloc, &buckets[1]);
     mime_free(alloc, cross);
     mime_free(alloc, list.v);
+    row_crossings_free(alloc, &rs);
     return true;
 }
 

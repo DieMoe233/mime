@@ -61,4 +61,17 @@ void mime_ttf_embolden(int32_t *xy, const uint16_t *ends, uint32_t contours, int
 bool mime_ttf_walk_bold(const MimeTtfFont *font, const MimeAllocator *alloc, uint16_t glyph, float scale_x,
                         float scale_y, float unit_x, float unit_y, int bold_x, int bold_y, const MimeTtfSink *sink);
 
+/* a crossing of a row, in samples: x is where the run starts or ends, dir -1 for an edge going up and 1 down. */
+typedef struct MimeTtfRowCross {
+    int row, dir;
+    double x;
+} MimeTtfRowCross;
+
+/*
+ * the crossings of the rows as the scan converter of windows finds them, for points in 26.6 samples with y up and the
+ * rows y down from 0 to rows. false when windows would give up on the outline. the list goes through the allocator.
+ */
+bool mime_ttf_win_rows(const MimeAllocator *alloc, const int32_t *xy, const uint8_t *on, const uint32_t *ends,
+                       uint32_t contours, int rows, MimeTtfRowCross **out, size_t *count);
+
 #endif
