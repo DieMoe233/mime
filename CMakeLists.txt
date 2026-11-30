@@ -849,7 +849,8 @@ foreach(arch IN LISTS MIME_USER_ARCHS)
     set(libs_windows.graphics ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/combase.lib ${MIME_LIB_${arch}}/shcore.lib
         ${MIME_LIB_${arch}}/advapi32.lib)
     set(libs_comdlg32 ${MIME_LIB_${arch}}/comctl32.lib ${MIME_LIB_${arch}}/shell32.lib
-        ${MIME_LIB_${arch}}/shlwapi.lib ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/advapi32.lib)
+        ${MIME_LIB_${arch}}/shlwapi.lib ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/advapi32.lib
+        ${MIME_LIB_${arch}}/uxtheme.lib)
     set(libs_windows_storage ${MIME_LIB_${arch}}/ole32.lib ${MIME_LIB_${arch}}/shell32.lib
         ${MIME_LIB_${arch}}/shlwapi.lib ${MIME_LIB_${arch}}/propsys.lib)
     set(libs_mfplat ${MIME_LIB_${arch}}/ole32.lib)
@@ -1341,7 +1342,7 @@ set(proxy_imports ntdll kernel32 user32 gdi32 win32u ole32 oleaut32 rpcrt4)
 set(shell32_imports ntdll kernel32 user32 gdi32 win32u ole32 oleaut32 shlwapi kernelbase)
 set(explorerframe_imports ntdll kernel32 user32 gdi32 win32u ole32 oleaut32 shell32 comctl32)
 set(ieframe_imports ntdll kernel32 user32 gdi32 win32u ole32 oleaut32 advapi32)
-set(dialog_imports ntdll kernel32 user32 gdi32 win32u comctl32 shell32 shlwapi ole32 advapi32)
+set(dialog_imports ntdll kernel32 user32 gdi32 win32u comctl32 shell32 shlwapi ole32 advapi32 uxtheme)
 set(storage_imports ntdll kernel32 user32 gdi32 win32u ole32 shell32 shlwapi propsys)
 set(comctl ntdll kernel32 user32 gdi32 win32u uxtheme)
 set(mfplat_imports ntdll kernel32 ole32)
