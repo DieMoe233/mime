@@ -22,9 +22,6 @@ typedef struct BudgetDevice {
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static BudgetDevice g_devices[MAX_DEVICES];
-/* bytes of video memory given system memory since the last warning, and in all. */
-static VkDeviceSize g_spilled_recent, g_spilled;
-static uint64_t g_spill_warned;
 static PFN_vkGetPhysicalDeviceMemoryProperties2 g_properties2;
 static PFN_vkEnumerateDeviceExtensionProperties g_extensions;
 /* bytes being allocated on each heap, which the driver does not count yet. */
@@ -292,23 +289,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL allocate_memory(VkDevice device, const VkM
             return VK_ERROR_OUT_OF_DEVICE_MEMORY;
         VkMemoryAllocateInfo moved = *info;
         moved.memoryTypeIndex = (uint32_t)spill;
-        VkResult r = allocate(device, &moved, a, memory);
-        pthread_mutex_lock(&g_lock);
-        if (r != VK_SUCCESS) {
+        if (allocate(device, &moved, a, memory) != VK_SUCCESS) {
+            pthread_mutex_lock(&g_lock);
             warn_refused(d, (uint32_t)heap, info->allocationSize);
             pthread_mutex_unlock(&g_lock);
             return VK_ERROR_OUT_OF_DEVICE_MEMORY;
         }
-        g_spilled += info->allocationSize;
-        g_spilled_recent += info->allocationSize;
-        uint64_t now = mime_now_ns();
-        if (now - g_spill_warned > WARN_INTERVAL_NS) {
-            g_spill_warned = now;
-            mime_info("vulkan: %llu MiB of video memory went to system memory, %llu MiB since the gpu was full",
-                      (unsigned long long)(g_spilled_recent >> 20), (unsigned long long)(g_spilled >> 20));
-            g_spilled_recent = 0;
-        }
-        pthread_mutex_unlock(&g_lock);
         return VK_SUCCESS;
     }
     /* system memory the driver allocates for the guest is host RAM the guest's own grants do not cover. */

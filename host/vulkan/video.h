@@ -79,7 +79,6 @@ typedef struct MvkVideo {
     uint64_t value;
     VideoJob jobs[VIDEO_RING];
     uint32_t next_job;
-    uint64_t decoded;
     bool unified; /* the GPU keeps images in the general layout through decoding. */
     bool independent; /* images and buffers are made for any profile, not for the ones of a list. */
     uint32_t codecs; /* the codecs whose extensions are enabled, as bits of MVK_VIDEO_CODEC_ numbers. */

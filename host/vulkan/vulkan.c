@@ -1416,11 +1416,8 @@ static void learned_note(const char *uuids, const Request *instance, const Reque
     pthread_mutex_unlock(&g_learned_lock);
 }
 
-static uint32_t g_shells_destroyed;
-
 static void shell_destroy(MvkConnection *s)
 {
-    __atomic_fetch_add(&g_shells_destroyed, 1, __ATOMIC_RELAXED);
     s->fn.vkDeviceWaitIdle(s->device);
     mvk_video_close(s);
     mime_gpu_teardown_enter();
@@ -1454,7 +1451,6 @@ static pthread_cond_t g_spare_made = PTHREAD_COND_INITIALIZER;
 
 static void pool_release(void)
 {
-    uint32_t before = __atomic_load_n(&g_shells_destroyed, __ATOMIC_RELAXED);
     HostInstance *held[SPARES_MAX];
     pthread_mutex_lock(&g_instance_lock);
     for (unsigned i = 0; i < SPARES_MAX; i++) {
@@ -1465,9 +1461,6 @@ static void pool_release(void)
     for (unsigned i = 0; i < SPARES_MAX; i++)
         if (held[i])
             instance_release(held[i]);
-    uint32_t left = __atomic_load_n(&g_shells_destroyed, __ATOMIC_RELAXED) - before;
-    if (left)
-        mime_info("vulkan: %u devices made ahead were not taken and are destroyed with the machine", left);
 }
 
 /* finds a spare matching the request and instance, with the lock held. */
@@ -1642,9 +1635,7 @@ static void spare_make_on(const Learned *want, uint8_t *arena)
     VkDeviceCreateInfo dinfo;
     mvk_get_VkDeviceCreateInfo(&d, &dinfo);
     uint32_t queues = mvk_get_u32(&d);
-    uint64_t began = mime_now_ns();
     r = d.error ? VK_ERROR_INITIALIZATION_FAILED : device_create(s, &d, physical, 0, dinfo, queues);
-    uint64_t took = (mime_now_ns() - began) / 1000000;
     if (r == VK_SUCCESS && s->queue_count == queues) {
         pthread_mutex_lock(&g_instance_lock);
         for (unsigned i = 0; i < SPARES_MAX && s; i++) {
@@ -1656,7 +1647,6 @@ static void spare_make_on(const Learned *want, uint8_t *arena)
         }
         pthread_mutex_unlock(&g_instance_lock);
     }
-    mime_info("vulkan: a device is made ahead, %llu ms, %s", (unsigned long long)took, s ? "not kept" : "kept");
     if (s) {
         if (s->device)
             shell_destroy(s);
@@ -1782,7 +1772,6 @@ static void create_device(MvkCall *call)
         Request key = {};
         HostInstance *hi = c->host_instance;
         bool known = device_request(&key, d, queues);
-        uint64_t began = mime_now_ns();
         MvkConnection *spare = known && hi ? spare_take(hi, &key, physical, queues) : nullptr;
         if (spare) {
             device_adopt(c, d, id, spare, queues);
@@ -1790,8 +1779,6 @@ static void create_device(MvkCall *call)
         } else {
             result = device_create(c, d, physical, id, info, queues);
         }
-        mime_info("vulkan: connection %u has its device after %llu us, %s", c->index,
-                  (unsigned long long)((mime_now_ns() - began) / 1000), spare ? "made ahead" : "made now");
         if (result == VK_SUCCESS && known)
             device_learn(c, physical, &key);
         request_free(&key);
@@ -2561,11 +2548,6 @@ typedef struct MvkJob {
     uint8_t *memory; /* copied call followed by its decoding arena. */
 } MvkJob;
 
-/* worker driver time since the last dump: shaders, graphics pipelines and compute pipelines. */
-static struct {
-    uint64_t creations, ns;
-} g_job_stats[3];
-
 static pthread_mutex_t g_pool_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_pool_work = PTHREAD_COND_INITIALIZER;
 static MvkJob *g_pool_first, *g_pool_last;
@@ -2576,7 +2558,6 @@ static void run_job(MvkJob *job)
 {
     {
         const MvkDispatch *fn = &job->conn->fn;
-        uint64_t began = mime_now_ns();
         if (job->op == MVK_OP_vkCreateShadersEXT)
             job->result = fn->vkCreateShadersEXT(job->device, job->count, job->infos, nullptr, (VkShaderEXT *)job->pipelines);
         else if (job->op == MVK_OP_vkCreateGraphicsPipelines)
@@ -2586,10 +2567,6 @@ static void run_job(MvkJob *job)
             job->result = fn->vkCreateComputePipelines(job->device, job->cache, job->count, job->infos, nullptr,
                                                        job->pipelines);
         MvkConnection *c = job->conn;
-        uint64_t took = mime_now_ns() - began;
-        int kind = job->op == MVK_OP_vkCreateShadersEXT ? 0 : job->op == MVK_OP_vkCreateGraphicsPipelines ? 1 : 2;
-        __atomic_fetch_add(&g_job_stats[kind].creations, job->count, __ATOMIC_RELAXED);
-        __atomic_fetch_add(&g_job_stats[kind].ns, took, __ATOMIC_RELAXED);
         pthread_mutex_lock(&c->job_lock);
         __atomic_store_n(&job->done, 1, __ATOMIC_RELEASE);
         __atomic_add_fetch(&c->jobs_finished, 1, __ATOMIC_RELEASE);
@@ -3137,15 +3114,10 @@ static void run_hand(MvkCall *call)
     }
 }
 
-static struct {
-    uint64_t calls, ns, replies;
-} g_op_stats[MVK_OP_GENERATED_COUNT + 256];
-
 static void run_call(MvkCall *call)
 {
     uint32_t op = call->header.op;
     MvkConnection *c = call->conn;
-    uint64_t began = mime_now_ns();
     mvk_video_enter(c);
     if (c->jobs) {
         uint32_t finished = __atomic_load_n(&c->jobs_finished, __ATOMIC_ACQUIRE);
@@ -3169,52 +3141,6 @@ static void run_call(MvkCall *call)
         mime_warn("vulkan: unknown call %#x", op);
     if (call->in.error)
         mime_warn("vulkan: malformed call %#x", op);
-    uint64_t took = mime_now_ns() - began;
-    /* per-call host time for the machine dump; replies also cost a guest round trip. */
-    uint32_t slot = op >= MVK_OP_HAND ? MVK_OP_GENERATED_COUNT + (op - MVK_OP_HAND) : op;
-    if (slot < sizeof(g_op_stats) / sizeof(g_op_stats[0])) {
-        __atomic_fetch_add(&g_op_stats[slot].calls, 1, __ATOMIC_RELAXED);
-        __atomic_fetch_add(&g_op_stats[slot].ns, took, __ATOMIC_RELAXED);
-        if (call->header.reply != MVK_NO_REPLY)
-            __atomic_fetch_add(&g_op_stats[slot].replies, 1, __ATOMIC_RELAXED);
-    }
-}
-
-/* dumps call counts and durations, then resets them. */
-void mime_vk_dump_stats(void)
-{
-    static const char *const job_names[3] = {"shader objects", "graphics pipelines", "compute pipelines"};
-    for (int i = 0; i < 3; i++) {
-        if (g_job_stats[i].creations)
-            mime_info("vulkan: %llu %s made aside, %llu ms in the driver", (unsigned long long)g_job_stats[i].creations,
-                      job_names[i], (unsigned long long)(g_job_stats[i].ns / 1000000));
-        g_job_stats[i].creations = g_job_stats[i].ns = 0;
-    }
-    uint64_t total_calls = 0, total_ns = 0, total_replies = 0;
-    for (size_t i = 0; i < sizeof(g_op_stats) / sizeof(g_op_stats[0]); i++) {
-        total_calls += g_op_stats[i].calls;
-        total_ns += g_op_stats[i].ns;
-        total_replies += g_op_stats[i].replies;
-    }
-    if (!total_calls)
-        return;
-    mime_info("vulkan: %llu calls, %llu of them waited for by the guest, %llu ms in the host", (unsigned long long)total_calls,
-              (unsigned long long)total_replies, (unsigned long long)(total_ns / 1000000));
-    for (int round = 0; round < 40; round++) {
-        size_t best = 0;
-        uint64_t most = 0;
-        for (size_t i = 0; i < sizeof(g_op_stats) / sizeof(g_op_stats[0]); i++)
-            if (g_op_stats[i].ns > most)
-                most = g_op_stats[i].ns, best = i;
-        if (!most)
-            break;
-        const char *name = best < MVK_OP_GENERATED_COUNT ? mvk_generated_names[best] : "hand-written";
-        mime_info("vulkan: %s (%zu): %llu calls, %llu with a reply, %llu ms", name ? name : "?", best,
-                  (unsigned long long)g_op_stats[best].calls, (unsigned long long)g_op_stats[best].replies,
-                  (unsigned long long)(g_op_stats[best].ns / 1000000));
-        g_op_stats[best].ns = 0;
-    }
-    memset(g_op_stats, 0, sizeof(g_op_stats));
 }
 
 static void run_stream(MvkCall *outer, VkCommandBuffer buffer, const uint8_t *stream, size_t size)
@@ -3377,9 +3303,6 @@ void mvk_internal_device(MvkConnection *c, VkPhysicalDevice physical, VkDevice d
     c->queue_count = 1;
 }
 
-/* when the warm up of the driver began and ended, in the host's nanoseconds. */
-static uint64_t g_warm_began, g_warm_done;
-
 uint64_t mime_vk_open(MimeVm *vm, uint64_t pa, uint64_t size, uint64_t *index)
 {
     if (size != MVK_CONNECTION_SIZE)
@@ -3410,8 +3333,6 @@ uint64_t mime_vk_open(MimeVm *vm, uint64_t pa, uint64_t size, uint64_t *index)
         free(c);
         return MIME_HC_STATUS_NO_MEMORY;
     }
-    mime_info("vulkan: a connection opens %llu ms after the warm up began, which is %s",
-              (unsigned long long)((mime_now_ns() - __atomic_load_n(&g_warm_began, __ATOMIC_ACQUIRE)) / 1000000), __atomic_load_n(&g_warm_done, __ATOMIC_ACQUIRE) ? "done" : "not done");
     pthread_mutex_lock(&g_lock);
     uint32_t i = 1;
     while (i < MAX_CONNECTIONS && g_connections[i])
@@ -3690,8 +3611,6 @@ void mime_vk_close_all(void)
  */
 static void *warm_run(void)
 {
-    uint64_t began = mime_now_ns();
-    __atomic_store_n(&g_warm_began, began, __ATOMIC_RELEASE);
     MvkConnection warm = {};
     if (!mvk_internal_instance(&warm, VK_API_VERSION_1_1))
         return nullptr;
@@ -3703,9 +3622,6 @@ static void *warm_run(void)
     MimeBootGpu gpus[MIME_BOOT_GPUS];
     gpu_list_save(mime_daemon_paths(), gpus, gpu_list(warm.gipa, warm.instance, gpus, MIME_BOOT_GPUS));
     /* retain the instance to keep the driver loaded. */
-    uint64_t done = mime_now_ns();
-    __atomic_store_n(&g_warm_done, done, __ATOMIC_RELEASE);
-    mime_info("vulkan: the driver is warm after %llu ms", (unsigned long long)((done - began) / 1000000));
     /* prepare the last run's device after driver loading and replenish it after use. */
     learned_load();
     maker_request(0, false);

@@ -24,7 +24,5 @@ void mime_vk_layer(const MimeWinLayer *layer);
 uint32_t mime_vk_gpus(const MimePaths *paths, MimeBootGpu *gpus, uint32_t max);
 /* loads the Vulkan driver in the background to reduce first-connection latency. */
 void mime_vk_warm_up(void);
-/* logs host time spent on guest calls since the previous report. */
-void mime_vk_dump_stats(void);
 
 #endif

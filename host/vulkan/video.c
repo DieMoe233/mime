@@ -360,8 +360,6 @@ void mvk_video_close(MvkConnection *c)
     if (!v)
         return;
     c->fn.vkDeviceWaitIdle(c->device);
-    if (v->decoded)
-        mime_info("video: %llu pictures decoded by the gpu", (unsigned long long)v->decoded);
     while (v->sessions) {
         VideoSession *s = v->sessions;
         v->sessions = s->next;
@@ -1024,7 +1022,6 @@ void mvk_video_decode(MvkCall *call)
     pthread_mutex_unlock(&c->queue_lock);
     mvk_check(call, result, "video decode submit");
     job->done = value;
-    v->decoded++;
     /* retain the picture when the codec marks it as a reference. */
     f->current->active = f->is_reference;
     free(f);
