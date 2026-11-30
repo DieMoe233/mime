@@ -233,6 +233,8 @@ void mime_memory_publish(MimeVm *vm);
 uint64_t mime_memory_room(void);
 /* the same for memory the kernel may swap out, which takes half of the free swap as guest RAM does. */
 uint64_t mime_memory_pageable_room(void);
+/* the memory of a host of total bytes no grant takes, left for the desktop. */
+uint64_t mime_memory_floor(uint64_t total);
 void mime_vm_queue_ctrl(MimeVm *vm, const void *msg, uint32_t size);
 void mime_vm_queue_input(MimeVm *vm, const MimeInputEvent *ev);
 

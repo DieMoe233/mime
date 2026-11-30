@@ -69,6 +69,8 @@ static pthread_mutex_t g_grant_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_meminfo = -1;
 static uint64_t g_floor;
 
+uint64_t mime_memory_floor(uint64_t total) { return MIME_MAX(640ull << 20, total / 100 * 6); }
+
 /*
  * MemAvailable in bytes, and SwapFree when swap is asked for. the kernel works them out on each read, so they count
  * what the GPU driver and every other program took.
@@ -90,7 +92,7 @@ static uint64_t available_bytes(uint64_t *swap)
     if (!a || sscanf(a, "MemAvailable: %llu kB", &avail) != 1)
         return 0;
     if (!g_floor)
-        g_floor = MIME_MAX(640ull << 20, (uint64_t)total * 1024 / 100 * 6);
+        g_floor = mime_memory_floor((uint64_t)total * 1024);
     if (swap) {
         unsigned long long free = 0;
         const char *f = strstr(text, "SwapFree:");

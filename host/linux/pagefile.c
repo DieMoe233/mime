@@ -1,5 +1,6 @@
 #include "../pagefile.h"
 #include "../invoker.h"
+#include "../vmm/vmm.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -14,12 +15,16 @@
 #include <sys/statvfs.h>
 #include <sys/swap.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
-#define PAGEFILE_NAME "pagefile.sys"
-#define MIN_SIZE (1ull << 30)
+/* linux swaps on a file at the size it had, so the page file grows by more files beside the first. */
+#define MAX_FILES 8
+#define MIN_SIZE (256ull << 20)
 #define DISK_LEFT_MIN (4ull << 30)
 #define RESTART_GRACE_S 5
+#define POLL_NS 250000000ull
+#define RETRY_NS 10000000000ull
 
 /* the header mkswap writes, version 1, in the first page. */
 typedef struct SwapHeader {
@@ -29,28 +34,67 @@ typedef struct SwapHeader {
     char label[16];
 } SwapHeader;
 
-static uint64_t host_memory(void)
+typedef struct Meminfo {
+    uint64_t total, avail, swap_total, swap_free;
+} Meminfo;
+
+typedef struct PageFiles {
+    int dir;
+    unsigned count;
+    int fd[MAX_FILES];
+    char name[MAX_FILES][24];
+    uint64_t size, limit, retry_ns;
+} PageFiles;
+
+static bool read_meminfo(Meminfo *m)
 {
     FILE *f = fopen("/proc/meminfo", "r");
-    unsigned long long kb = 0;
-    if (f) {
-        if (fscanf(f, "MemTotal: %llu kB", &kb) != 1)
-            kb = 0;
-        fclose(f);
+    if (!f)
+        return false;
+    char line[128];
+    unsigned long long v;
+    *m = (Meminfo){};
+    while (fgets(line, sizeof(line), f)) {
+        if (sscanf(line, "MemTotal: %llu kB", &v) == 1)
+            m->total = (uint64_t)v << 10;
+        else if (sscanf(line, "MemAvailable: %llu kB", &v) == 1)
+            m->avail = (uint64_t)v << 10;
+        else if (sscanf(line, "SwapTotal: %llu kB", &v) == 1)
+            m->swap_total = (uint64_t)v << 10;
+        else if (sscanf(line, "SwapFree: %llu kB", &v) == 1)
+            m->swap_free = (uint64_t)v << 10;
     }
-    return (uint64_t)kb << 10;
+    fclose(f);
+    return m->total != 0;
 }
 
-/* the size windows would pick for a page file it manages, the memory of the machine, if the disk keeps room. */
-static uint64_t wanted_size(int dir)
+static void file_name(unsigned index, char *out, size_t size)
+{
+    if (index)
+        snprintf(out, size, "pagefile%u.sys", index);
+    else
+        snprintf(out, size, "pagefile.sys");
+}
+
+/* windows starts a page file it manages at an eighth of the memory, at most 32 GiB. */
+static uint64_t initial_size(uint64_t ram) { return MIME_MIN(ram / 8, 32ull << 30); }
+
+/* and grows it up to 3 times the memory or 4 GiB, no more than an eighth of its volume. */
+static uint64_t maximum_size(int dir, uint64_t ram)
+{
+    struct statvfs fs;
+    if (fstatvfs(dir, &fs) != 0)
+        return 0;
+    return MIME_MIN(MIME_MAX(3 * ram, 4ull << 30), (uint64_t)fs.f_blocks * fs.f_frsize / 8);
+}
+
+static uint64_t disk_room(int dir)
 {
     struct statvfs fs;
     if (fstatvfs(dir, &fs) != 0)
         return 0;
     uint64_t free = (uint64_t)fs.f_bavail * fs.f_frsize;
-    uint64_t left = MIME_MAX(DISK_LEFT_MIN, (uint64_t)fs.f_blocks * fs.f_frsize / 10);
-    uint64_t size = MIME_MIN(host_memory(), free > left ? free - left : 0);
-    return MIME_ALIGN_DOWN(size, 1ull << 20);
+    return free > DISK_LEFT_MIN ? free - DISK_LEFT_MIN : 0;
 }
 
 /* the machine's files belong to the user, so a first start makes them as the user. */
@@ -75,22 +119,31 @@ static bool ours(int fd)
            !(st.st_mode & (S_IRWXG | S_IRWXO));
 }
 
-static bool still_named(int dir, int fd)
+static bool still_named(int dir, const char *name, int fd)
 {
     struct stat a, b;
-    return fstat(fd, &a) == 0 && fstatat(dir, PAGEFILE_NAME, &b, AT_SYMLINK_NOFOLLOW) == 0 && a.st_dev == b.st_dev &&
+    return fstat(fd, &a) == 0 && fstatat(dir, name, &b, AT_SYMLINK_NOFOLLOW) == 0 && a.st_dev == b.st_dev &&
            a.st_ino == b.st_ino;
 }
 
-static void remove_file(int dir, int fd)
+static void remove_file(int dir, const char *name, int fd)
 {
-    if (still_named(dir, fd))
-        unlinkat(dir, PAGEFILE_NAME, 0);
+    if (still_named(dir, name, fd))
+        unlinkat(dir, name, 0);
 }
 
-static int create_file(int dir, uint64_t size)
+/* a page file still holding pages the host cannot take back stays, and a later start takes it away. */
+static void drop_file(int dir, const char *name, int fd)
 {
-    int fd = openat(dir, PAGEFILE_NAME, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    char path[64];
+    fd_path(fd, path, sizeof(path));
+    if (swapoff(path) == 0 || errno == EINVAL)
+        remove_file(dir, name, fd);
+}
+
+static int create_file(int dir, const char *name, uint64_t size)
+{
+    int fd = openat(dir, name, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0)
         return -1;
     /* btrfs swaps only to a file it does not copy on write, which must be set while the file is empty. */
@@ -109,15 +162,79 @@ static int create_file(int dir, uint64_t size)
         memcpy(first + page - 10, "SWAPSPACE2", 10);
         made = pwrite(fd, first, (size_t)page, 0) == page && fsync(fd) == 0;
     }
+    if (made) {
+        char path[64];
+        fd_path(fd, path, sizeof(path));
+        made = swapon(path, 0) == 0;
+    }
     free(first);
     if (!made) {
         int err = errno;
-        remove_file(dir, fd);
+        remove_file(dir, name, fd);
         close(fd);
         errno = err;
         return -1;
     }
     return fd;
+}
+
+/* one more file of up to size bytes, swapped on. ENOSPC when the disk keeps no room for it. */
+static bool add_file(PageFiles *p, uint64_t size)
+{
+    size = MIME_ALIGN_DOWN(MIME_MIN(size, disk_room(p->dir)), 1ull << 20);
+    if (size < MIN_SIZE || p->count == MAX_FILES) {
+        errno = ENOSPC;
+        return false;
+    }
+    for (unsigned i = 0; i < MAX_FILES; i++) {
+        char name[sizeof(p->name[0])];
+        file_name(i, name, sizeof(name));
+        int fd = create_file(p->dir, name, size);
+        if (fd < 0 && errno == EEXIST)
+            continue;
+        if (fd < 0)
+            return false;
+        p->fd[p->count] = fd;
+        memcpy(p->name[p->count++], name, sizeof(name));
+        p->size += size;
+        return true;
+    }
+    errno = ENOSPC;
+    return false;
+}
+
+/* the files a process killed before it took them away left behind. */
+static void drop_stale(int dir)
+{
+    for (unsigned i = 0; i < MAX_FILES; i++) {
+        char name[24];
+        file_name(i, name, sizeof(name));
+        int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        if (fd < 0)
+            continue;
+        if (ours(fd))
+            drop_file(dir, name, fd);
+        close(fd);
+    }
+}
+
+/*
+ * windows grows its page file once the commit charge passes 90% of the commit limit. the machine's commit limit is
+ * what its grants count: the host's memory past the desktop's floor and half of the swap.
+ */
+static void grow(PageFiles *p)
+{
+    Meminfo m;
+    uint64_t now = mime_now_ns();
+    if (now < p->retry_ns || p->size >= p->limit || !read_meminfo(&m))
+        return;
+    uint64_t floor = mime_memory_floor(m.total);
+    uint64_t limit = m.total + m.swap_total / 2, room = m.avail + m.swap_free / 2;
+    if (limit <= floor || room >= floor + (limit - floor) / 10)
+        return;
+    uint64_t step = MIME_MAX(p->size, initial_size(m.total));
+    if (!add_file(p, MIME_MIN(step, p->limit - p->size)))
+        p->retry_ns = now + RETRY_NS;
 }
 
 /* a machine runs while its lock is held. the lock file is not made here, root would own it. */
@@ -131,65 +248,8 @@ static bool machine_running(const MimePaths *paths)
     return running;
 }
 
-/*
- * the file locked, swapped on. a lock held by another means the process of an earlier start owns the file: while its
- * machine runs that is the file to use, after it the file is on its way out, and a new one is made once it is gone.
- */
-static int take_file(const MimePaths *paths, int dir, bool *owned)
-{
-    *owned = false;
-    for (int attempt = 0; attempt < 4; attempt++) {
-        int fd = openat(dir, PAGEFILE_NAME, O_RDWR | O_NOFOLLOW | O_CLOEXEC);
-        if (fd < 0 && errno == ENOENT) {
-            uint64_t size = wanted_size(dir);
-            if (size < MIN_SIZE) {
-                mime_warn("the disk has no room for a page file, video memory past the host's memory fails");
-                return -1;
-            }
-            fd = create_file(dir, size);
-            if (fd < 0 && errno == EEXIST)
-                continue;
-            if (fd < 0) {
-                mime_warn("cannot make the page file in %s: %s", paths->data, strerror(errno));
-                return -1;
-            }
-        } else if (fd < 0 || !ours(fd)) {
-            mime_warn("%s/%s is not a page file mime made, the machine starts without one", paths->data, PAGEFILE_NAME);
-            if (fd >= 0)
-                close(fd);
-            return -1;
-        }
-        if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
-            if (machine_running(paths))
-                return fd;
-            flock(fd, LOCK_EX);
-            if (!still_named(dir, fd)) {
-                close(fd);
-                continue;
-            }
-        }
-        char path[64];
-        fd_path(fd, path, sizeof(path));
-        if (swapon(path, 0) != 0 && errno != EBUSY) {
-            /* a file of another size or a header another tool wrote is made again. */
-            if (errno == EINVAL && attempt == 0) {
-                remove_file(dir, fd);
-                close(fd);
-                continue;
-            }
-            mime_warn("cannot swap on the page file %s/%s: %s", paths->data, PAGEFILE_NAME, strerror(errno));
-            remove_file(dir, fd);
-            close(fd);
-            return -1;
-        }
-        *owned = true;
-        return fd;
-    }
-    return -1;
-}
-
-/* the process left behind: once told the machine runs, it waits for the machine's lock, then takes the file away. */
-[[noreturn]] static void keeper(const MimePaths *paths, int dir, int fd, int control)
+/* the process left behind: once told the machine runs, it grows the page file while it does, then takes it away. */
+[[noreturn]] static void keeper(const MimePaths *paths, PageFiles *p, int control)
 {
     setsid();
     /* whoever reads the output of mime up waits for it to close. */
@@ -197,21 +257,16 @@ static int take_file(const MimePaths *paths, int dir, bool *owned)
     for (int i = 0; null >= 0 && i < 3; i++)
         dup2(null, i);
     char started = 0;
-    /* mime up restarts a machine of another build, so a machine back within a moment keeps the file. */
+    /* mime up restarts a machine of another build, so a machine back within a moment keeps the files. */
     for (bool wait = read(control, &started, 1) == 1 && started; wait; wait = machine_running(paths)) {
-        int lock = open(paths->lockfile, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        if (lock < 0)
-            break;
-        while (flock(lock, LOCK_SH) != 0 && errno == EINTR)
-            ;
-        close(lock);
+        while (machine_running(paths)) {
+            grow(p);
+            nanosleep(&(struct timespec){.tv_nsec = POLL_NS}, nullptr);
+        }
         sleep(RESTART_GRACE_S);
     }
-    char path[64];
-    fd_path(fd, path, sizeof(path));
-    /* a page file still holding pages the host cannot take back stays for the next start. */
-    if (swapoff(path) == 0 || errno == EINVAL)
-        remove_file(dir, fd);
+    for (unsigned i = 0; i < p->count; i++)
+        drop_file(p->dir, p->name[i], p->fd[i]);
     _exit(0);
 }
 
@@ -222,25 +277,52 @@ int mime_pagefile_prepare(const MimePaths *paths)
     int dir = open(paths->data, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (dir < 0)
         return -1;
-    bool owned = false;
-    int fd = take_file(paths, dir, &owned);
-    int control[2] = {-1, -1};
-    if (fd < 0 || !owned || pipe2(control, O_CLOEXEC) != 0) {
-        if (fd >= 0)
-            close(fd);
+    /*
+     * the process that keeps the files holds the directory's lock. while its machine runs it goes on with the next
+     * one, after it the files are on their way out.
+     */
+    if (flock(dir, LOCK_EX | LOCK_NB) != 0) {
+        if (machine_running(paths)) {
+            close(dir);
+            return -1;
+        }
+        while (flock(dir, LOCK_EX) != 0 && errno == EINTR)
+            ;
+    }
+    drop_stale(dir);
+    Meminfo m;
+    if (!read_meminfo(&m)) {
         close(dir);
         return -1;
     }
-    pid_t pid = fork();
+    PageFiles p = {.dir = dir, .limit = maximum_size(dir, m.total)};
+    /* the host's own swap counts as a page file already there. */
+    uint64_t want = initial_size(m.total);
+    want = want > m.swap_total ? want - m.swap_total : 0;
+    if (want >= MIN_SIZE && !add_file(&p, MIME_MIN(want, p.limit))) {
+        if (errno == ENOSPC)
+            mime_warn("the disk of %s has no room for a page file, the machine's memory stops at the host's",
+                      paths->data);
+        else
+            mime_warn("cannot make a page file in %s: %s", paths->data, strerror(errno));
+    }
+    int control[2] = {-1, -1};
+    pid_t pid = pipe2(control, O_CLOEXEC) == 0 ? fork() : -1;
     if (pid == 0) {
         close(control[1]);
-        keeper(paths, dir, fd, control[0]);
+        keeper(paths, &p, control[0]);
     }
-    close(control[0]);
-    close(fd);
+    if (pid < 0)
+        for (unsigned i = 0; i < p.count; i++)
+            drop_file(dir, p.name[i], p.fd[i]);
+    for (unsigned i = 0; i < p.count; i++)
+        close(p.fd[i]);
     close(dir);
+    if (control[0] >= 0)
+        close(control[0]);
     if (pid < 0) {
-        close(control[1]);
+        if (control[1] >= 0)
+            close(control[1]);
         return -1;
     }
     return control[1];

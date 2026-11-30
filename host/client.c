@@ -202,7 +202,7 @@ int mime_cmd_up(const MimePaths *paths, int argc, char **argv)
         free(firmware);
         return 1;
     }
-    /* video memory past the host's memory goes to a page file on disk, as on windows, and swapon is root only. */
+    /* memory past the host's goes to a page file on disk, as on windows, and swapon is root only. */
     int pagefile = mime_pagefile_prepare(paths);
     /* everything else, the files of the machine and the machine itself, is the user's. */
     bool saved = mime_invoker_drop() && mime_paths_ensure(paths) && mime_firmware_save(paths, firmware, size) &&
