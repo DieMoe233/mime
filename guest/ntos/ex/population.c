@@ -118,6 +118,16 @@ static void session_objects(void)
         WCHAR path[400] = SESSION_NAMES;
         ULONG prefix = RTL_NUMBER_OF(SESSION_NAMES) - 1;
         PCWSTR target = expand(g_session[i].Name, path + prefix, RTL_NUMBER_OF(path) - prefix);
+        /*
+         * SM0:<pid>:<size>:<name> is the storage wil keeps for one process, a pointer in its counts. the process that
+         * made it holds its id on windows, and a process of mime given that id would take the pointer for its own.
+         */
+        if (!wcsncmp(path + prefix, L"SM0:", 4)) {
+            ULONG pid = 0;
+            for (PCWSTR c = path + prefix + 4; *c >= L'0' && *c <= L'9'; c++)
+                pid = pid * 10 + (ULONG)(*c - L'0');
+            PspReserveId((HANDLE)(ULONG_PTR)pid);
+        }
         UNICODE_STRING name;
         RtlInitUnicodeString(&name, path);
         OBJECT_ATTRIBUTES oa;

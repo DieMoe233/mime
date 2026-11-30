@@ -1597,6 +1597,7 @@ NTSTATUS IopQueueCompletion(PVOID port, PVOID key, PVOID apc_context, NTSTATUS s
 BOOLEAN IopRemoveCompletionPacket(PVOID port, ULONG64 values[4]);
 NTSTATUS PspAllocateId(PVOID object, PHANDLE id);
 void PspFreeId(HANDLE id);
+void PspReserveId(HANDLE id);
 NTSTATUS PsReferenceProcessHandle(HANDLE handle, ACCESS_MASK access, PEPROCESS *process);
 /* features on demand: a name that was not found may be the one a feature is used by. TRUE says to try the name again. */
 BOOLEAN ExFeatureFileFault(PCUNICODE_STRING name, BOOLEAN look);

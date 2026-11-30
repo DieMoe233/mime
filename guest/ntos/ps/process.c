@@ -32,6 +32,18 @@ NTSTATUS PspAllocateId(PVOID object, PHANDLE id)
     return STATUS_INSUFFICIENT_RESOURCES;
 }
 
+/* an id a process of the measured windows holds, which no object of mime takes. */
+static UCHAR g_reserved_id;
+
+void PspReserveId(HANDLE id)
+{
+    ULONG i = (ULONG)((ULONG_PTR)id / 4);
+    ULONG64 state = KiAcquireRawLock(&g_cid_lock);
+    if (i > 1 && i < g_cid_capacity && !g_cid_table[i])
+        g_cid_table[i] = &g_reserved_id;
+    KiReleaseRawLock(&g_cid_lock, state);
+}
+
 void PspFreeId(HANDLE id)
 {
     ULONG i = (ULONG)((ULONG_PTR)id / 4);
@@ -46,7 +58,8 @@ static PVOID lookup_cid(HANDLE id, POBJECT_TYPE type)
     ULONG i = (ULONG)((ULONG_PTR)id / 4);
     PVOID object = nullptr;
     ULONG64 state = KiAcquireRawLock(&g_cid_lock);
-    if (i < g_cid_capacity && g_cid_table[i] && OBJECT_TO_HEADER(g_cid_table[i])->Type == type) {
+    if (i < g_cid_capacity && g_cid_table[i] && g_cid_table[i] != &g_reserved_id &&
+        OBJECT_TO_HEADER(g_cid_table[i])->Type == type) {
         /* an object on its way out is still listed until its end frees the id, and is no longer to be referenced. */
         OBJECT_HEADER *h = OBJECT_TO_HEADER(g_cid_table[i]);
         LONG_PTR count = __atomic_load_n(&h->PointerCount, __ATOMIC_RELAXED);
