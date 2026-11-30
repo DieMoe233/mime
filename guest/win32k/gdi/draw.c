@@ -499,10 +499,7 @@ static void end_draw(DRAW_CONTEXT *ctx, const RECT *touched)
 
 static RECT logical_rect_to_surface(DC *dc, LONG left, LONG top, LONG right, LONG bottom)
 {
-    DcLogicalToSurface(dc, &left, &top);
-    DcLogicalToSurface(dc, &right, &bottom);
-    RECT r = {W32Min(left, right), W32Min(top, bottom), W32Max(left, right), W32Max(top, bottom)};
-    return r;
+    return DcRectToSurface(dc, left, top, right, bottom);
 }
 
 /* rectangles, ellipses and round rectangles include their right and bottom edges in the advanced mode. */
@@ -619,7 +616,7 @@ static BOOLEAN blt_scales(HDC hdst, HDC hsrc)
 {
     UserEnter();
     DC *d = DcLookup(hdst), *s = hsrc ? DcLookup(hsrc) : nullptr;
-    BOOLEAN scaled = (d && DcIsScaled(d)) || (s && DcIsScaled(s));
+    BOOLEAN scaled = (d && (DcIsScaled(d) || DcMirrorWidth(d))) || (s && DcIsScaled(s));
     UserLeave();
     return scaled;
 }
@@ -705,6 +702,24 @@ static BOOL stretch_blt(HDC hdst, int x, int y, int width, int height, HDC hsrc,
         LONG x0 = x, y0 = y, x1 = x + width, y1 = y + height;
         DcLogicalToSurface(ctx.Dc, &x0, &y0);
         DcLogicalToSurface(ctx.Dc, &x1, &y1);
+        /*
+         * measured on windows 11: a mirrored dc shows the bits mirrored over the mirror of the rectangle, and with
+         * LAYOUT_BITMAPORIENTATIONPRESERVED as they are, one pixel to the left of it.
+         */
+        if (DcMirrorWidth(ctx.Dc) && (ctx.Dc->State.Layout & LAYOUT_BITMAPORIENTATIONPRESERVED)) {
+            LONG t = x0;
+            x0 = x1;
+            x1 = t;
+        }
+        /* measured on windows 11: a destination the other way round covers its start and not its end. */
+        if (x0 > x1) {
+            x0++;
+            x1++;
+        }
+        if (y0 > y1) {
+            y0++;
+            y1++;
+        }
         LONG sx0 = src_x, sy0 = src_y, sx1 = src_x + src_width, sy1 = src_y + src_height;
         DcLogicalToSurface(src, &sx0, &sy0);
         DcLogicalToSurface(src, &sx1, &sy1);
@@ -1813,8 +1828,14 @@ static BOOL fill_region(HDC hdc, HRGN region, HBRUSH hbrush, int frame_w, int fr
             RgnFree(&copy);
         } else {
             LONG ox = 0, oy = 0;
-            DcLogicalToSurface(ctx.Dc, &ox, &oy);
+            DcLogicalToDevice(ctx.Dc, &ox, &oy);
             RgnOffset(&area, ox, oy);
+            /* measured on windows 11: a mirrored dc fills a region one pixel left of its mirror image. */
+            if (DcMirrorWidth(ctx.Dc)) {
+                DcMirrorRegion(ctx.Dc, &area);
+                RgnOffset(&area, -1, 0);
+            }
+            RgnOffset(&area, ctx.Dc->Origin.x, ctx.Dc->Origin.y);
         }
         RgnCombine(&ctx.Clip, &ctx.Clip, &area, RGN_AND);
         if (invert)

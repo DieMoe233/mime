@@ -177,10 +177,7 @@ void TextDraw(DC *dc, LONG x, LONG y, UINT options, const RECT *rect, PCWSTR tex
         options &= ~(UINT)(ETO_OPAQUE | ETO_CLIPPED);
     RECT opaque = {0, 0, 0, 0};
     if (rect) {
-        LONG l = rect->left, t = rect->top, r = rect->right, b = rect->bottom;
-        DcLogicalToSurface(dc, &l, &t);
-        DcLogicalToSurface(dc, &r, &b);
-        opaque = (RECT){W32Min(l, r), W32Min(t, b), W32Max(l, r), W32Max(t, b)};
+        opaque = DcRectToSurface(dc, rect->left, rect->top, rect->right, rect->bottom);
         if (options & ETO_OPAQUE)
             DrawFillRect(dc->Surface, &clip, &opaque, DcColorPixel(dc, st->BkColor));
         if (options & ETO_CLIPPED)
@@ -208,6 +205,7 @@ void TextDraw(DC *dc, LONG x, LONG y, UINT options, const RECT *rect, PCWSTR tex
     LONG sx = x, sy = y;
     DcLogicalToSurface(dc, &sx, &sy);
     UINT halign = st->TextAlign & (TA_LEFT | TA_RIGHT | TA_CENTER);
+    /* a mirrored dc draws the glyphs as they are, from the mirrored point with the alignment reversed. */
     if (halign == TA_RIGHT)
         sx -= width;
     else if (halign == TA_CENTER)

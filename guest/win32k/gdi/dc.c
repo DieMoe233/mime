@@ -180,7 +180,9 @@ static void attr_image(const DC *dc, UCHAR *block)
     A32(block, 0xe0) = (ULONG)s->BkMode;
     A32(block, 0xe4) = (ULONG)s->PolyFillMode;
     A32(block, 0xe8) = (ULONG)s->StretchMode;
-    A32(block, 0x110) = A32(block, 0x114) = s->TextAlign;
+    /* the alignment the kernel uses, and the one the program set, which a mirrored dc has the other way. */
+    A32(block, 0x110) = s->TextAlign;
+    A32(block, 0x114) = (s->Layout & LAYOUT_RTL) && (s->TextAlign & 6) != 6 ? s->TextAlign ^ TA_RIGHT : s->TextAlign;
     A32(block, 0x118) = (ULONG)s->TextCharExtra;
     A32(block, 0x11c) = (ULONG)s->BreakExtra;
     A32(block, 0x120) = (ULONG)s->BreakCount;
@@ -578,11 +580,58 @@ void DcDeviceToLogical(DC *dc, LONG *x, LONG *y)
     *y = round_double(py);
 }
 
+/*
+ * LAYOUT_RTL, measured on windows 11: the dc is drawn mirrored. a point lands at the width less 1 less where it
+ * would have, and a rectangle covers the mirror image of its pixels. the width is that of the bitmap of a memory dc
+ * and of the area of a window dc. 0 when the dc is not mirrored.
+ */
+LONG DcMirrorWidth(const DC *dc)
+{
+    if (!(dc->State.Layout & LAYOUT_RTL))
+        return 0;
+    if (dc->Window)
+        return dc->MirrorWidth;
+    return dc->Surface ? dc->Surface->Width : 0;
+}
+
 void DcLogicalToSurface(DC *dc, LONG *x, LONG *y)
 {
     DcLogicalToDevice(dc, x, y);
+    LONG mirror = DcMirrorWidth(dc);
+    if (mirror)
+        *x = mirror - 1 - *x;
     *x += dc->Origin.x;
     *y += dc->Origin.y;
+}
+
+RECT DcRectToSurface(DC *dc, LONG left, LONG top, LONG right, LONG bottom)
+{
+    DcLogicalToSurface(dc, &left, &top);
+    DcLogicalToSurface(dc, &right, &bottom);
+    RECT r = {W32Min(left, right), W32Min(top, bottom), W32Max(left, right), W32Max(top, bottom)};
+    if (DcMirrorWidth(dc)) {
+        r.left++;
+        r.right++;
+    }
+    return r;
+}
+
+/* a region of device pixels as the mirror shows them, in place. */
+void DcMirrorRegion(const DC *dc, REGION *r)
+{
+    LONG mirror = DcMirrorWidth(dc);
+    if (!mirror || RgnIsEmpty(r))
+        return;
+    REGION copy;
+    RgnInit(&copy);
+    RgnCopy(&copy, r);
+    RgnClear(r);
+    for (ULONG i = 0; i < copy.Count; i++) {
+        RECT q = copy.Rects[i];
+        RECT m = {mirror - q.right, q.top, mirror - q.left, q.bottom};
+        RgnCombineRect(r, r, &m, RGN_OR);
+    }
+    RgnFree(&copy);
 }
 
 /* a length through the transform, scaled by the square root of its determinant. */
@@ -1129,6 +1178,9 @@ DWORD NTAPI NtGdiSetLayout(HDC hdc, LONG width, DWORD layout)
     if (dc) {
         old = dc->State.Layout;
         dc->State.Layout = layout;
+        /* DC::dwSetLayout: a change of direction reverses the alignment the kernel uses, unless it is TA_CENTER. */
+        if (((old ^ layout) & LAYOUT_RTL) && (dc->State.TextAlign & 6) != 6)
+            dc->State.TextAlign ^= TA_RIGHT;
     }
     UserLeave();
     (void)width;
@@ -1264,7 +1316,7 @@ BOOL NTAPI NtGdiTransformPoints(HDC hdc, POINT *in, POINT *out, int count, int m
     BOOL ok = dc != nullptr;
     if (dc) {
         /* the map is affine, so 16 times a point lands on 16 times its image less 15 times the image of 0. */
-        LONG ox = 0, oy = 0;
+        LONG ox = 0, oy = 0, mirror = DcMirrorWidth(dc);
         DcLogicalToDevice(dc, &ox, &oy);
         for (int i = 0; i < count; i++) {
             if (mode == 1) {
@@ -1275,9 +1327,15 @@ BOOL NTAPI NtGdiTransformPoints(HDC hdc, POINT *in, POINT *out, int count, int m
                 DcLogicalToDevice(dc, &pts[i].x, &pts[i].y);
                 pts[i].x += 15 * ox;
                 pts[i].y += 15 * oy;
+                if (mirror)
+                    pts[i].x = 16 * (mirror - 1) - pts[i].x;
             } else {
+                if (mirror)
+                    pts[i].x = mirror - 1 - pts[i].x;
                 DcDeviceToLogical(dc, &pts[i].x, &pts[i].y);
             }
+            if (mode == 1 && mirror)
+                pts[i].x = mirror - 1 - pts[i].x;
         }
     }
     UserLeave();
@@ -1638,8 +1696,16 @@ int NTAPI NtGdiGetAppClipBox(HDC hdc, LPRECT rect)
         RgnFree(&clip);
         /* surface to logical coordinates, the corners through the inverse transform. */
         RectOffset(&box, -dc->Origin.x, -dc->Origin.y);
+        LONG mirror = DcMirrorWidth(dc);
+        if (mirror)
+            box = (RECT){mirror - box.right, box.top, mirror - box.left, box.bottom};
+        const XFORM *wx = &dc->State.World;
         if (result == NULLREGION) {
             box = (RECT){0, 0, 0, 0};
+        } else if (!dc->State.HasXform || (!wx->eM12 && !wx->eM21)) {
+            /* measured on windows 11: the corners map as they are, so a flipped mapping gives the box the other way. */
+            DcDeviceToLogical(dc, &box.left, &box.top);
+            DcDeviceToLogical(dc, &box.right, &box.bottom);
         } else {
             LONG xs[4] = {box.left, box.right, box.left, box.right}, ys[4] = {box.top, box.top, box.bottom, box.bottom};
             for (int i = 0; i < 4; i++) {
@@ -1707,6 +1773,10 @@ static int clip_rect_op(HDC hdc, int left, int top, int right, int bottom, int m
         DcLogicalToDevice(dc, &x0, &y0);
         DcLogicalToDevice(dc, &x1, &y1);
         RECT r = {W32Min(x0, x1), W32Min(y0, y1), W32Max(x0, x1), W32Max(y0, y1)};
+        /* the clip of a mirrored dc is kept mirrored, as gdi32 gives a region to select. */
+        LONG mirror = DcMirrorWidth(dc);
+        if (mirror)
+            r = (RECT){mirror - r.right, r.top, mirror - r.left, r.bottom};
         if (!dc->State.HasClip) {
             RECT all = {-0x4000000, -0x4000000, 0x4000000, 0x4000000};
             RgnSetRect(&dc->State.ClipRgn, &all);

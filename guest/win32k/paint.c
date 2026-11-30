@@ -610,6 +610,7 @@ HDC PaintGetDC(WND *w, HRGN clip, ULONG flags)
     BOOLEAN client = !(flags & DCX_WINDOW);
     const RECT *origin = client ? &w->ClientRect : &w->WindowRect;
     dc->Origin = (POINT){origin->left - top->WindowRect.left, origin->top - top->WindowRect.top};
+    dc->MirrorWidth = origin->right - origin->left;
     WndComputeVisRgn(w, client, flags, &dc->VisRgn);
     if (clip && (flags & (DCX_INTERSECTRGN | DCX_EXCLUDERGN))) {
         GDI_REGION *r = (GDI_REGION *)GdiLookup(clip, GDI_TYPE_REGION);
