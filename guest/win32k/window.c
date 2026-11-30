@@ -4252,7 +4252,9 @@ static BOOLEAN class_name_matches(WND *w, PCWSTR name, ATOM atom)
         atom = ClassIntegerAtom(name);
     if (atom)
         return w->Class->Atom == atom || w->Class->PlainAtom == atom;
-    return w->Class->Name && !_wcsicmp(w->Class->Name, name);
+    /* a class of a version, as the controls of comctl32 6, is found by the plain name too. measured on windows 11. */
+    return (w->Class->Name && !_wcsicmp(w->Class->Name, name)) ||
+           (w->Class->PlainName && !_wcsicmp(w->Class->PlainName, name));
 }
 
 HWND NTAPI NtUserFindWindowEx(HWND parent_h, HWND after_h, PUNICODE_STRING user_class, PUNICODE_STRING user_name,
