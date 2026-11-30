@@ -245,9 +245,18 @@ void FrameGetButtonRect(WND *w, int button, RECT *r)
         right -= m.Border + edge;
         top = m.Border + (m.Caption - 1 - m.ButtonHeight) / 2;
         *r = (RECT){right - bw - slot * (bw + edge), top, right - slot * (bw + edge), top + m.ButtonHeight};
-        return;
+    } else {
+        *r = (RECT){right - bw * (slot + 1), top, right - bw * slot, bottom};
     }
-    *r = (RECT){right - bw * (slot + 1), top, right - bw * slot, bottom};
+    /* a window laid out from the right has its caption the other way round: the buttons on the left. */
+    if (w->ExStyle & WS_EX_LAYOUTRTL)
+        *r = (RECT){vis.left + vis.right - r->right, r->top, vis.left + vis.right - r->left, r->bottom};
+}
+
+/* the part of the caption a window laid out from the right mirrors: x across the visible rectangle. */
+static LONG caption_x(WND *w, const RECT *vis, LONG x)
+{
+    return (w->ExStyle & WS_EX_LAYOUTRTL) ? vis->left + vis->right - x : x;
 }
 
 static int button_at(WND *w, POINT wp)
@@ -262,17 +271,19 @@ static int button_at(WND *w, POINT wp)
     return CAPTION_NONE;
 }
 
+/* where the caption buttons start, seen from the side of the title: their left edge, or their right one when mirrored. */
 static LONG caption_buttons_left(WND *w)
 {
     RECT vis;
     FrameGetVisibleRect(w, &vis);
-    LONG left = vis.right;
+    BOOLEAN mirrored = (w->ExStyle & WS_EX_LAYOUTRTL) != 0;
+    LONG left = mirrored ? vis.left : vis.right;
     static const int buttons[] = {CAPTION_CLOSE, CAPTION_MAX, CAPTION_MIN, CAPTION_HELP};
     for (ULONG i = 0; i < RTL_NUMBER_OF(buttons); i++) {
         RECT r;
         FrameGetButtonRect(w, buttons[i], &r);
-        if (!RectEmpty(&r) && r.left < left)
-            left = r.left;
+        if (!RectEmpty(&r) && (mirrored ? r.right > left : r.left < left))
+            left = mirrored ? r.right : r.left;
     }
     return left;
 }
@@ -319,7 +330,8 @@ ULONG FrameGetDragRects(WND *w, RECT *rects, ULONG max)
         top += scale(4, WndFrameDpi(w)); /* leave the top resize strip to the window. */
     /* a client area that took the caption with WM_NCCALCSIZE answers its own hit tests there. */
     LONG bottom = W32Min(m.Top, w->ClientRect.top - w->WindowRect.top);
-    rects[0] = (RECT){vis.left, top, caption_buttons_left(w), bottom};
+    rects[0] = (w->ExStyle & WS_EX_LAYOUTRTL) ? (RECT){caption_buttons_left(w), top, vis.right, bottom}
+                                              : (RECT){vis.left, top, caption_buttons_left(w), bottom};
     return RectEmpty(&rects[0]) ? 0 : 1;
 }
 
@@ -552,7 +564,7 @@ LRESULT FrameHitTest(WND *w, POINT pt)
         }
         if ((w->Style & WS_SYSMENU) && (w->IconSmall || w->Icon || (w->Class && (w->Class->IconSmall || w->Class->Icon))) &&
             !(w->ExStyle & (WS_EX_DLGMODALFRAME | WS_EX_TOOLWINDOW)) &&
-            wp.x < vis.left + scale(32, dpi) && wp.y >= vis.top)
+            caption_x(w, &vis, wp.x) < vis.left + scale(32, dpi) && wp.y >= vis.top)
             return HTSYSMENU;
         if (wp.y >= vis.top && wp.x >= vis.left && wp.x < vis.right)
             return HTCAPTION;
@@ -1510,11 +1522,16 @@ static void frame_draw(WND *w, SURFACE *s, const REGION *clip_in, POINT origin, 
                            : w->Class && w->Class->IconSmall ? w->Class->IconSmall
                            : w->Icon ? w->Icon : w->Class ? w->Class->Icon : nullptr;
         BOOLEAN icon = (w->Style & WS_SYSMENU) && shown_icon && !(w->ExStyle & (WS_EX_DLGMODALFRAME | WS_EX_TOOLWINDOW));
+        BOOLEAN mirrored = (w->ExStyle & WS_EX_LAYOUTRTL) != 0;
         if (icon) {
             LONG size = MetricsGet(SM_CXSMICON, dpi);
             LONG ix = vis.left + scale(8, dpi);
             LONG iy = caption_top + (caption_bottom - caption_top - size) / 2;
             RECT selection = {vis.left + 1, caption_top, ix + size + scale(8, dpi), caption_bottom};
+            if (mirrored) {
+                ix = vis.right - scale(8, dpi) - size;
+                selection = (RECT){ix - scale(8, dpi), caption_top, vis.right - 1, caption_bottom};
+            }
             MenuBarPaintIcon(w, s, clip, &selection);
             if (print) {
                 CursorDrawIcon(print, ix - origin.x, iy - origin.y, shown_icon, size, size, DI_NORMAL);
@@ -1532,8 +1549,16 @@ static void frame_draw(WND *w, SURFACE *s, const REGION *clip_in, POINT origin, 
         FONT_INSTANCE *fi = caption_font(dpi);
         if (fi && w->Text && w->TextLength) {
             LONG right = caption_buttons_left(w) + origin.x - scale(4, dpi);
+            /* mirrored, the title ends where the icon starts and keeps clear of the buttons on its left. */
+            LONG end = icon ? vis.right - scale(16, dpi) - MetricsGet(SM_CXSMICON, dpi) : vis.right - scale(12, dpi);
+            if (mirrored) {
+                x = caption_buttons_left(w) + origin.x + scale(4, dpi);
+                right = end;
+            }
             WCHAR title[260];
             ULONG n = fit_title(fi, w->Text, w->TextLength, right - x, title, RTL_NUMBER_OF(title));
+            if (mirrored)
+                x = W32Max(x, right - FontTextWidth(fi, title, n, 0));
             LONG text_h = fi->Metrics.tmAscent + fi->Metrics.tmDescent;
             LONG baseline = caption_top + (caption_bottom - caption_top - text_h) / 2 + fi->Metrics.tmAscent;
             FrameDrawText(s, clip, fi, x, baseline, title, n, right, ColorToPixel(active ? colors.TextActive : colors.TextInactive));
