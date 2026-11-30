@@ -4061,6 +4061,7 @@ static LONG_PTR set_long(WND *w, int index, LONG_PTR value, BOOL ansi, SIZE_T si
         *WndEdit(w, Proc) = proc;
         *WndEdit(w, Ansi) = proc_ansi;
         return old;
+    }
     case GWLP_HINSTANCE:
         old = (LONG_PTR)w->Instance;
         *WndEdit(w, Instance) = (HINSTANCE)value;
