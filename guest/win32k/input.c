@@ -33,8 +33,10 @@ void InputSetForeground(WND *w)
     InputForeground = w;
     UserSharedForeground(w ? WndHandle(w) : nullptr);
     InputKeysChanged();
-    if (old != w)
+    if (old != w) {
         InputForegroundChanged();
+        ShellForeground(w);
+    }
 }
 
 /* the host pointer left the windows of the guest, and is not over what the window under the cursor shows. */
