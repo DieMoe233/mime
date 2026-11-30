@@ -651,7 +651,7 @@ BOOLEAN TimerGetMessage(W32THREAD *t, HWND hwnd, UINT min, UINT max, BOOLEAN rem
         if (tm->Thread != t || tm->Due > now)
             continue;
         /* the caret blinks inside win32k, its timer never reaches the window. */
-        if (tm->System && CaretTimer(t, tm->Hwnd, tm->Id)) {
+        if (tm->System && (CaretTimer(t, tm->Hwnd, tm->Id) || ShellFlashTimer(t, tm->Hwnd, tm->Id))) {
             g_timer_serial++;
             tm->Due = now + tm->Elapse;
             continue;
@@ -771,6 +771,7 @@ static BOOLEAN peek(W32THREAD *t, MSG *out, HWND hwnd, UINT min, UINT max, UINT 
     for (;;) {
         t->LastRead = W32TickCount();
         MsgProcessSent(t);
+        ShellRunPending(t);
         t->WakeBits = 0;
 
 scan_posted:

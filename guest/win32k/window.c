@@ -2840,6 +2840,9 @@ void WndDestroy(WND *w)
         g_hiding_destroyed = w;
         WndSetPos(w, nullptr, 0, 0, 0, 0, SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         g_hiding_destroyed = nullptr;
+        /* the shell hooks hear of it while the window is still there, as on windows. */
+        if (W32GetThread())
+            ShellRunPending(W32GetThread());
         if (!alive(w) || (w->Flags & WNDF_DESTROYING))
             goto done;
     }

@@ -1241,6 +1241,9 @@ void ShellWindowMade(WND *w);
 void ShellWindowShown(WND *w, BOOLEAN shown);
 void ShellWindowRenamed(WND *w);
 void ShellForeground(WND *w);
+void ShellRunPending(struct W32THREAD *t);
+void ShellForgetThread(struct W32THREAD *t);
+BOOLEAN ShellFlashTimer(struct W32THREAD *t, HWND hwnd, UINT_PTR id);
 void WndValidate(WND *w, const RECT *client_rect);
 void WndUpdateHostConfig(WND *w, BOOLEAN activate);
 void WndEnsureSurface(WND *w); /* top level windows: creates or resizes the surface and the host window. */

@@ -331,6 +331,7 @@ static void destroy_hook(HOOK *h)
 
 void HookRemoveThread(W32THREAD *t)
 {
+    ShellForgetThread(t);
     for (int id = WH_MIN; id <= WH_MAX; id++) {
         PLIST_ENTRY head = chain(id);
         for (PLIST_ENTRY e = head->Flink; e != head;) {
