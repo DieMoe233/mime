@@ -2037,16 +2037,32 @@ void WndHostSize(WND *w, LONG width, LONG height)
     UserDereference(&w->Header);
 }
 
+static BOOLEAN takes_activation(WND *c, WND *w)
+{
+    return c != w && (c->Style & WS_VISIBLE) && !(c->Style & (WS_MINIMIZE | WS_DISABLED)) && c->Thread == w->Thread &&
+           !(c->ExStyle & WS_EX_NOACTIVATE);
+}
+
+/*
+ * SW_MINIMIZE, measured on windows 11: the active window going to an icon gives the activation to its owner or to the
+ * next window, and an inactive one of the thread of the active window still moves it to the window after that one.
+ */
 static void deactivate_minimized(WND *w)
 {
-    if (InputForeground != w)
+    WND *active = InputForeground;
+    if (active != w) {
+        for (WND *c = active && WndIsTopLevel(w) && active->Thread == w->Thread ? active->Next : nullptr; c; c = c->Next)
+            if (takes_activation(c, w)) {
+                WndActivate(c, FALSE);
+                break;
+            }
         return;
+    }
     WND *next = w->Owner;
     if (next && (!WndIsVisible(next) || (next->Style & (WS_MINIMIZE | WS_DISABLED))))
         next = nullptr;
     for (WND *c = g_desktop->FirstChild; !next && c; c = c->Next)
-        if (c != w && (c->Style & WS_VISIBLE) && !(c->Style & (WS_MINIMIZE | WS_DISABLED)) &&
-            c->Thread == w->Thread && !(c->ExStyle & WS_EX_NOACTIVATE))
+        if (takes_activation(c, w))
             next = c;
     if (next) {
         WndActivate(next, FALSE);
@@ -2294,7 +2310,8 @@ void WndShow(WND *w, int cmd)
         if (!alive(w))
             goto done;
     }
-    if (show && new_state == WS_MINIMIZE && noactivate)
+    /* SW_SHOWMINNOACTIVE leaves the activation where it is, even on the window it makes an icon. */
+    if (show && new_state == WS_MINIMIZE && noactivate && (cmd == SW_MINIMIZE || cmd == SW_FORCEMINIMIZE))
         deactivate_minimized(w);
     else if (show && !noactivate && WndIsTopLevel(w))
         WndActivate(w, FALSE);
