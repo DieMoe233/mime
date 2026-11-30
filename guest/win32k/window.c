@@ -517,19 +517,40 @@ static POINT parent_origin(const WND *parent, ULONG awareness)
 }
 
 /* screen rectangle to the coordinates used for positioning: parent client, or screen for top level windows. */
+/* the right edge of the client area of a parent laid out from the right, which its children are placed from. */
+static LONG parent_right(const WND *parent, ULONG awareness)
+{
+    POINT right = {parent->ClientRect.right, parent->ClientRect.top};
+    DpiPointConvert(&right, parent->Awareness, awareness);
+    return right.x;
+}
+
 static void screen_to_parent(WND *w, RECT *r)
 {
     if (w->Parent && w->Parent != g_desktop) {
         POINT origin = parent_origin(w->Parent, w->Awareness);
-        RectOffset(r, -origin.x, -origin.y);
+        if (w->Parent->ExStyle & WS_EX_LAYOUTRTL) {
+            LONG right = parent_right(w->Parent, w->Awareness);
+            *r = (RECT){right - r->right, r->top, right - r->left, r->bottom};
+            RectOffset(r, 0, -origin.y);
+        } else {
+            RectOffset(r, -origin.x, -origin.y);
+        }
     }
 }
 
+/* measured on windows 11: a child of a window laid out from the right is placed from the right edge of its client area. */
 static void parent_to_screen(WND *parent, ULONG awareness, RECT *r)
 {
     if (parent && parent != g_desktop) {
         POINT origin = parent_origin(parent, awareness);
-        RectOffset(r, origin.x, origin.y);
+        if (parent->ExStyle & WS_EX_LAYOUTRTL) {
+            LONG right = parent_right(parent, awareness);
+            *r = (RECT){right - r->right, r->top, right - r->left, r->bottom};
+            RectOffset(r, 0, origin.y);
+        } else {
+            RectOffset(r, origin.x, origin.y);
+        }
     }
 }
 
@@ -1338,9 +1359,11 @@ void WndSetPos(WND *w, WND *after_wnd, LONG x, LONG y, LONG cx, LONG cy, UINT fl
         RECT win_screen = new_window, client_screen = client;
         parent_to_screen(w->Parent, w->Awareness, &win_screen);
         parent_to_screen(w->Parent, w->Awareness, &client_screen);
-        LONG dx = client_screen.left - w->ClientRect.left;
+        /* the children of a window laid out from the right keep their place from its right edge. */
+        LONG dx = (w->ExStyle & WS_EX_LAYOUTRTL) ? client_screen.right - w->ClientRect.right
+                                                 : client_screen.left - w->ClientRect.left;
         LONG dy = client_screen.top - w->ClientRect.top;
-        client_moved = dx || dy;
+        client_moved = (client_screen.left - w->ClientRect.left) || dy;
         client_sized = (client_screen.right - client_screen.left) != (w->ClientRect.right - w->ClientRect.left) ||
                        (client_screen.bottom - client_screen.top) != (w->ClientRect.bottom - w->ClientRect.top);
         /* children follow the client origin. */

@@ -680,11 +680,25 @@ void PaintReleaseDC(DC *dc)
     (void)top;
 }
 
+/*
+ * measured on windows 11: the dcs a program gets for a window laid out from the right are mirrored, with the
+ * alignment of their text reversed as DC::dwSetLayout does. win32k draws the frame itself and keeps its own dcs plain.
+ */
+static HDC app_dc(WND *w, HDC hdc)
+{
+    DC *dc = hdc && (w->ExStyle & WS_EX_LAYOUTRTL) ? DcLookup(hdc) : nullptr;
+    if (dc && !(dc->State.Layout & LAYOUT_RTL)) {
+        dc->State.Layout |= LAYOUT_RTL;
+        dc->State.TextAlign ^= TA_RIGHT;
+    }
+    return hdc;
+}
+
 HDC NTAPI NtUserGetDCEx(HWND hwnd, HRGN clip, ULONG flags)
 {
     UserEnter();
     WND *w = hwnd ? WndLookup(hwnd) : WndDesktop();
-    HDC dc = w ? PaintGetDC(w, clip, flags) : nullptr;
+    HDC dc = w ? app_dc(w, PaintGetDC(w, clip, flags)) : nullptr;
     UserLeave();
     return dc;
 }
@@ -792,7 +806,13 @@ HDC PaintBegin(WND *w, PAINTSTRUCT *ps)
         box = w->Update.Extents;
         RectOffset(&box, -w->ClientRect.left, -w->ClientRect.top);
     }
-    HDC hdc = PaintGetDC(w, nullptr, DCX_INTERSECTUPDATE | DCX_USESTYLE);
+    if (w->ExStyle & WS_EX_LAYOUTRTL) {
+        LONG width = w->ClientRect.right - w->ClientRect.left;
+        box = (RECT){width - box.right, box.top, width - box.left, box.bottom};
+        if (box.left >= box.right)
+            box = (RECT){0, 0, 0, 0};
+    }
+    HDC hdc = app_dc(w, PaintGetDC(w, nullptr, DCX_INTERSECTUPDATE | DCX_USESTYLE));
     BOOLEAN erase = (w->Flags & WNDF_ERASE_PENDING) != 0;
     WndValidate(w, nullptr);
     DC *dc = DcLookup(hdc);
@@ -966,7 +986,7 @@ static void erase_update(WND *w)
 {
     if (!(w->Flags & WNDF_ERASE_PENDING) || w->Thread != W32GetThread())
         return;
-    HDC hdc = PaintGetDC(w, nullptr, DCX_INTERSECTUPDATE | DCX_USESTYLE);
+    HDC hdc = app_dc(w, PaintGetDC(w, nullptr, DCX_INTERSECTUPDATE | DCX_USESTYLE));
     *WndEdit(w, Flags) &= ~WNDF_ERASE_PENDING;
     if (hdc) {
         MsgSend(w, WM_ERASEBKGND, (WPARAM)hdc, 0);
