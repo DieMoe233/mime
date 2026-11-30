@@ -100,8 +100,7 @@ static BOOLEAN read_image(const SYSTEM_IMAGE *image, ULONG rva, ULONG length, UL
             return FALSE;
     }
     for (USHORT i = 0; i < nt->FileHeader.NumberOfSections; i++) {
-        ULONG size = section[i].Misc.VirtualSize ? section[i].Misc.VirtualSize : section[i].SizeOfRawData;
-        ULONG raw = section[i].SizeOfRawData < size ? section[i].SizeOfRawData : size;
+        ULONG raw = MiImageRawSize(nt, &section[i]);
         ULONG from = rva > section[i].VirtualAddress ? rva : section[i].VirtualAddress;
         ULONG to = end < section[i].VirtualAddress + raw ? end : section[i].VirtualAddress + raw;
         if (from >= to || !section[i].PointerToRawData)

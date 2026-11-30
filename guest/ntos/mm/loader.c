@@ -494,7 +494,7 @@ static NTSTATUS load_image(PCUNICODE_STRING path, ULONG depth, PKLDR_DATA_TABLE_
     PIMAGE_SECTION_HEADER sec = IMAGE_FIRST_SECTION(nt);
     for (USHORT i = 0; i < nt->FileHeader.NumberOfSections; i++) {
         ULONG vsize = sec[i].Misc.VirtualSize ? sec[i].Misc.VirtualSize : sec[i].SizeOfRawData;
-        ULONG raw = sec[i].SizeOfRawData < vsize ? sec[i].SizeOfRawData : vsize;
+        ULONG raw = MiImageRawSize(nt, &sec[i]);
         if ((ULONG64)sec[i].VirtualAddress + vsize > info.SizeOfImage || (ULONG64)sec[i].PointerToRawData + raw > file_size) {
             status = STATUS_INVALID_IMAGE_FORMAT;
             break;

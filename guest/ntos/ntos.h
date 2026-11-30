@@ -1035,6 +1035,7 @@ SIZE_T MiReleasePages(PMMADDRESS_SPACE as, ULONG_PTR start, ULONG_PTR end);
 void MiSwapVad(PMMADDRESS_SPACE as, PMMVAD old, PMMVAD fresh);
 NTSTATUS MiZeroBitsHighest(ULONG_PTR zero_bits, ULONG_PTR *highest);
 NTSTATUS MiParseImageHeaders(const void *headers, SIZE_T length, MI_IMAGE_INFO *info);
+ULONG MiImageRawSize(const IMAGE_NT_HEADERS64 *nt, const IMAGE_SECTION_HEADER *sec);
 BOOLEAN MiImageIsPortableIl(PSECTION s);
 /* the record of a loaded kernel image, in windows' layout, which drivers read through DriverSection. */
 typedef struct _KLDR_DATA_TABLE_ENTRY {

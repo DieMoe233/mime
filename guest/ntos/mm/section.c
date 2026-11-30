@@ -839,6 +839,17 @@ static void select_image_base(PSECTION s)
     }
 }
 
+/* windows fills the section up to its aligned virtual end from the file, past VirtualSize. */
+ULONG MiImageRawSize(const IMAGE_NT_HEADERS64 *nt, const IMAGE_SECTION_HEADER *sec)
+{
+    ULONG vsize = sec->Misc.VirtualSize ? sec->Misc.VirtualSize : sec->SizeOfRawData;
+    ULONG align = nt->OptionalHeader.SectionAlignment > PAGE_SIZE ? nt->OptionalHeader.SectionAlignment : PAGE_SIZE;
+    ULONG64 end = ((ULONG64)vsize + align - 1) & ~(ULONG64)(align - 1);
+    if (sec->VirtualAddress < nt->OptionalHeader.SizeOfImage && end > nt->OptionalHeader.SizeOfImage - sec->VirtualAddress)
+        end = nt->OptionalHeader.SizeOfImage - sec->VirtualAddress;
+    return sec->SizeOfRawData < end ? sec->SizeOfRawData : (ULONG)end;
+}
+
 /* lays out one page of an in-memory PE file the way the loader would. */
 static void load_image_page(const UCHAR *file, ULONG64 file_size, const IMAGE_NT_HEADERS64 *nt, ULONG page, PUCHAR out)
 {
@@ -849,8 +860,7 @@ static void load_image_page(const UCHAR *file, ULONG64 file_size, const IMAGE_NT
         memcpy(out, file + start, (headers < end ? headers : end) - start);
     const IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
     for (USHORT i = 0; i < nt->FileHeader.NumberOfSections; i++) {
-        ULONG vsize = sec[i].Misc.VirtualSize ? sec[i].Misc.VirtualSize : sec[i].SizeOfRawData;
-        ULONG raw = sec[i].SizeOfRawData < vsize ? sec[i].SizeOfRawData : vsize;
+        ULONG raw = MiImageRawSize(nt, &sec[i]);
         if (!raw || !sec[i].PointerToRawData)
             continue;
         ULONG64 lo = sec[i].VirtualAddress, hi = lo + raw;
@@ -1135,7 +1145,7 @@ static NTSTATUS create_copied_image(PFILE_OBJECT file, ULONG flags, PSECTION *ou
     const IMAGE_SECTION_HEADER *sec = IMAGE_FIRST_SECTION(nt);
     for (USHORT i = 0; i < nt->FileHeader.NumberOfSections && NT_SUCCESS(status); i++) {
         ULONG vsize = sec[i].Misc.VirtualSize ? sec[i].Misc.VirtualSize : sec[i].SizeOfRawData;
-        ULONG raw = sec[i].SizeOfRawData < vsize ? sec[i].SizeOfRawData : vsize;
+        ULONG raw = MiImageRawSize(nt, &sec[i]);
         if ((ULONG64)sec[i].VirtualAddress + vsize > info.SizeOfImage) {
             status = STATUS_INVALID_IMAGE_FORMAT;
             break;
