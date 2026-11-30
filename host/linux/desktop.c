@@ -645,12 +645,12 @@ static void process_link(const char *lnk_host)
     if (link.aumid[0]) {
         char s[170];
         slug(s, sizeof(s), link.aumid);
-        snprintf(id, sizeof(id), "mime.%s", s);
+        snprintf(id, sizeof(id), MIME_APP_ID ".%s", s);
     } else {
         char s[80];
         slug(s, sizeof(s), name);
         snprintf(key, sizeof(key), "%s|%s", program_host, link.arguments);
-        snprintf(id, sizeof(id), "mime-%s-%08x", s, fnv(key));
+        snprintf(id, sizeof(id), MIME_APP_ID "-%s-%08x", s, fnv(key));
     }
     /* removes the previous entry when a shortcut changes identity. */
     for (Entry *e = g_entries; e;) {

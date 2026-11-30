@@ -180,7 +180,7 @@ static bool prepare_bundle(AppIdentity *app, const char *image)
         return false;
     write_fallback_icon(path);
     char identifier[96];
-    snprintf(identifier, sizeof(identifier), "org.mime.app.%s.p%u", key, app->process_id);
+    snprintf(identifier, sizeof(identifier), MIME_APP_ID ".app.%s.p%u", key, app->process_id);
     return format_path(path, sizeof(path), "%s/Contents/%s", bundle, "Info.plist") &&
            write_plist(path, name, identifier);
 }

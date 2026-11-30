@@ -13,7 +13,8 @@
 
 extern char **environ;
 
-#define ENTRY_PREFIX "mime-protocol-"
+#define ENTRY_PREFIX MIME_APP_ID "-protocol-"
+#define LEGACY_PREFIX "mime-protocol-"
 #define ENTRY_MARK "\nX-Mime-Protocol=true\n"
 #define SCHEME_CHARS 40
 
@@ -225,14 +226,16 @@ static void *protocols_thread(void *arg)
         p->count = hidden;
         DIR *d = opendir(dir);
         for (struct dirent *e; d && (e = readdir(d));) {
-            size_t n = strlen(e->d_name), prefix = sizeof(ENTRY_PREFIX) - 1;
+            /* the entries of the name before go whatever their scheme. */
+            bool legacy = !strncmp(e->d_name, LEGACY_PREFIX, sizeof(LEGACY_PREFIX) - 1);
+            size_t n = strlen(e->d_name), prefix = legacy ? sizeof(LEGACY_PREFIX) - 1 : sizeof(ENTRY_PREFIX) - 1;
             char scheme[SCHEME_CHARS], path[MIME_PATH_MAX * 2];
-            if (n <= prefix + 8 || n - prefix - 8 >= sizeof(scheme) || strncmp(e->d_name, ENTRY_PREFIX, prefix) ||
-                strcmp(e->d_name + n - 8, ".desktop"))
+            if (n <= prefix + 8 || n - prefix - 8 >= sizeof(scheme) ||
+                (!legacy && strncmp(e->d_name, ENTRY_PREFIX, prefix)) || strcmp(e->d_name + n - 8, ".desktop"))
                 continue;
             memcpy(scheme, e->d_name + prefix, n - prefix - 8);
             scheme[n - prefix - 8] = 0;
-            if (listed(p, scheme) || (p->full && !listed(p->all, scheme)))
+            if (!legacy && (listed(p, scheme) || (p->full && !listed(p->all, scheme))))
                 continue;
             snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
             size_t length;

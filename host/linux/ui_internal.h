@@ -42,7 +42,7 @@ uint64_t mime_ui_url(const MimeShellUrl *url);
 uint64_t mime_ui_protocols(const MimeShellProtocols *protocols);
 /* shell.c: a progress view of plasma's job server for MIME_DIALOG_PROGRESS, UPDATE and END, false without one. */
 bool mime_shell_job(const MimeShellDialog *dialog, const char *text);
-/* application id and launcher entry name: "mime." plus the user model id, or "mime" when absent. */
+/* application id and launcher entry name: mime's id, a dot and the user model id, or mime's id alone when absent. */
 void mime_app_id_for(const char *aumid, char *out, size_t size);
 /* launcher notifications for window configuration, window destruction and process exit. */
 void mime_launcher_window_seen(uint32_t id, uint32_t process_id);

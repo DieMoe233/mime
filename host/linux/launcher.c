@@ -1,7 +1,7 @@
 /*
- * groups guest Windows by AppUserModelID using "mime." plus a filename-safe ID, matching desktop.c entries. Windows
- * without IDs use "Mime". com.canonical.Unity.LauncherEntry signals publish taskbar progress, badge counts and
- * attention requests to compatible desktops; attention also flashes the window.
+ * groups guest Windows by AppUserModelID using mime's id, a dot and a filename-safe ID, matching desktop.c entries.
+ * Windows without IDs use mime's id alone. com.canonical.Unity.LauncherEntry signals publish taskbar progress, badge
+ * counts and attention requests to compatible desktops; attention also flashes the window.
  */
 #include "ui_internal.h"
 
@@ -47,14 +47,14 @@ static Process g_processes[MAX_PROCESSES];
 static Sent g_sent[64];
 static uint64_t g_serial;
 
-/* "mime." and the id, or "mime" for none. */
+/* mime's id, a dot and the user model id, or mime's id alone for none. */
 void mime_app_id_for(const char *aumid, char *out, size_t size)
 {
     if (!aumid || !*aumid) {
-        mime_strlcpy(out, "mime", size);
+        mime_strlcpy(out, MIME_APP_ID, size);
         return;
     }
-    size_t n = (size_t)snprintf(out, size, "mime.");
+    size_t n = (size_t)snprintf(out, size, MIME_APP_ID ".");
     for (const char *p = aumid; *p && n + 1 < size; p++)
         out[n++] = isalnum((unsigned char)*p) || *p == '.' || *p == '_' || *p == '-' ? *p : '-';
     out[n] = 0;

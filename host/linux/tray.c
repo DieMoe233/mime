@@ -130,7 +130,7 @@ static int item_property(sd_bus *bus, const char *path, const char *interface, c
         return get_string(reply, "ApplicationStatus");
     if (!strcmp(property, "Id")) {
         char id[160];
-        snprintf(id, sizeof(id), "mime-%d-%u", (int)getpid(), item->id);
+        snprintf(id, sizeof(id), MIME_APP_ID "-%d-%u", (int)getpid(), item->id);
         return get_string(reply, id);
     }
     if (!strcmp(property, "Title"))

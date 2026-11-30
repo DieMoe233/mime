@@ -110,7 +110,7 @@ static void write_icon(MimePwProgram *program, const char *image, void *ico, siz
     uint32_t hash = 2166136261u;
     for (const char *p = image; *p; p++)
         hash = (hash ^ (uint8_t)tolower((unsigned char)*p)) * 16777619u;
-    char name[sizeof(program->icon)] = "mime-audio-";
+    char name[sizeof(program->icon)] = MIME_APP_ID "-audio-";
     size_t n = strlen(name);
     for (const char *p = program->binary; *p && *p != '.' && n + 10 < sizeof(name); p++)
         name[n++] = isalnum((unsigned char)*p) ? (char)tolower((unsigned char)*p) : '-';

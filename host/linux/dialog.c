@@ -144,7 +144,7 @@ static void put_json(char *out, size_t size, const char *key, const char *text)
 
 static void scene_state_path(uint32_t id, char *path, size_t size)
 {
-    snprintf(path, size, "%s/mime-dialog-%d-%u.json", getenv("XDG_RUNTIME_DIR"), (int)getpid(), id);
+    snprintf(path, size, "%s/" MIME_APP_ID "-dialog-%d-%u.json", getenv("XDG_RUNTIME_DIR"), (int)getpid(), id);
 }
 
 /* what the scene shows: the instruction is its heading, as the alert of macOS has it. */
@@ -232,7 +232,7 @@ static bool scene_prepare(const MimeShellDialog *d, char *tool, size_t tool_size
 {
     if (!scene_tool(tool, tool_size))
         return false;
-    snprintf(scene, scene_size, "%s/mime-dialog.qml", getenv("XDG_RUNTIME_DIR"));
+    snprintf(scene, scene_size, "%s/" MIME_APP_ID "-dialog.qml", getenv("XDG_RUNTIME_DIR"));
     scene_state_path(d->id, state, state_size);
     return write_file(scene, g_scene, sizeof(g_scene)) && scene_state(d, state);
 }
