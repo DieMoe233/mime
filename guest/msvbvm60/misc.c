@@ -82,23 +82,15 @@ static void make(const VbClassInfo *info, void **slot)
 {
     if (info->flags & 1) {
         void *form = VbNewProjectObject(info);
-        if (!form) {
-            VbOutputDebug("msvbvm60: New of a class module of the project is not implemented\n");
+        if (!form)
             VbRaise(VBERR_CANNOT_CREATE_OBJECT);
-        }
         *slot = form;
         return;
     }
     void *object;
     HRESULT hr = create_object(info, &object);
-    if (FAILED(hr)) {
-        char text[160];
-        const CLSID *c = info->clsid;
-        wsprintfA(text, "msvbvm60: New failed %08X for {%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}\n", (unsigned)hr, (unsigned)c->Data1, c->Data2,
-                  c->Data3, c->Data4[0], c->Data4[1], c->Data4[2], c->Data4[3], c->Data4[4], c->Data4[5], c->Data4[6], c->Data4[7]);
-        VbOutputDebug(text);
+    if (FAILED(hr))
         VbRaiseHr(hr);
-    }
     *slot = object;
 }
 

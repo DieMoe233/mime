@@ -446,12 +446,6 @@ VB_STD VARIANT *vb_rtcCreateObject2(VARIANT *out, BSTR progid, BSTR server)
             VbRaiseHr(hr);
         }
     } else if (FAILED(bind_name(progid, &object))) {
-        char text[200];
-        char narrow[120];
-        WideCharToMultiByte(CP_ACP, 0, progid, -1, narrow, sizeof(narrow), nullptr, nullptr);
-        narrow[sizeof(narrow) - 1] = 0;
-        wsprintfA(text, "msvbvm60: CreateObject of %s failed, the class is not registered\n", narrow);
-        VbOutputDebug(text);
         VbRaise(VBERR_CANNOT_CREATE_OBJECT);
     }
     if (!object)

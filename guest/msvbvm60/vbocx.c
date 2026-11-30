@@ -445,9 +445,6 @@ static void fail_creation(VbCtl *c, const BYTE *rec, HRESULT hr)
     const DWORD *w = (const DWORD *)rec;
     if (rec && w[REC_FILE])
         MultiByteToWideChar(CP_ACP, 0, (const char *)rec + w[REC_FILE], -1, file, 64);
-    char debug[160];
-    wsprintfA(debug, "msvbvm60: the control %s of %s cannot be made: 0x%08lX\n", c->name, c->progid, (unsigned long)hr);
-    VbOutputDebug(debug);
     switch ((ULONG)hr) {
     case 0x80040154: /* REGDB_E_CLASSNOTREG */
     case 0x80040111: /* CLASS_E_CLASSNOTAVAILABLE */
@@ -559,10 +556,8 @@ void VbOcxCreate(VbCtl *c)
     query(o->unknown, &IID_OleObject, &o->object);
     query(o->unknown, &IID_OleInPlaceObject, &o->inplace_object);
     query(o->unknown, &IID_IDispatch, (void **)&o->dispatch);
-    if (!o->object) {
-        VbOutputDebug("msvbvm60: a control without IOleObject cannot be hosted\n");
+    if (!o->object)
         VbRaiseHr(E_NOINTERFACE);
-    }
     /* the order a container follows: the site, the data, the extent, the events, then the control goes live. */
     ((HRESULT(S *)(void *, void *))SLOT(o->object, 3))(o->object, &o->site.client);
     hr = load_control(o);
@@ -586,9 +581,6 @@ void VbOcxCreate(VbCtl *c)
     if (o->inplace_object)
         ((HRESULT(S *)(void *, HWND *))SLOT(o->inplace_object, 3))(o->inplace_object, &o->window);
     c->hwnd = o->window;
-    char debug[200];
-    wsprintfA(debug, "msvbvm60: hosted %s (%s) window %p events %s active %d\n", c->name, c->progid, o->window, o->has_events ? "yes" : "no", o->active);
-    VbOutputDebug(debug);
     position(o);
     if (o->window && VbCtlNumber(c, "Visible") == 0)
         ShowWindow(o->window, SW_HIDE);
@@ -882,13 +874,7 @@ static HRESULT S ext_invoke(void *self, DISPID id, const GUID *iid, LCID lcid, W
         return E_POINTER;
     if (id >= EXTENDER_ID && id < EXTENDER_ID + 0x1000)
         return extender_member(c, (ExtMember)(id - EXTENDER_ID), flags, params, result);
-    HRESULT hr = c->ocx->dispatch->lpVtbl->Invoke(c->ocx->dispatch, id, iid, lcid, flags, params, result, ei, bad);
-    if (FAILED(hr)) {
-        char debug[160];
-        wsprintfA(debug, "msvbvm60: Invoke of %d with flags %X on %s failed: 0x%08lX\n", (int)id, (unsigned)flags, c->name, (unsigned long)hr);
-        VbOutputDebug(debug);
-    }
-    return hr;
+    return c->ocx->dispatch->lpVtbl->Invoke(c->ocx->dispatch, id, iid, lcid, flags, params, result, ei, bad);
 }
 
 #define EXTENDER_SLOTS 200
@@ -896,9 +882,6 @@ static HRESULT S ext_invoke(void *self, DISPID id, const GUID *iid, LCID lcid, W
 /* the slots of the interface of the extender that compiled code calls directly come here with their number. */
 LONG VbOcxSlot(VbCtl *c, int slot, DWORD *args)
 {
-    char debug[120];
-    wsprintfA(debug, "msvbvm60: slot %d of the extender of %s is called with %08lX %08lX\n", slot, c->name, (unsigned long)args[0], (unsigned long)args[1]);
-    VbOutputDebug(debug);
     return E_NOTIMPL;
 }
 

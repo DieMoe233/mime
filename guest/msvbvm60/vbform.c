@@ -854,17 +854,6 @@ static void read_back(VbCtl *c)
     }
 }
 
-static BOOL g_trace_unknown = TRUE;
-
-static void report_slot(VbCtl *c, int slot, const char *what)
-{
-    if (!g_trace_unknown)
-        return;
-    char text[160];
-    wsprintfA(text, "msvbvm60: %s slot %d of %s (%s) is not implemented\n", what, slot, g_classes[c->cls].name, c->name);
-    VbOutputDebug(text);
-}
-
 static LONG library_error(LONG number);
 static LONG make_picture(UINT type, HANDLE handle, IDispatch **out);
 static LONG clipboard_method(VbCtl *c, int method, DWORD *args);
@@ -917,7 +906,6 @@ static HRESULT call_method(VbCtl *c, int slot, const VBSLOT *s, DWORD *args)
     } else if (s->kind == 3 && s->index == 0) {
         return S_OK;
     }
-    report_slot(c, slot, "method");
     return S_OK;
 }
 
@@ -942,15 +930,9 @@ LONG __cdecl vb_dispatch(int slot, DWORD *frame)
                 return (LONG)(LONG_PTR)t;
             }
         }
-        {
-            char text[120];
-            wsprintfA(text, "msvbvm60: the form %s has no control of index %d for the accessor slot %d\n", c->name, index, slot);
-            VbOutputDebug(text);
-        }
         return 0;
     }
     if (slot < 0 || slot >= cl->nslots) {
-        report_slot(c, slot, "member");
         /* a control with no layout yet takes the call and does nothing, so the program goes on without it. */
         if (!cl->slots && slot > 6) {
             if (slot >= 18)
@@ -1022,8 +1004,6 @@ LONG __cdecl vb_dispatch(int slot, DWORD *frame)
     case 3:
     case 4: return call_method(c, slot, s, args);
     }
-    if (slot > 6)
-        report_slot(c, slot, "member");
     return E_NOTIMPL;
 }
 
@@ -1093,12 +1073,8 @@ static LONG __stdcall obj_invoke(void *self, DISPID id, const IID *iid, LCID l, 
     if (c && c == c->form->self && (id < 0x10000 || id >= 0x10000 + g_classes[c->cls].nprops))
         return VbMemberInvoke(c->form->instance, c->form->vtable, c->form->object->descriptor,
                               (const BYTE *)(ULONG_PTR)*(const DWORD *)(c->form->object->info + 0xC), id, flags, params, result, ei, bad);
-    if (!c || k < 0 || k >= g_classes[c->cls].nprops) {
-        char text[160];
-        wsprintfA(text, "msvbvm60: Invoke of member %d (%X) with flags %X on %s is not known\n", (int)id, (unsigned)id, (unsigned)flags, c ? c->name : "?");
-        VbOutputDebug(text);
+    if (!c || k < 0 || k >= g_classes[c->cls].nprops)
         return DISP_E_MEMBERNOTFOUND;
-    }
     const VBPROP *p = prop_of(c, k);
     if (flags & (DISPATCH_PROPERTYPUT | DISPATCH_PROPERTYPUTREF)) {
         if (!params->cArgs)
@@ -2568,16 +2544,10 @@ static LONG __stdcall global_save_picture(void *self, IDispatch *picture, BSTR f
     return hr;
 }
 
-static LONG global_unsupported(int slot)
+static LONG __stdcall global_unsupported(void *self)
 {
-    char text[100];
-    wsprintfA(text, "msvbvm60: slot %d of the global object of the library is not implemented\n", slot);
-    VbOutputDebug(text);
     return E_NOTIMPL;
 }
-
-#define UNSUPPORTED(N) static LONG __stdcall global_unsupported_##N(void *self) { return global_unsupported(N); }
-UNSUPPORTED(20) UNSUPPORTED(21) UNSUPPORTED(22) UNSUPPORTED(23)
 
 const GUID CLSID_VbGlobal = {0xFCFB3D23, 0xA0FA, 0x1068, {0xA7, 0x38, 0x08, 0x00, 0x2B, 0x33, 0x71, 0xB5}};
 
@@ -2611,10 +2581,10 @@ void *VbNewGlobal(void)
         vtable[17] = global_load_picture;
         vtable[18] = global_load_string_long;
         vtable[19] = global_empty_collection;
-        vtable[20] = global_unsupported_20;
-        vtable[21] = global_unsupported_21;
-        vtable[22] = global_unsupported_22;
-        vtable[23] = global_unsupported_23;
+        vtable[20] = global_unsupported;
+        vtable[21] = global_unsupported;
+        vtable[22] = global_unsupported;
+        vtable[23] = global_unsupported;
         global.vtable = vtable;
         global.refs = 1;
     }

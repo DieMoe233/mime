@@ -241,10 +241,8 @@ const WCHAR *VbErrorText(LONG number)
 /* an error nothing handles ends the program with its dialog, and End ends it without. */
 void VbTerminateWithError(LONG number)
 {
-    if (number == VBERR_END) {
-        VbOutputDebug("msvbvm60: End\n");
+    if (number == VBERR_END)
         ExitProcess(0);
-    }
     WCHAR title[64], text[600], head[80];
     VbThread *t = VbThreadState();
     VbProjectTitle(title, 64);
@@ -254,9 +252,6 @@ void VbTerminateWithError(LONG number)
         wsprintfW(head, L"Run-time error '%d':", (int)number);
     const WCHAR *description = t->err_description && t->err_description[0] ? t->err_description : VbErrorText(number);
     wsprintfW(text, L"%s\n\n%s", head, description);
-    char debug[96];
-    wsprintfA(debug, "msvbvm60: Run-time error '%d'\n", (int)number);
-    VbOutputDebug(debug);
     MessageBoxW(nullptr, text, title, MB_OK | MB_ICONSTOP);
     ExitProcess(1);
 }
@@ -318,17 +313,11 @@ VB_C __attribute__((noreturn)) void vb_ThunRTMain(const VbHeader *header)
     HINSTANCE exe = GetModuleHandleW(nullptr);
     CoInitialize(nullptr);
     register_classes(exe);
-    {
-        char text[160];
-        wsprintfA(text, "msvbvm60: starting, sub main %08X, %u forms, startup flags %08X\n", (unsigned)header->sub_main, (unsigned)header->form_count, (unsigned)header->thread_flags);
-        VbOutputDebug(text);
-    }
     VbLoadProject(header);
     if (header->sub_main) {
         /* a project that starts with Sub Main runs it, then the loop stays while forms are open. */
         SubMainFn main_proc = (SubMainFn)(ULONG_PTR)header->sub_main;
         main_proc();
-        VbOutputDebug("msvbvm60: sub main returned\n");
     } else if (!VbStartForms(exe)) {
         VbOutputDebug("msvbvm60: the first form could not be made\n");
     }
