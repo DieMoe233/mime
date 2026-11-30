@@ -198,7 +198,11 @@ static void layout(WND *w, MENU *m, LONG x, LONG y, LONG width)
         }
     }
     FONT_INSTANCE *fi = menu_font(dpi);
-    LONG char_width = fi ? fi->Metrics.tmAveCharWidth : 6;
+    /* measured on windows 11: the padding of the items stays the character of the font the session started with
+       when SPI_SETNONCLIENTMETRICS gives menus another. */
+    LOGFONTW base = W32MessageFontForDpi(dpi);
+    FONT_INSTANCE *bf = FontRealize(&base, dpi);
+    LONG char_width = bf ? bf->Metrics.tmAveCharWidth : fi ? fi->Metrics.tmAveCharWidth : 6;
     LONG row = MetricsGet(SM_CYMENU, dpi) - 1;
     LONG cx = 0, cy = 0, row_height = 0, first_justified = -1;
     BOOLEAN mdi = m->Count && m->Items[0].SystemBitmap && (ULONG_PTR)m->Items[0].Bitmap == 1 && m->Items[0].SubMenu;

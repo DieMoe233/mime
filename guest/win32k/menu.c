@@ -420,9 +420,16 @@ static MENU *system_menu(WND *w, BOOLEAN create)
     BOOLEAN mdi = (w->ExStyle & WS_EX_MDICHILD) != 0;
     const SYSMENU_ENTRY *entries = mdi ? g_child_sysmenu : g_sysmenu;
     ULONG count = mdi ? RTL_NUMBER_OF(g_child_sysmenu) : RTL_NUMBER_OF(g_sysmenu);
-    for (ULONG i = 0; i < count; i++)
-        append_item(m, entries[i].Id, entries[i].Text, entries[i].Text ? MFT_STRING : MFT_SEPARATOR,
-                    entries[i].Id == SC_CLOSE ? MFS_DEFAULT : 0);
+    /*
+     * measured on windows 11: the menu of an mdi child comes as user32's resource has it, its separators and
+     * Minimize grayed and no default, until the child's menu is shown.
+     */
+    for (ULONG i = 0; i < count; i++) {
+        UINT state = entries[i].Id == SC_CLOSE ? MFS_DEFAULT : 0;
+        if (mdi)
+            state = !entries[i].Text ? MFS_GRAYED : entries[i].Id == SC_MINIMIZE ? MF_GRAYED : 0;
+        append_item(m, entries[i].Id, entries[i].Text, entries[i].Text ? MFT_STRING : MFT_SEPARATOR, state);
+    }
     m->SystemOf = w;
     m->OwnerPid = w->Thread ? w->Thread->Process->Pid : m->OwnerPid;
     w->SystemMenu = (HMENU)m->Header.Handle;
@@ -438,7 +445,8 @@ static MENU *system_menu(WND *w, BOOLEAN create)
         touch(holder);
     }
     DeskTouchObject(&w->Header);
-    MenuRefreshWindowState(w);
+    if (!mdi)
+        MenuRefreshWindowState(w);
     return m;
 }
 
@@ -518,6 +526,19 @@ BOOL NTAPI NtUserThunkedMenuItemInfo(HMENU menu, UINT item, BOOL by_position, BO
                 pos = index;
             else
                 owner = m;
+        }
+        /*
+         * xxxInsertMenuItem: in a bar, an item that is not itself an mdi button goes before the buttons a maximized
+         * mdi child left at its end, and after the icon of its system menu at the start.
+         */
+        BOOLEAN mdi_item = (mii.fMask & MIIM_BITMAP) && (ULONG_PTR)mii.hbmpItem - 1 <= 6;
+        if (!owner->Popup && owner->Count && !mdi_item) {
+            if (pos) {
+                while (pos > 1 && (ULONG_PTR)owner->Items[pos - 1].Bitmap - 1 < 6)
+                    pos--;
+            } else if ((ULONG_PTR)owner->Items[0].Bitmap == 1) {
+                pos = 1;
+            }
         }
         if (insert_slot(owner, pos)) {
             ok = apply_info(owner, &owner->Items[pos], &mii, text, chars);
