@@ -120,6 +120,11 @@ void FrameAdjustRect(RECT *r, DWORD style, DWORD ex_style, UINT dpi)
     r->bottom += m.Border + m.Edge;
 }
 
+BOOLEAN FrameLeftScrollBar(DWORD ex_style)
+{
+    return ((ex_style & WS_EX_LEFTSCROLLBAR) != 0) != ((ex_style & WS_EX_LAYOUTRTL) != 0);
+}
+
 void FrameClientFromWindow(RECT *r, DWORD style, DWORD ex_style, UINT dpi)
 {
     FRAME_METRICS m;
@@ -128,7 +133,10 @@ void FrameClientFromWindow(RECT *r, DWORD style, DWORD ex_style, UINT dpi)
     r->right -= m.Border + m.Edge;
     r->top += m.Top + m.Edge;
     r->bottom -= m.Border + m.Edge;
-    if (style & WS_VSCROLL)
+    /* as FindNCHit of user32: the vertical scroll bar is on the left with WS_EX_LEFTSCROLLBAR or WS_EX_LAYOUTRTL, not both. */
+    if ((style & WS_VSCROLL) && FrameLeftScrollBar(ex_style))
+        r->left += MetricsGet(SM_CXVSCROLL, dpi);
+    else if (style & WS_VSCROLL)
         r->right -= MetricsGet(SM_CXVSCROLL, dpi);
     if (style & WS_HSCROLL)
         r->bottom -= MetricsGet(SM_CYHSCROLL, dpi);
@@ -487,7 +495,8 @@ LRESULT FrameHitTest(WND *w, POINT pt)
     RECT inner = w->WindowRect;
     FrameClientFromWindow(&inner, w->Style & ~(WS_VSCROLL | WS_HSCROLL), w->ExStyle, dpi);
     if (RectContains(&inner, pt.x, pt.y)) {
-        if ((w->Style & WS_VSCROLL) && pt.x >= w->ClientRect.right)
+        BOOLEAN left = FrameLeftScrollBar(w->ExStyle);
+        if ((w->Style & WS_VSCROLL) && (left ? pt.x < w->ClientRect.left : pt.x >= w->ClientRect.right))
             return (w->Style & WS_HSCROLL) && pt.y >= w->ClientRect.bottom ? HTSIZE : HTVSCROLL;
         if ((w->Style & WS_HSCROLL) && pt.y >= w->ClientRect.bottom)
             return HTHSCROLL;

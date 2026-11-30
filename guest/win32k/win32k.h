@@ -1325,6 +1325,7 @@ BOOLEAN FrameHasCaption(DWORD style, DWORD ex_style);
 LONG FrameThemedButtonWidth(UINT dpi);
 void FrameGetMetrics(DWORD style, DWORD ex_style, UINT dpi, FRAME_METRICS *m);
 void FrameAdjustRect(RECT *r, DWORD style, DWORD ex_style, UINT dpi);
+BOOLEAN FrameLeftScrollBar(DWORD ex_style);
 void FrameClientFromWindow(RECT *r, DWORD style, DWORD ex_style, UINT dpi);
 LRESULT FrameHitTest(WND *w, POINT pt);
 void FramePaint(WND *w);

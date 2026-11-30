@@ -2155,7 +2155,11 @@ static LRESULT def_proc(WND *w, UINT msg, WPARAM wparam, LPARAM lparam, BOOLEAN 
         LONG bar = 0;
         if (!(w->Style & WS_CHILD) && !(w->Style & WS_MINIMIZE))
             bar = MenuBarCompute(w, inner.left - r.left, inner.top - r.top, inner.right - inner.left);
-        FrameClientFromWindow(&r, w->Style, w->ExStyle, dpi);
+        /* the rectangle is in the coordinates of the parent, the other way round when the parent is mirrored. */
+        DWORD ex_style = w->ExStyle;
+        if (w->Parent && w->Parent != WndDesktop() && (w->Parent->ExStyle & WS_EX_LAYOUTRTL))
+            ex_style ^= WS_EX_LEFTSCROLLBAR;
+        FrameClientFromWindow(&r, w->Style, ex_style, dpi);
         if (bar) {
             r.top += bar;
             if (r.bottom < r.top)

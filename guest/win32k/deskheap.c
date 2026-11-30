@@ -108,6 +108,8 @@
  * 0x40020048 and a child 0x00020000, with 0x80000700 and 0x80000710 after them.
  */
 #define STATE_HASMENU 0x00000001u
+#define STATE_HASVERTICALSCROLLBAR 0x00000002u
+#define STATE_HASHORIZONTALSCROLLBAR 0x00000004u
 #define STATE_HASCAPTION 0x00000008u
 #define STATE_SENDSIZEMOVEMSGS 0x00000010u
 #define STATE_MSGBOX 0x00000020u
@@ -479,6 +481,11 @@ static void write_window(WND *w)
     if (!desktop) {
         if ((w->Style & WS_CAPTION) == WS_CAPTION)
             state |= STATE_HASCAPTION;
+        /* FindNCHit of user32 tests the scroll bars by these, not by the style. */
+        if ((w->Style & WS_VSCROLL) && !(w->Style & WS_MINIMIZE))
+            state |= STATE_HASVERTICALSCROLLBAR;
+        if ((w->Style & WS_HSCROLL) && !(w->Style & WS_MINIMIZE))
+            state |= STATE_HASHORIZONTALSCROLLBAR;
         if (!(w->Style & WS_CHILD) && w->Id)
             state |= STATE_HASMENU;
         if (w->Flags & WNDF_SENDSIZEMOVE)

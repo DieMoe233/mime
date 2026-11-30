@@ -39,7 +39,9 @@ static BOOLEAN bar_rect(const WND *w, int bar, RECT *r)
 {
     RECT c = w->ClientRect;
     UINT dpi = WndGetDpi((WND *)w);
-    if (bar == SB_VERT && (w->Style & WS_VSCROLL))
+    if (bar == SB_VERT && (w->Style & WS_VSCROLL) && FrameLeftScrollBar(w->ExStyle))
+        *r = (RECT){c.left - MetricsGet(SM_CXVSCROLL, dpi), c.top, c.left, c.bottom};
+    else if (bar == SB_VERT && (w->Style & WS_VSCROLL))
         *r = (RECT){c.right, c.top, c.right + MetricsGet(SM_CXVSCROLL, dpi), c.bottom};
     else if (bar == SB_HORZ && (w->Style & WS_HSCROLL))
         *r = (RECT){c.left, c.bottom, c.right, c.bottom + MetricsGet(SM_CYHSCROLL, dpi)};
