@@ -1853,7 +1853,8 @@ static void run(LOOP *l)
                 notify(l, WM_ENTERIDLE, MSGF_MENU, (LPARAM)(l->Depth > 0 ? l->Levels[l->Depth - 1].Window : l->Owner));
             continue;
         }
-        if (l->Done || !MsgPeek(t, &msg, nullptr, 0, 0, PM_NOREMOVE, TRUE))
+        /* the wait of a thread being ended returns at once with a WM_QUIT that is in no queue, so the loop ends. */
+        if (l->Done || !MsgPeek(t, &msg, nullptr, 0, 0, PM_NOREMOVE, TRUE) || PsIsThreadTerminating(t->Thread))
             break;
         /* a press outside the menus closes them and stays in the queue, for the window it is on. */
         if (outside_press(l, &msg)) {
