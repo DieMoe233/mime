@@ -664,11 +664,11 @@ static BOOLEAN load_theme(void)
     SIZE_T size = 0;
     g_theme.File = read_whole_file(L"\\SystemRoot\\Resources\\Themes\\aero\\aero.msstyles", &size);
     if (!g_theme.File) {
-        W32Trace("win32k: aero.msstyles not found, using the built in frame\n");
+        DbgPrint("win32k: aero.msstyles not found, using the built in frame\n");
         return FALSE;
     }
     if (!mime_msstyles_open(&g_theme.Theme, g_theme.File, size, nullptr, 0, &g_frame_alloc)) {
-        W32Trace("win32k: cannot parse aero.msstyles\n");
+        DbgPrint("win32k: cannot parse aero.msstyles\n");
         return FALSE;
     }
     for (int i = 0; i < CLASS_COUNT; i++)

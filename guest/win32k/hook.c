@@ -117,14 +117,8 @@ LRESULT HookInvoke(HOOK *h, int code, WPARAM wparam, LPARAM lparam, ULONG size)
             break;
         }
     }
-    if (size && !msg && !at) {
-        static ULONG reported;
-        if (!(reported & (1u << (h->Id + 1)))) {
-            reported |= 1u << (h->Id + 1);
-            DbgPrint("win32k: hook %d with a structure of %u bytes is not called yet\n", h->Id, size);
-        }
+    if (size && !msg && !at)
         return 0;
-    }
     UCHAR m[32 + 56] = {};
     *(PULONG)(m + 0) = (ULONG)(code & 0xFFFF) | (ULONG)(h->Id & 0xFFFF) << 16;
     *(PULONG64)(m + 8) = wparam;

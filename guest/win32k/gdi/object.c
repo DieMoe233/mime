@@ -52,7 +52,7 @@ HANDLE GdiCreateHandle(GDI_OBJECT *object, UCHAR type)
             return object->Handle;
         }
     }
-    W32Trace("win32k: gdi handle table full\n");
+    DbgPrint("win32k: gdi handle table full\n");
     return nullptr;
 }
 

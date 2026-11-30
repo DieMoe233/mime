@@ -844,7 +844,5 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
     CursorInitialize();
     UserLeave();
     InputInitialize();
-    DbgPrint("win32k: window manager ready, display %dx%d at %u dpi\n", W32Display.Width, W32Display.Height,
-             W32Display.Dpi);
     return STATUS_SUCCESS;
 }

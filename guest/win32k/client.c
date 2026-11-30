@@ -473,18 +473,6 @@ static void head_of(MSG_HEAD *h, ULONG64 pwnd, UINT msg, WPARAM wparam)
     h->Wparam = wparam;
 }
 
-static BOOLEAN g_reported[0x400 / 8];
-
-static LRESULT unsupported(UINT msg, ULONG kind)
-{
-    if (msg < 0x400 && !(g_reported[msg / 8] & (1u << (msg % 8)))) {
-        g_reported[msg / 8] |= (UCHAR)(1u << (msg % 8));
-        DbgPrint("win32k: no call of user32 for message %x with data of kind %u, function %u\n", msg, kind,
-                 g_message_fn[msg]);
-    }
-    return 0;
-}
-
 /*
  * the messages of a structure placed after the parameters, with the extra parameter and the dispatcher after it:
  * the part of the message that comes back is the structure.
@@ -932,7 +920,7 @@ static LRESULT call_message(WND *w, ULONG64 xparam, ULONG64 xpfn, BOOLEAN ansi, 
     if (fn == SFN_INCBOXSTRING || fn == SFN_INLBOXSTRING)
         fn = value ? SFN_DWORD : SFN_INSTRING;
     if (kind == MIME_LPARAM_CREATESTRUCT && fn != SFN_INLPCREATESTRUCT)
-        return unsupported(msg, kind);
+        return 0;
     switch (fn) {
     case SFN_DWORD:
     case SFN_DWORD2:
@@ -946,7 +934,7 @@ static LRESULT call_message(WND *w, ULONG64 xparam, ULONG64 xpfn, BOOLEAN ansi, 
     case SFN_INWPARAMDBCSCHAR:
     case SFN_INWPARAMCHAR: {
         if (!value && lparam)
-            return unsupported(msg, kind);
+            return 0;
         FNDWORDMSG m = {};
         BOOLEAN chars = fn == SFN_INWPARAMCHAR || fn == SFN_INWPARAMDBCSCHAR;
         head_of(&m.Head, pwnd, msg, chars ? char_for(wparam, ansi) : wparam);
@@ -963,25 +951,25 @@ static LRESULT call_message(WND *w, ULONG64 xparam, ULONG64 xpfn, BOOLEAN ansi, 
     }
     case SFN_INLPCREATESTRUCT:
         if (kind != MIME_LPARAM_CREATESTRUCT || !data)
-            return unsupported(msg, kind);
+            return 0;
         return call_createstruct(w, pwnd, msg, wparam, data, size, ansi, xparam, xpfn);
     case SFN_INSTRINGNULL:
     case SFN_INSTRING:
         if (!value && !data)
-            return unsupported(msg, kind);
+            return 0;
         if (value && lparam)
-            return unsupported(msg, kind);
+            return 0;
         return call_instring(w, fn == SFN_INSTRING ? FI_INSTRING : FI_INSTRINGNULL, pwnd, msg, wparam, (PCWSTR)data,
                              size, ansi, xparam, xpfn);
     case SFN_OUTSTRING:
         if (!data)
-            return unsupported(msg, kind);
+            return 0;
         return call_outstring(w, pwnd, msg, wparam, (PWSTR)data, size, ansi, xparam, xpfn, OUT_TEXT);
     case SFN_OUTCBOXSTRING:
     case SFN_OUTLBOXSTRING: {
         /* SfnOUTLBOXSTRING: an owner drawn list that keeps no strings gives the value of the item. */
         if (!data)
-            return unsupported(msg, kind);
+            return 0;
         BOOLEAN strings = (w->Style & (fn == SFN_OUTCBOXSTRING ? 0x200u : 0x40u)) || !(w->Style & 0x30);
         return call_outstring(w, pwnd, msg, wparam, (PWSTR)data, size, ansi && strings, xparam, xpfn,
                               strings ? OUT_ITEM : OUT_DATA);
@@ -996,63 +984,50 @@ static LRESULT call_message(WND *w, ULONG64 xparam, ULONG64 xpfn, BOOLEAN ansi, 
     }
     case SFN_COPYDATA:
         if (value && lparam)
-            return unsupported(msg, kind);
+            return 0;
         return call_copydata(w, pwnd, msg, wparam, data, size, xparam, xpfn);
     case SFN_INOUTNCCALCSIZE:
         if (!data)
-            return unsupported(msg, kind);
+            return 0;
         return call_nccalcsize(w, pwnd, msg, wparam, data, size, xparam, xpfn);
     case SFN_INOUTLPPOINT5:
-        return data ? call_struct(w, FI_INOUTLPPOINT5, pwnd, msg, wparam, data, size, 40, TRUE, xparam, xpfn)
-                    : unsupported(msg, kind);
+        return data ? call_struct(w, FI_INOUTLPPOINT5, pwnd, msg, wparam, data, size, 40, TRUE, xparam, xpfn) : 0;
     case SFN_INOUTLPWINDOWPOS:
-        return data ? call_struct(w, FI_INOUTLPWINDOWPOS, pwnd, msg, wparam, data, size, 40, TRUE, xparam, xpfn)
-                    : unsupported(msg, kind);
+        return data ? call_struct(w, FI_INOUTLPWINDOWPOS, pwnd, msg, wparam, data, size, 40, TRUE, xparam, xpfn) : 0;
     case SFN_INLPWINDOWPOS:
-        return data ? call_struct(w, FI_INLPWINDOWPOS, pwnd, msg, wparam, data, size, 40, FALSE, xparam, xpfn)
-                    : unsupported(msg, kind);
+        return data ? call_struct(w, FI_INLPWINDOWPOS, pwnd, msg, wparam, data, size, 40, FALSE, xparam, xpfn) : 0;
     case SFN_INOUTLPRECT:
-        return data ? call_struct(w, FI_INOUTLPRECT, pwnd, msg, wparam, data, size, 16, TRUE, xparam, xpfn)
-                    : unsupported(msg, kind);
+        return data ? call_struct(w, FI_INOUTLPRECT, pwnd, msg, wparam, data, size, 16, TRUE, xparam, xpfn) : 0;
     case SFN_INOUTSTYLECHANGE:
-        return data ? call_struct(w, FI_INOUTSTYLECHANGE, pwnd, msg, wparam, data, size, 8, TRUE, xparam, xpfn)
-                    : unsupported(msg, kind);
+        return data ? call_struct(w, FI_INOUTSTYLECHANGE, pwnd, msg, wparam, data, size, 8, TRUE, xparam, xpfn) : 0;
     case SFN_INOUTLPSIZE:
-        return data ? call_struct(w, FI_INOUTLPSIZE, pwnd, msg, wparam, data, size, 8, TRUE, xparam, xpfn)
-                    : unsupported(msg, kind);
+        return data ? call_struct(w, FI_INOUTLPSIZE, pwnd, msg, wparam, data, size, 8, TRUE, xparam, xpfn) : 0;
     case SFN_INLPHLPSTRUCT:
-        return data ? call_inhelp(w, pwnd, msg, wparam, data, size, xparam, xpfn) : unsupported(msg, kind);
+        return data ? call_inhelp(w, pwnd, msg, wparam, data, size, xparam, xpfn) : 0;
     case SFN_INLPDRAWITEMSTRUCT:
-        return data ? call_struct(w, FI_INLPDRAWITEMSTRUCT, pwnd, msg, wparam, data, size, 64, FALSE, xparam, xpfn)
-                    : unsupported(msg, kind);
+        return data ? call_struct(w, FI_INLPDRAWITEMSTRUCT, pwnd, msg, wparam, data, size, 64, FALSE, xparam, xpfn) : 0;
     case SFN_INOUTLPMEASUREITEMSTRUCT:
         return data ? call_struct(w, FI_INOUTLPMEASUREITEMSTRUCT, pwnd, msg, wparam, data, size, 32, TRUE, xparam,
-                                  xpfn)
-                    : unsupported(msg, kind);
+                                  xpfn) : 0;
     case SFN_INLPDELETEITEMSTRUCT:
         return data ? call_struct(w, FI_INLPDELETEITEMSTRUCT, pwnd, msg, wparam, data, size, 32, FALSE, xparam, xpfn)
-                    : unsupported(msg, kind);
+                    : 0;
     case SFN_INLPCOMPAREITEMSTRUCT:
         return data ? call_struct(w, FI_INLPCOMPAREITEMSTRUCT, pwnd, msg, wparam, data, size, 56, FALSE, xparam, xpfn)
-                    : unsupported(msg, kind);
+                    : 0;
     case SFN_INOUTLPSCROLLINFO:
-        return data ? call_struct(w, FI_INOUTLPSCROLLINFO, pwnd, msg, wparam, data, size, 32, TRUE, xparam, xpfn)
-                    : unsupported(msg, kind);
+        return data ? call_struct(w, FI_INOUTLPSCROLLINFO, pwnd, msg, wparam, data, size, 32, TRUE, xparam, xpfn) : 0;
     case SFN_OUTLPCOMBOBOXINFO:
-        return data ? call_struct(w, FI_OUTLPCOMBOBOXINFO, pwnd, msg, wparam, data, size, 64, TRUE, xparam, xpfn)
-                    : unsupported(msg, kind);
+        return data ? call_struct(w, FI_OUTLPCOMBOBOXINFO, pwnd, msg, wparam, data, size, 64, TRUE, xparam, xpfn) : 0;
     case SFN_OUTLPSCROLLBARINFO:
-        return data ? call_struct(w, FI_OUTLPSCROLLBARINFO, pwnd, msg, wparam, data, size, 64, TRUE, xparam, xpfn)
-                    : unsupported(msg, kind);
+        return data ? call_struct(w, FI_OUTLPSCROLLBARINFO, pwnd, msg, wparam, data, size, 64, TRUE, xparam, xpfn) : 0;
     case SFN_INOUTMENUGETOBJECT:
-        return data ? call_struct(w, FI_INOUTMENUGETOBJECT, pwnd, msg, wparam, data, size, 32, TRUE, xparam, xpfn)
-                    : unsupported(msg, kind);
+        return data ? call_struct(w, FI_INOUTMENUGETOBJECT, pwnd, msg, wparam, data, size, 32, TRUE, xparam, xpfn) : 0;
     case SFN_INOUTNEXTMENU:
-        return data ? call_struct(w, FI_INOUTNEXTMENU, pwnd, msg, wparam, data, size, 24, TRUE, xparam, xpfn)
-                    : unsupported(msg, kind);
+        return data ? call_struct(w, FI_INOUTNEXTMENU, pwnd, msg, wparam, data, size, 24, TRUE, xparam, xpfn) : 0;
     case SFN_OUTLPRECT: {
         if (!data)
-            return unsupported(msg, kind);
+            return 0;
         FNNOLPARAMMSG m = {};
         head_of(&m.Head, pwnd, msg, wparam);
         m.Xparam = xparam;
@@ -1105,7 +1080,7 @@ static LRESULT call_message(WND *w, ULONG64 xparam, ULONG64 xpfn, BOOLEAN ansi, 
         return NT_SUCCESS(call_client(w, FI_DWORDOPTINLPMSG, m, sizeof(m), &r)) ? (LRESULT)r.Result : 0;
     }
     }
-    return unsupported(msg, kind);
+    return 0;
 }
 
 /* ------------------------------------------------------------------ extra bytes of windows */

@@ -1769,7 +1769,6 @@ LRESULT NTAPI NtUserMessageCall(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
         type = MIME_MSGCALL_BROADCAST;
         break;
     default:
-        DbgPrint("win32k: NtUserMessageCall of kind %x for message %x is not known\n", type, msg);
         return 0;
     }
     UserEnter();

@@ -154,6 +154,6 @@ void FontAskFor(PCWSTR face)
     }
     if (installed(family))
         return;
-    W32Trace("win32k: the font %ls is not installed after the request (%08x), the program is closed\n", family, (ULONG)status);
+    DbgPrint("win32k: the font %ls is not installed after the request (%08x), the program is closed\n", family, (ULONG)status);
     ZwTerminateProcess(NtCurrentProcess(), 1223 /* ERROR_CANCELLED */);
 }

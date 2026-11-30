@@ -15,7 +15,6 @@
 void *W32Alloc(SIZE_T size);  /* zeroed nonpaged pool. */
 void W32Free(void *p);
 PWSTR W32StrDup(PCWSTR s, SIZE_T chars);
-#define W32Trace(...) DbgPrint(__VA_ARGS__)
 void W32SetLastError(ULONG error); /* the calling thread's TEB LastErrorValue. */
 
 static inline LONG W32Min(LONG a, LONG b)

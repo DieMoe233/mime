@@ -295,8 +295,6 @@ static NTSTATUS build(void)
     *(PUSHORT)(psi + PSI_SYSTEM_DPI) = (USHORT)W32SystemDpi();
     all_dpi_metrics();
     UserSharedMonitors();
-    DbgPrint("csr: the server information of win32k keeps the metrics, the fonts, the atoms and the bitmaps of the "
-             "reference machine\n");
     return STATUS_SUCCESS;
 }
 
@@ -328,8 +326,6 @@ static NTSTATUS NTAPI connect(PVOID data, ULONG length)
             ULONG64 base = cell->Base == 1 ? (ULONG64)p->SharedBase : cell->Base == 2 ? (ULONG64)p->HandleBase : 0;
             *(PULONG64)((PUCHAR)data + cell->Offset) = base + cell->Value;
         }
-        DbgPrint("csr: process %u connects to win32k, server information at %p, handle table at %p\n",
-                 (ULONG)(ULONG_PTR)p->Pid, p->SharedBase, p->HandleBase);
     }
     UserLeave();
     return status;

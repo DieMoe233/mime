@@ -104,7 +104,7 @@ static BOOLEAN load_file(FONT_FILE *f)
     }
     if (!f->Data) {
         f->Failed = TRUE;
-        W32Trace("win32k: cannot load font %ws\n", f->Path);
+        DbgPrint("win32k: cannot load font %ws\n", f->Path);
     }
     return f->Data != nullptr;
 }
@@ -661,7 +661,7 @@ static void scan_fonts(void)
                                    FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN,
                                    FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, nullptr, 0);
     if (!NT_SUCCESS(status)) {
-        W32Trace("win32k: cannot open the fonts directory: %08x\n", status);
+        DbgPrint("win32k: cannot open the fonts directory: %08x\n", status);
         return;
     }
     UCHAR *buffer = W32Alloc(16384);
@@ -694,7 +694,6 @@ static void scan_fonts(void)
     }
     W32Free(buffer);
     ZwClose(dir);
-    W32Trace("win32k: %u font faces registered\n", g_face_count);
 }
 
 static void NTAPI scan_thread(PVOID context)

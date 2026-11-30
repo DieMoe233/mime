@@ -3428,7 +3428,6 @@ HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, const void *user_class, const vo
     if (!NT_SUCCESS(capture_large_string(user_class, &class_name, nullptr, &atom)) ||
         !NT_SUCCESS(capture_large_string(user_version ? user_version : user_class, &version_name, nullptr,
                                          &version_atom))) {
-        DbgPrint("win32k: CreateWindowEx pid %u: bad class pointer\n", (ULONG)(ULONG_PTR)PsGetCurrentProcessId());
         W32Free(class_name);
         W32SetLastError(ERROR_INVALID_PARAMETER);
         return nullptr;
