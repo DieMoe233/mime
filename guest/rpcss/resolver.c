@@ -1062,7 +1062,6 @@ RPC_STATUS RsRegisterInterface(RPC_IF_HANDLE spec)
 
 DWORD RsStartResolver(void)
 {
-    RsLog("the resolver starts in process %lu", GetCurrentProcessId());
     read_settings();
     g_local_mid = RsNewId();
     g_bindings_id = 1;

@@ -147,7 +147,6 @@ DWORD ElevateLaunchAs(HANDLE caller, DWORD pid, const ELEVATE_REQUEST *q, ELEVAT
             SvcLog("interactive user: %ls for process %lu has no token to give: %lu", q->CommandLine, pid, error);
             return error;
         }
-        SvcLog("interactive user: %ls is started for process %lu with the unelevated token", q->CommandLine, pid);
     } else {
         token = elevated_token(caller, &error, &elevation);
         CloseHandle(caller);
@@ -160,7 +159,6 @@ DWORD ElevateLaunchAs(HANDLE caller, DWORD pid, const ELEVATE_REQUEST *q, ELEVAT
             CloseHandle(token);
             return ERROR_CANCELLED;
         }
-        SvcLog("elevation: %ls for process %lu is approved without a prompt (no consent interface here)", q->CommandLine, pid);
     }
 
     HANDLE client = OpenProcess(PROCESS_DUP_HANDLE_ | PROCESS_CREATE_PROCESS_ | PROCESS_QUERY_LIMITED_INFORMATION_, FALSE, pid);

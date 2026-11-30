@@ -293,7 +293,6 @@ long WINAPI IROT_IMgotRegister_s(handle_t hRpc, PHPROCESS phProcess, MGOT_SECURI
 {
     *prpcstat = RPC_S_OK;
     memset(pToken, 0, sizeof(*pToken));
-    RsLog("IROT IMgotRegister is not served");
     return E_NOTIMPL;
 }
 
@@ -304,7 +303,6 @@ long WINAPI IROT_IMgotRevoke_s(handle_t hRpc, PHPROCESS phProcess, MGOT_SECURITY
     *prpcstat = RPC_S_OK;
     *ppifdObject = nullptr;
     *pfServerOnly = FALSE;
-    RsLog("IROT IMgotRevoke is not served");
     return E_NOTIMPL;
 }
 
@@ -319,7 +317,6 @@ long WINAPI IROT_IMgotGetObject_s(handle_t hRpc, PHPROCESS phProcess, MGOT_SECUR
     *ppifdObject = nullptr;
     *pfRegisteredByAppContainer = FALSE;
     *pRegisteringPid = 0;
-    RsLog("IROT IMgotGetObject is not served");
     return E_NOTIMPL;
 }
 
@@ -329,7 +326,6 @@ long WINAPI IROT_IMgotEnumRunning_s(handle_t hRpc, PHPROCESS phProcess, unsigned
 {
     *prpcstat = RPC_S_OK;
     *ppNames = nullptr;
-    RsLog("IROT IMgotEnumRunning is not served");
     return E_NOTIMPL;
 }
 

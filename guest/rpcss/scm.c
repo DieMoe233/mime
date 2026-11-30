@@ -498,7 +498,6 @@ long WINAPI ISCM_DecodeProxy_s(handle_t hRpc, PHPROCESS phProcess, unsigned long
     *prpcstat = RPC_S_OK;
     *pdwServerPid = *pdwServerTid = 0;
     *pui64ServerAddress = 0;
-    RsLog("ISCM DecodeProxy is not served");
     return E_NOTIMPL;
 }
 
@@ -521,7 +520,6 @@ long WINAPI ISCM_RegisterRacActivationToken_s(handle_t hRpc, PHPROCESS phProcess
 {
     *prpcstat = RPC_S_OK;
     *pId = 0;
-    RsLog("ISCM RegisterRacActivationToken is not served");
     return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
 }
 
@@ -538,7 +536,6 @@ long WINAPI ISCM_RegisterConsoleHandles_s(handle_t hRpc, PHPROCESS phProcess, un
 {
     *prpcstat = RPC_S_OK;
     *pId = 0;
-    RsLog("ISCM RegisterConsoleHandles is not served");
     return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
 }
 
@@ -573,16 +570,6 @@ void WINAPI ISCMLocalActivator_AddRef_s(handle_t hRpc)
 
 void WINAPI ISCMLocalActivator_Release_s(handle_t hRpc)
 {
-}
-
-static void log_request(const char *what, const MInterfacePointer *p)
-{
-    char hex[3 * 96 + 1];
-    ULONG n = p ? (p->ulCntData < 96 ? p->ulCntData : 96) : 0;
-    for (ULONG i = 0; i < n; i++)
-        _snprintf(hex + 3 * i, 4, "%02x ", p->abData[i]);
-    hex[3 * n] = 0;
-    RsLog("%s: activation properties of %lu bytes not understood: %s", what, p ? p->ulCntData : 0, hex);
 }
 
 #define GetExceptionCode() __exception_code()
@@ -844,10 +831,8 @@ static long activate(handle_t binding, ORPCTHAT *orpcthat, LOCALTHAT *localthat,
         return E_ACCESSDENIED;
     GUID clsid;
     ULONG clsctx = 0, flags = 0;
-    if (!props || !RsActivationRequest(props->abData, props->ulCntData, &clsid, &clsctx, &flags)) {
-        log_request(what, props);
+    if (!props || !RsActivationRequest(props->abData, props->ulCntData, &clsid, &clsctx, &flags))
         return E_INVALIDARG;
-    }
     RS_CLASS running;
     /* a windows runtime class is served by the process that registered it, which makes its factory. */
     const BYTE *runtime;

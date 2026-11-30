@@ -183,7 +183,6 @@ UINT WINAPI MsiDoActionW(MSIHANDLE handle, LPCWSTR action)
 
 static void action_not_found(MSIHANDLE handle, PCWSTR action)
 {
-    DbgPrint("msi: action %ws is not found\n", action);
     MSIHANDLE record = MsiCreateRecord(1);
     if (!record)
         return;

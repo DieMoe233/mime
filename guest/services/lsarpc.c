@@ -309,7 +309,6 @@ long WINAPI lsarpc_CredrDelete_s(LSAPR_SERVER_NAME ServerName, unsigned short *T
 #define X(number)                                                          \
     long WINAPI lsarpc_Opnum##number##_s(handle_t h)                       \
     {                                                                      \
-        SvcLog("lsarpc: procedure %u is not served", (unsigned)number);    \
         return (long)STATUS_NOT_IMPLEMENTED_;                              \
     }
 #define UNSERVED \

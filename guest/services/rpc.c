@@ -1000,7 +1000,6 @@ unsigned long WINAPI svcctl_RStartServiceA_s(SC_RPC_HANDLE service, unsigned lon
 #define NOT_SERVED(name)                                                                                               \
     unsigned long WINAPI svcctl_##name##_s(handle_t binding)                                                           \
     {                                                                                                                  \
-        SvcLog("svcctl: %s is not served", #name);                                                                     \
         return ERROR_CALL_NOT_IMPLEMENTED;                                                                             \
     }
 
@@ -1058,7 +1057,6 @@ long WINAPI scchannel_ROpenServiceChannelHandle_s(handle_t binding, char reserve
     EnterCriticalSection(&g_lock);
     DWORD error = RunRpcOpenChannel(pid);
     LeaveCriticalSection(&g_lock);
-    SvcLog("svcctl: process %lu opens its channel: %lu", pid, error);
     if (error)
         return error;
     SC_RPC_CHANNEL *c = SvcAllocZero(sizeof(*c));
@@ -1090,8 +1088,6 @@ error_status_t WINAPI scchannel_RSendResponseReceiveControls_s(SC_CHANNEL_HANDLE
         return ERROR_INVALID_HANDLE;
     SCM_CONTROL_POST post = {};
     DWORD error = RunRpcExchange(c->Pid, response->Status, &post);
-    SvcLog("svcctl: process %lu answers %lu, gets control %lu for %ls: %lu", c->Pid, response->Status, post.Control,
-           post.Name ? post.Name : L"", error);
     if (error)
         return error;
     message->Control = post.Control;

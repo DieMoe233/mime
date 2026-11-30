@@ -810,7 +810,6 @@ unsigned long WINAPI dpapi_SSCryptUnprotectData_s(handle_t h, byte **out, unsign
 
 unsigned long WINAPI dpapi_SSCryptUpdateProtectedState_s(handle_t h)
 {
-    SvcLog("dpapi: SSCryptUpdateProtectedState is not served");
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
 
