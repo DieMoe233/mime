@@ -91,7 +91,7 @@ static NTSTATUS write_kept(CmCompact *c, PFILE_OBJECT file, uint32_t largest, UL
 void CmpCompactFinish(PVOID context, PFILE_OBJECT *journal, ULONG64 *offset, ULONG64 *sequence)
 {
     CmCompact *c = context;
-    ULONG64 kept_bytes, started = HalReadCounter();
+    ULONG64 kept_bytes;
     uint32_t kept, largest;
     if (!cm_compact_decide(c, &kept_bytes, &kept, &largest)) {
         cm_compact_free(c);
@@ -143,8 +143,6 @@ void CmpCompactFinish(PVOID context, PFILE_OBJECT *journal, ULONG64 *offset, ULO
         cm_compact_free(c);
         return;
     }
-    KiLogPrintf("registry: journal compacted from %u records of %llu KiB to %u of %llu KiB in %llu ms", c->record_count,
-                *offset >> 10, kept, length >> 10, HalCounterToHns(HalReadCounter() - started) / 10000);
     ObDereferenceObject(*journal);
     *journal = file;
     *offset = length;

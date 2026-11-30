@@ -60,9 +60,7 @@ static void apply_moves(PCWSTR value)
             for (PWCHAR source = list; source < end && *source;) {
                 PWCHAR target = source + wcslen(source) + 1;
                 status = move_one(source, target);
-                if (NT_SUCCESS(status))
-                    KiLogPrintf("startup: %ls %ls %ls", source, *target ? L"moved to" : L"deleted", target);
-                else
+                if (!NT_SUCCESS(status))
                     KiLogPrintf("startup: the delayed move of %ls to %ls failed: %08x", source, target, status);
                 source = target + wcslen(target) + 1;
             }
@@ -84,8 +82,7 @@ void ExStartupFinishRestart(void)
         KEY_VERSION L"\\Component Based Servicing\\RebootInProgress",
     };
     for (ULONG i = 0; i < RTL_NUMBER_OF(keys); i++)
-        if (NT_SUCCESS(CmDeleteKey(keys[i])))
-            KiLogPrintf("startup: the restart mark %ls is cleared", keys[i]);
+        CmDeleteKey(keys[i]);
     CmDeleteValue(L"\\REGISTRY\\MACHINE\\SOFTWARE\\Microsoft\\Updates", L"UpdateExeVolatile");
     CmDeleteValue(L"\\REGISTRY\\MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Updates", L"UpdateExeVolatile");
 }

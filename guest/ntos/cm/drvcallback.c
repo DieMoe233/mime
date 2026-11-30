@@ -35,7 +35,6 @@ NTSTATUS NTAPI CmRegisterCallbackEx(EX_CALLBACK_FUNCTION function, PCUNICODE_STR
     g_callbacks = c;
     KeReleaseSpinLock(&g_lock, irql);
     *cookie = c->Cookie;
-    KiLogPrintf("registry callback %p registered, not called by the registry yet", (PVOID)function);
     return STATUS_SUCCESS;
 }
 

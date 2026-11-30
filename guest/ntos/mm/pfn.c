@@ -791,7 +791,6 @@ void MmInitialize(MimeBootInfo *boot)
         i += 1ull << order;
     }
     g_total_pages = g_ram_pages;
-    KiLogPrintf("mm: %llu MiB free, pfn database %llu KiB", (ULONG64)(g_free_pages >> 8), db_bytes >> 10);
 
     void MiInitializeKernelTables(MimeBootInfo * boot);
     MiInitializeKernelTables(boot);

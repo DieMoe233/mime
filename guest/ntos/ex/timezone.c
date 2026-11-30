@@ -201,7 +201,6 @@ static BOOLEAN refresh(BOOLEAN boot)
            the host's zone, so the boot offset stays with no change to come. */
         if (boot && bias != HalBootInfo->timezone_bias && g_rules.Bias + g_rules.DaylightBias != HalBootInfo->timezone_bias &&
             g_rules.Bias + g_rules.StandardBias != HalBootInfo->timezone_bias) {
-            KiLogPrintf("time zone: the rules give %d minutes and the host %d, the host's stays", bias, HalBootInfo->timezone_bias);
             bias = HalBootInfo->timezone_bias;
             id = 0;
             next = 0;
@@ -234,10 +233,8 @@ static void NTAPI worker(PVOID context)
 {
     for (;;) {
         KeWaitForSingleObject(&g_event, Executive, KernelMode, FALSE, nullptr);
-        if (refresh(FALSE)) {
-            KiLogPrintf("time zone: the offset of the clock is %d minutes now", g_bias_minutes);
+        if (refresh(FALSE))
             PsWin32TimeChange();
-        }
     }
 }
 

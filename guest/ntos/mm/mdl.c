@@ -123,10 +123,8 @@ void NTAPI MmUnlockPages(PMDL mdl)
 PVOID NTAPI MmMapLockedPagesSpecifyCache(PMDL mdl, KPROCESSOR_MODE mode, MEMORY_CACHING_TYPE cache, PVOID address,
                                          ULONG bugcheck, ULONG priority)
 {
-    if (mode != KernelMode) {
-        KiLogPrintf("MmMapLockedPagesSpecifyCache: user mode mappings are not supported");
+    if (mode != KernelMode)
         return nullptr;
-    }
     if (mdl->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL))
         return mdl->MappedSystemVa;
     SIZE_T pages = MDL_PAGES(mdl);

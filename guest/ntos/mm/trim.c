@@ -81,13 +81,6 @@ static void update_conditions(void)
     thresholds(&low, &high);
     BOOLEAN is_low = free <= low || g_level != MIME_MEMORY_NORMAL;
     BOOLEAN is_high = free > high && g_level == MIME_MEMORY_NORMAL;
-    static int last_low = -1, last_high = -1;
-    if (last_low != is_low || last_high != is_high) {
-        KiLogPrintf("mm: memory conditions low %d, high %d, host pressure %u, %llu MiB free", is_low, is_high, g_level,
-                    (ULONG64)free >> 8);
-        last_low = is_low;
-        last_high = is_high;
-    }
     if (is_low)
         KeSetEvent(g_low, IO_NO_INCREMENT, FALSE);
     else
@@ -101,11 +94,9 @@ static void update_conditions(void)
 static void trim(ULONG level)
 {
     /* low keeps a few windows for the files that are opened again at once, critical keeps none. */
-    ULONG windows = FsCacheTrim(level >= MIME_MEMORY_CRITICAL ? 0 : 16);
+    FsCacheTrim(level >= MIME_MEMORY_CRITICAL ? 0 : 16);
     MmReturnCredit();
-    ULONG64 released = MmReleaseFreeMemory();
-    KiLogPrintf("mm: trim for host pressure %u, %u file windows closed, %llu MiB handed back (%llu MiB free)", level, windows,
-                released >> 20, (ULONG64)MmGetFreePages() >> 8);
+    MmReleaseFreeMemory();
 }
 
 /*
@@ -119,8 +110,7 @@ static void sweep_when_quiet(void)
     if (freed != g_sweep_seen)
         g_sweep_quiet = 0;
     else if (freed >= SWEEP_MIN_PAGES && ++g_sweep_quiet >= SWEEP_QUIET_POLLS) {
-        ULONG64 released = MmReleaseFreeMemory();
-        KiLogPrintf("mm: quiet, %llu MiB of free memory reported to the host", released >> 20);
+        MmReleaseFreeMemory();
         g_sweep_quiet = 0;
     }
     g_sweep_seen = MmFreedSinceSweep();

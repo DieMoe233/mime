@@ -161,7 +161,6 @@ static NTSTATUS load_driver(PUNICODE_STRING key_name)
         PDRIVER_OBJECT driver;
         status = IopCreateDriverObject(&name, key_name, &service, module, &driver);
         if (NT_SUCCESS(status)) {
-            KiLogPrintf("driver %wZ started from %wZ", &name, &image);
             ObDereferenceObject(driver);
         } else {
             KiLogPrintf("driver %wZ from %wZ failed: %08x", &name, &image, status);
@@ -205,7 +204,6 @@ static NTSTATUS unload_driver(PUNICODE_STRING key_name)
     }
     driver->DriverUnload(driver);
     driver->DriverUnload = nullptr;
-    KiLogPrintf("driver %wZ stopped", &name);
     ObMakeTemporaryObject(driver);
     ObDereferenceObject(driver);
     ExFreePool(name.Buffer);

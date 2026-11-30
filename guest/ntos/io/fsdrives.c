@@ -66,8 +66,8 @@ static void sync(void)
             g_linked[letter] = NT_SUCCESS(status);
             if (g_linked[letter])
                 other_links(letter, target);
-            KiLogPrintf(g_linked[letter] ? "io: host drive %c:" : "io: host drive %c: has a letter in use, %08x",
-                        'A' + letter, status);
+            if (!g_linked[letter])
+                KiLogPrintf("io: host drive %c: has a letter in use, %08x", 'A' + letter, status);
         } else if (g_devices[letter]) {
             MimeFsDrive gone = {.volume = MIME_FS_VOLUME_DRIVE + letter};
             MimeFsDriveVolume(&gone, TRUE, &g_devices[letter]);
@@ -75,7 +75,6 @@ static void sync(void)
                 IoDeleteSymbolicLink(&l);
                 other_links(letter, nullptr);
                 g_linked[letter] = FALSE;
-                KiLogPrintf("io: host drive %c: is gone", 'A' + letter);
             }
         }
     }

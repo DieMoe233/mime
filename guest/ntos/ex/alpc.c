@@ -695,7 +695,6 @@ static NTSTATUS connect(PHANDLE handle, PUNICODE_STRING name, POBJECT_ATTRIBUTES
         status = STATUS_OBJECT_NAME_NOT_FOUND;
     }
     if (!NT_SUCCESS(status)) {
-        KiLogPrintf("alpc: %s connects to %wZ: %08x", PsCurrentProcess()->ImageFileName, name, status);
         if (data)
             ExFreePool(data);
         return status;
@@ -1274,10 +1273,8 @@ static NTSTATUS capture_handle(ALPC_MESSAGE *m, PVOID user, ULONG allocated, BOO
         return status;
     ACCESS_MASK granted = 0;
     status = ObReferenceHandle((HANDLE)ha.Handle, nullptr, KeGetPreviousMode(), &m->Object, &granted);
-    if (!NT_SUCCESS(status)) {
-        KiLogPrintf("alpc: handle attribute %llx flags %x type %x: %08x", ha.Handle, ha.Flags, ha.ObjectType, status);
+    if (!NT_SUCCESS(status))
         return status;
-    }
     m->ObjectAccess = (ha.Flags & ALPC_HANDLEFLG_DUPLICATE_SAME_ACCESS) ? granted : ha.DesiredAccess;
     ULONG code = handle_type_code(m->Object);
     m->ObjectType = code ? code : ha.ObjectType;
@@ -1307,10 +1304,8 @@ static NTSTATUS attach(ALPC_MESSAGE *m, ALPC_PORT *port, PVOID user, BOOLEAN wow
         /* rpcrt4 gives -2 for the identity the port was connected with, which is taken as the message goes. */
         BOOLEAN own = sa.ContextHandle == (ULONG64)-2;
         ALPC_CONTEXT *c = sa.ContextHandle && !own ? find_context(port, (ULONG)sa.ContextHandle) : nullptr;
-        if (sa.ContextHandle && !own && (!c || c->Revoked)) {
-            KiLogPrintf("alpc: security context %llx flags %x is not one of the port", sa.ContextHandle, sa.Flags);
+        if (sa.ContextHandle && !own && (!c || c->Revoked))
             return STATUS_INVALID_HANDLE;
-        }
         if (c) {
             if (m->Token)
                 ObDereferenceObject(m->Token);
@@ -1921,7 +1916,6 @@ NTSTATUS NTAPI NtAlpcQueryInformationMessage(HANDLE port_handle, PVOID message, 
         break;
     }
     default:
-        KiLogPrintf("alpc: message information class %u is not known", klass);
         status = STATUS_INVALID_INFO_CLASS;
         break;
     }
@@ -1968,7 +1962,6 @@ NTSTATUS NTAPI NtAlpcQueryInformation(HANDLE port_handle, ULONG klass, PVOID inf
         break;
     }
     default:
-        KiLogPrintf("alpc: port information class %u is not known", klass);
         status = STATUS_INVALID_INFO_CLASS;
         break;
     }
@@ -2019,7 +2012,6 @@ NTSTATUS NTAPI NtAlpcSetInformation(HANDLE port_handle, ULONG klass, PVOID info,
         break;
     default:
         /* completion lists are not kept: rpcrt4 then goes on receiving one message at a time. */
-        KiLogPrintf("alpc: setting port information class %u is not done", klass);
         status = STATUS_NOT_SUPPORTED;
         break;
     }

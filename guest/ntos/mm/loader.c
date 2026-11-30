@@ -280,11 +280,6 @@ PVOID NTAPI MmGetSystemRoutineAddress(PUNICODE_STRING name)
     if (found && KiIsForeignCaller((ULONG_PTR)__builtin_return_address(0)))
         found = KiForeignImport(found, ansi);
 #endif
-    if (!found) {
-        char caller[96];
-        MiDescribeCodeAddress((ULONG_PTR)__builtin_return_address(0), caller, sizeof(caller));
-        KiLogPrintf("MmGetSystemRoutineAddress(%s) = %p from %s", ansi, found, caller);
-    }
     return found;
 }
 
@@ -597,7 +592,6 @@ static NTSTATUS load_image(PCUNICODE_STRING path, ULONG depth, PKLDR_DATA_TABLE_
     if (NT_SUCCESS(status)) {
         if (volume != ~0u)
             pin_file(*out, volume, file_id);
-        KiLogPrintf("loaded %wZ at %p", path, base);
         PspNotifyImage(path, nullptr, base, info.SizeOfImage, file_object);
     }
     else
@@ -631,7 +625,6 @@ void MmUnloadSystemImage(PKLDR_DATA_TABLE_ENTRY m)
     MiForgetLoadedModule(m);
     ExReleaseFastMutex(&g_modules_lock);
     unpin_file(m);
-    KiLogPrintf("unloaded %wZ from %p", &m->FullDllName, m->DllBase);
     free_image_pages(m->DllBase, BYTES_TO_PAGES(m->SizeOfImage));
     m->DllBase = nullptr;
     m->SizeOfImage = 0;

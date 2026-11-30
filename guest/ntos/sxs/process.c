@@ -430,10 +430,8 @@ NTSTATUS PspSxsCreateClientContext(const BASE_SXS_CREATE_ACTIVATION_CONTEXT *mes
     if (!(message->Flags &
           (BASE_SXS_MANIFEST_PRESENT | BASE_SXS_SYSTEM_DEFAULT_IDENTITY | BASE_SXS_TEXTUAL_IDENTITY)))
         return STATUS_SUCCESS;
-    if (!(message->Flags & BASE_SXS_MANIFEST_PRESENT)) {
-        KiLogPrintf("sxs: a context from the identity of an assembly alone is not generated");
+    if (!(message->Flags & BASE_SXS_MANIFEST_PRESENT))
         return STATUS_SXS_CANT_GEN_ACTCTX;
-    }
     PEPROCESS process = PsCurrentProcess();
     PWSTR source = nullptr, directory = nullptr, config = nullptr;
     PVOID text = nullptr, data = nullptr, base = nullptr;

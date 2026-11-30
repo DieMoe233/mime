@@ -153,8 +153,6 @@ static ULONG64 allowed(ULONG64 wanted)
 
 static void kill_process(PEPROCESS process, NTSTATUS status)
 {
-    KiLogPrintf("shutdown: ending process %u (%s) level %x", (ULONG)(ULONG_PTR)process->UniqueProcessId,
-                process->ImageFileName, process->ShutdownLevel);
     PspTerminateProcess(process, status);
     if (process->Exited)
         return;
@@ -228,8 +226,6 @@ static void NTAPI process_worker(PVOID context)
     ctx.Expire = &g.Expire;
     ctx.Deadline = g.Deadline;
     ULONG result = PsWin32ShutdownProcess(process, &ctx);
-    KiLogPrintf("shutdown: process %u (%s) level %x windows answered %u", (ULONG)(ULONG_PTR)process->UniqueProcessId,
-                process->ImageFileName, process->ShutdownLevel, result);
     if (!process->Exited) {
         if (result == MX_SHUTDOWN_PROCESS_PASS)
             ctrl_shutdown(process);
@@ -400,7 +396,6 @@ static void end_everything(void)
         for (;;)
             KeWaitForSingleObject(&never, Executive, KernelMode, FALSE, nullptr);
     }
-    KiLogPrintf("shutting down, action %u", action);
     end_everything();
     /* flush host files still held by handles, then the registry journal, so the drive sync covers both. */
     FsWbFlushAll();
@@ -437,8 +432,6 @@ static void NTAPI shutdown_thread(PVOID context)
         ExReleaseFastMutex(&g.Lock);
     }
     load_settings(&g.Settings);
-    KiLogPrintf("shutdown: flags %08x reason %08x from process %u (%.15s), hung %u wait to kill %u", g.Flags, g.Reason,
-                (ULONG)g.Requester, g.RequesterName, g.Settings.HungAppTimeout, g.Settings.WaitToKillTimeout);
     if (g.LimitMs) {
         g.Deadline = now_ms() + g.LimitMs;
         PsCreateSystemThread(nullptr, 0, nullptr, nullptr, nullptr, limit_thread, (PVOID)(ULONG_PTR)g.LimitMs);
@@ -446,7 +439,6 @@ static void NTAPI shutdown_thread(PVOID context)
     NTSTATUS status = user_phase();
     if (status == STATUS_CANCELLED && g.Refused && (g.Control & MX_SHUTDOWN_RETRY_FORCED) && !g.Stopping) {
         /* nobody is there to choose to force it anyway, so a refusal acts as that choice. */
-        KiLogPrintf("shutdown: a window refused, going on forced");
         reset_taken();
         KeClearEvent(&g.Cancel);
         g.Refused = FALSE;

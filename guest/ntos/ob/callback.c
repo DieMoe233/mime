@@ -147,7 +147,6 @@ NTSTATUS NTAPI ObRegisterCallbacks(OB_CALLBACK_REGISTRATION *registration, PVOID
     __atomic_store_n(at, entry, __ATOMIC_RELEASE);
     ExReleaseResourceLite(&g_resource);
     KeLeaveCriticalRegion();
-    KiLogPrintf("object callbacks registered at altitude %wZ", &mine);
     *handle = entry;
     return STATUS_SUCCESS;
 }

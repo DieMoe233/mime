@@ -237,18 +237,6 @@ static PVOID local(const CSR_PORT *port, ULONG64 remote, ULONG length)
     return (PVOID)(port->ViewBase + (remote - port->RemoteBase));
 }
 
-/* true the first time a request number is seen, so an unanswered request is logged once. */
-static BOOLEAN logged(ULONG api)
-{
-    static volatile LONG seen[64];
-    ULONG server = api >> 16, index = api & 0xffff;
-    if (server >= 4 || index >= 512)
-        return TRUE;
-    ULONG bit = server * 512 + index;
-    LONG mask = 1 << (bit & 31);
-    return !(__atomic_fetch_or(&seen[bit >> 5], mask, __ATOMIC_RELAXED) & mask);
-}
-
 /*
  * a request whose answer was not measured is answered with success and nothing else, and said in the log once. request 0
  * of server 0 connects the client to a server dll, with the bytes for that dll in the view.
@@ -271,8 +259,6 @@ static NTSTATUS serve(const CSR_PORT *port, CSR_MESSAGE *message)
                 KiLogPrintf("csr: process %u connects to server dll %u with %u bytes, refused %08x", pid, dll, length, status);
             return status;
         }
-        KiLogPrintf("csr: process %u connects to server dll %u with %u bytes at %p, answered empty", pid, dll, length,
-                    local(port, message->Arguments[2], length));
         return STATUS_SUCCESS;
     }
     if (message->Api == CSR_BASE_CREATE_ACTIVATION_CONTEXT &&
@@ -328,12 +314,6 @@ static NTSTATUS serve(const CSR_PORT *port, CSR_MESSAGE *message)
         ExFreePool(copy);
         return status;
     }
-    if (!logged(message->Api))
-        return STATUS_SUCCESS;
-    KiLogPrintf("csr: process %u asks %x in %u bytes, capture %llx, answered empty: %llx %llx %llx %llx", pid, message->Api,
-                message->TotalLength, (unsigned long long)message->CaptureBuffer, (unsigned long long)message->Arguments[0],
-                (unsigned long long)message->Arguments[1], (unsigned long long)message->Arguments[2],
-                (unsigned long long)message->Arguments[3]);
     return STATUS_SUCCESS;
 }
 
