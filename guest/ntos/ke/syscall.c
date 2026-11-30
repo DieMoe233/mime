@@ -754,12 +754,13 @@ void KiSystemService(PKTRAP_FRAME frame)
         BOOLEAN status_result = table != 1 || !strncmp(name, "NtGdiDdDDI", 10) || !strncmp(name, "NtDxgk", 6);
         result = status_result ? (ULONG)STATUS_NOT_IMPLEMENTED : 0;
     } else {
-        ULONG64 args[16];
+        /* NtUserCreateWindowEx takes 17 arguments, the most of any service. */
+        ULONG64 args[20];
         for (int i = 0; i < KI_SERVICE_REGISTER_ARGS; i++)
             args[i] = KI_SERVICE_REGISTER_ARG(frame, i);
         ULONG stack = t->Table[index].StackArgs;
-        if (stack > 16 - KI_SERVICE_REGISTER_ARGS)
-            stack = 16 - KI_SERVICE_REGISTER_ARGS;
+        if (stack > RTL_NUMBER_OF(args) - KI_SERVICE_REGISTER_ARGS)
+            stack = RTL_NUMBER_OF(args) - KI_SERVICE_REGISTER_ARGS;
         BOOLEAN copied = !stack || NT_SUCCESS(KiCopyFromUser(&args[KI_SERVICE_REGISTER_ARGS],
                                                              (PVOID)KI_SERVICE_STACK_ARGS(frame),
                                                              stack * sizeof(ULONG64)));

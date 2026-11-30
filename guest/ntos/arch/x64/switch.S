@@ -185,7 +185,7 @@ KiLongJump:
 /*
  * ULONG64 KiCallService(PVOID routine, ULONG64 *args, ULONG stack_args)
  * calls a system service with the first four arguments in registers and
- * the rest past the home area, up to sixteen.
+ * the rest past the home area, as many as the caller says.
  */
     .globl  KiCallService
     .p2align 4

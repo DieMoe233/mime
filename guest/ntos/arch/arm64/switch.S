@@ -138,7 +138,7 @@ KiLongJump:
     csinc   w0, w1, wzr, ne
     ret
 
-/* NTSTATUS KiCallService(PVOID routine, ULONG64 *args, ULONG stack_args): up to 16 arguments from an array. */
+/* NTSTATUS KiCallService(PVOID routine, ULONG64 *args, ULONG stack_args): the arguments from an array. */
     .globl  KiCallService
     .p2align 2
 KiCallService:
