@@ -651,8 +651,14 @@ HBRUSH NTAPI NtGdiCreateDIBBrush(PVOID packed, ULONG usage, UINT size, BOOL b8x8
 
 HBITMAP NTAPI NtGdiCreateBitmap(int width, int height, UINT planes, UINT bpp, const void *bits)
 {
-    if (width <= 0 || height <= 0 || planes != 1)
+    if (width <= 0 || height <= 0)
         return nullptr;
+    /* measured on windows 11: the planes times the bits is the depth, 0 is 1, and more than 32 is refused. */
+    bpp = planes > 32 || bpp > 32 ? 33 : planes * bpp;
+    if (bpp > 32) {
+        W32SetLastError(ERROR_INVALID_PARAMETER);
+        return nullptr;
+    }
     UCHAR depth = bpp <= 1 ? 1 : bpp <= 4 ? 4 : bpp <= 8 ? 8 : bpp <= 16 ? 16 : bpp <= 24 ? 24 : 32;
     UserEnter();
     SURFACE *s = SurfaceCreate(width, height, depth, 0);
@@ -756,10 +762,17 @@ HBITMAP NTAPI NtGdiCreateDIBSection(HDC hdc, HANDLE section, DWORD offset, const
         s->Info = info->bmiHeader;
         s->Info.biSizeImage = (DWORD)size;
         if (d.Bpp <= 8) {
+            /* measured on windows 11: the table is whole whatever biClrUsed says, black past the colors given. */
+            memset(s->Colors, 0, sizeof(s->Colors));
             memcpy(s->Colors, info->bmiColors, d.Colors * sizeof(RGBQUAD));
-            s->ColorCount = (USHORT)d.Colors;
-        } else if (d.Compression == BI_BITFIELDS) {
-            memcpy(s->Masks, info->bmiColors, sizeof(s->Masks));
+            for (ULONG i = 0; i < d.Colors; i++)
+                s->Colors[i].rgbReserved = 0;
+            s->ColorCount = (USHORT)(1u << d.Bpp);
+            s->Info.biClrUsed = 1u << d.Bpp;
+        } else {
+            s->Info.biClrUsed = 0;
+            if (d.Compression == BI_BITFIELDS)
+                memcpy(s->Masks, info->bmiColors, sizeof(s->Masks));
         }
         if (GdiCreateHandle(&s->Header, GDI_TYPE_BITMAP)) {
             h = (HBITMAP)s->Header.Handle;
@@ -789,26 +802,35 @@ HBITMAP NTAPI NtGdiCreateDIBSection(HDC hdc, HANDLE section, DWORD offset, const
 }
 
 /*
- * for GetDIBColorTable and SetDIBColorTable. only a dib section of 8 bits a pixel or fewer has a color table.
- * returns the number of entries read or written, 0 for anything else or for entries past the table.
+ * the color table of the bitmap a dc holds, NtGdiDoPalette 4 and 5. measured on windows 11: a dib section of 8 bits
+ * a pixel or fewer has one, and a monochrome bitmap reads as black and white and takes no change. anything else is
+ * an invalid handle. the reserved byte is not kept.
  */
-/* the color table of the dib section a dc holds, NtGdiDoPalette 4 and 5. */
 ULONG GdiDibColorTable(HDC hdc, WORD start, WORD count, PVOID user_entries, BOOLEAN set)
 {
-    DWORD function = set ? MIME_PAL_SETDIBCOLORTABLE : MIME_PAL_GETDIBCOLORTABLE;
-    HGDIOBJ object = hdc;
     if (!user_entries || !count)
         return 0;
     RGBQUAD entries[256];
     ULONG n = 0;
+    BOOLEAN table = FALSE;
     UserEnter();
-    DC *dc = DcLookup((HDC)object);
+    DC *dc = DcLookup(hdc);
     SURFACE *s = dc ? dc->Surface : nullptr;
-    if (s && (s->Flags & SURF_USER_BITS) && s->Bpp <= 8 && start < s->ColorCount) {
-        n = s->ColorCount - start < count ? s->ColorCount - start : count;
-        if (function == MIME_PAL_GETDIBCOLORTABLE) {
+    BOOLEAN section = s && (s->Flags & SURF_USER_BITS) && s->Bpp <= 8;
+    if (section || (s && s->Bpp == 1 && !set)) {
+        table = TRUE;
+        ULONG have = section ? s->ColorCount : 2;
+        if (start < have)
+            n = have - start < count ? have - start : count;
+        if (!n) {
+        } else if (!section) {
+            static const RGBQUAD mono[2] = {{0, 0, 0, 0}, {0xFF, 0xFF, 0xFF, 0}};
+            memcpy(entries, mono + start, n * sizeof(RGBQUAD));
+        } else if (!set) {
             memcpy(entries, s->Colors + start, n * sizeof(RGBQUAD));
         } else if (NT_SUCCESS(MimeCopyFromUser(entries, user_entries, n * sizeof(RGBQUAD)))) {
+            for (ULONG i = 0; i < n; i++)
+                entries[i].rgbReserved = 0;
             memcpy(s->Colors + start, entries, n * sizeof(RGBQUAD));
             RECT all = {0, 0, s->Width, s->Height};
             SurfaceMarkDirty(s, &all);
@@ -816,8 +838,10 @@ ULONG GdiDibColorTable(HDC hdc, WORD start, WORD count, PVOID user_entries, BOOL
             n = 0;
         }
     }
+    if (!table)
+        W32SetLastError(ERROR_INVALID_HANDLE);
     UserLeave();
-    if (n && function == MIME_PAL_GETDIBCOLORTABLE && !NT_SUCCESS(MimeCopyToUser(user_entries, entries, n * sizeof(RGBQUAD))))
+    if (n && !set && !NT_SUCCESS(MimeCopyToUser(user_entries, entries, n * sizeof(RGBQUAD))))
         n = 0;
     return n;
 }

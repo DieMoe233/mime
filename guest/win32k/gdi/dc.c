@@ -1392,6 +1392,9 @@ HBITMAP NTAPI NtGdiSelectBitmap(HDC hdc, HBITMAP bitmap)
     HBITMAP old = nullptr;
     if (s == GdiDisplayBitmap())
         s = nullptr;
+    /* measured on windows 11: a bitmap that is no section is monochrome or as deep as the display, or it stays out. */
+    if (s && !(s->Flags & SURF_USER_BITS) && s->Bpp != 1 && s->Bpp != 32)
+        s = nullptr;
     if (dc && s && (dc->Flags & DC_MEMORY)) {
         /* a bitmap can be selected into one dc at a time. */
         if (s->Header.SelectCount && dc->Surface != s) {

@@ -183,7 +183,9 @@ static ULONG do_palette(HGDIOBJ object, WORD start, WORD count, PVOID user_entri
 {
     PALETTE *p = PaletteLookup(object);
     if (!p) {
-        W32SetLastError(ERROR_INVALID_HANDLE);
+        /* measured on windows 11: only reading the entries says the handle is wrong. */
+        if (function == 2)
+            W32SetLastError(ERROR_INVALID_HANDLE);
         return 0;
     }
     if (function == 2 && !user_entries)
@@ -200,7 +202,7 @@ static ULONG do_palette(HGDIOBJ object, WORD start, WORD count, PVOID user_entri
     if (p->Header.Flags & GDI_FLAG_STOCK)
         return 0;
     PALETTEENTRY in[256];
-    ULONG done = 0;
+    ULONG done = 0, changed = 0;
     while (done < n) {
         ULONG chunk = W32Min((LONG)(n - done), 256);
         if (!NT_SUCCESS(MimeCopyFromUser(in, (PALETTEENTRY *)user_entries + done, chunk * sizeof(PALETTEENTRY))))
@@ -208,12 +210,15 @@ static ULONG do_palette(HGDIOBJ object, WORD start, WORD count, PVOID user_entri
         for (ULONG i = 0; i < chunk; i++) {
             PALETTEENTRY *e = &p->Entries[start + done + i];
             /* AnimatePalette changes only the entries made PC_RESERVED. */
-            if (function == 1 || (e->peFlags & PC_RESERVED))
+            if (function == 1 || (e->peFlags & PC_RESERVED)) {
                 *e = in[i];
+                changed++;
+            }
         }
         done += chunk;
     }
-    return function == 0 ? 1 : n;
+    /* measured on windows 11: animating is TRUE when an entry took a color. */
+    return function == 0 ? changed != 0 : n;
 }
 
 ULONG NTAPI NtGdiDoPalette(HGDIOBJ object, WORD start, WORD count, PVOID user_entries, DWORD function, BOOL inbound)
