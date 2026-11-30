@@ -78,40 +78,7 @@ void NTAPI KeBugCheck(ULONG code)
     KeBugCheckEx(code, 0, 0, 0, 0);
 }
 
-void KiAssertFailed(const char *expr, const char *file, int line)
-{
-    char buf[256];
-    KiDisableInterrupts();
-    mime_format(buf, sizeof(buf), "assertion failed: %s (%s:%d)", expr, file, line);
-    HalPanic(buf);
-}
-
 static void KiPhase1Initialization(PVOID context);
-
-/* the phases of the boot with the time each began, logged in one line when the session is ready. */
-static struct {
-    const char *Name;
-    ULONG64 Ticks;
-} g_boot_stamps[16];
-static ULONG g_boot_stamp_count;
-
-void KiBootStamp(const char *what)
-{
-    if (g_boot_stamp_count < RTL_NUMBER_OF(g_boot_stamps)) {
-        g_boot_stamps[g_boot_stamp_count].Name = what;
-        g_boot_stamps[g_boot_stamp_count++].Ticks = HalReadCounter();
-    }
-}
-
-static void KiBootReport(void)
-{
-    char line[400];
-    int n = mime_format(line, sizeof(line), "boot:");
-    for (ULONG i = 1; i < g_boot_stamp_count && n < (int)sizeof(line) - 40; i++)
-        n += mime_format(line + n, sizeof(line) - n, "%s %s %llu us", i > 1 ? "," : "", g_boot_stamps[i].Name,
-                         HalCounterToHns(g_boot_stamps[i].Ticks - g_boot_stamps[i - 1].Ticks) / 10);
-    KiLogPrintf("%s", line);
-}
 
 #ifdef __x86_64__
 /*
@@ -212,7 +179,6 @@ void KiStartProcessors(void)
     for (PLIST_ENTRY e = head->Flink; e != head; e = e->Flink)
         CONTAINING_RECORD(e, KTHREAD, ThreadListEntry)->Affinity = KiAllProcessors();
     KiReleaseDispatcherLock(s);
-    KiLogPrintf("%u processors", KeNumberProcessors);
 }
 
 /* a secondary processor, on its idle thread with interrupts masked. */
@@ -243,17 +209,13 @@ void KiInitializeKernel(MimeBootInfo *boot)
     KiAcquireKernelLock();
 
     HalInitialize(boot);
-    KiBootStamp("hal");
     KiKernelLockPhys = HalPhysicalOf((const void *)KiKernelLock);
-    /* lock holds over 100 microseconds are recorded with what held the lock. */
-    KiLongHoldTicks = HalHnsToCounter(1000);
     if (boot->magic != MIME_BOOT_MAGIC || boot->version != MIME_ABI_VERSION)
         HalPanic("boot information mismatch between the vmm and the kernel");
     KiLogPrintf("Windows NT kernel %u.%u build %u (%s), %llu MiB of memory", MIME_NT_MAJOR_VERSION,
                 MIME_NT_MINOR_VERSION, MIME_NT_BUILD_NUMBER, MIME_ARCH_NAME, boot->ram_size >> 20);
 
     MmInitialize(boot);
-    KiBootStamp("mm");
     ExInitializePool();
     KiInitializeScheduler();
     ObInitialize();
@@ -266,7 +228,6 @@ void KiInitializeKernel(MimeBootInfo *boot)
     extern void KiRegisterLateServices(void);
     KiRegisterLateServices();
     KiInitializeTimers();
-    KiBootStamp("executive");
 
     PETHREAD phase1;
     NTSTATUS status = PspCreateThread(PsInitialSystemProcess, TRUE, KiPhase1Initialization, nullptr, &phase1);
@@ -284,23 +245,18 @@ void KiInitializeKernel(MimeBootInfo *boot)
 
 static void KiPhase1Initialization(PVOID context)
 {
-    KiBootStamp("phase1");
     PspStartReaper();
     ExpStartEtw();
     ExpInitializeErrorPort();
     MiInitializeLoadedModules();
     IoInitialize();
-    KiBootStamp("io");
     CmInitSystem1();
-    KiBootStamp("registry");
     ExInitializeTimeZone();
     IopStartCameras();
     NTSTATUS status = PspInitializeSystemDll();
-    KiBootStamp("system dll");
     if (!NT_SUCCESS(status))
         KeBugCheckEx(0x0000006B, status, 0, 0, 0); /* PROCESS1_INITIALIZATION_FAILED. */
     ExCreateKnownDlls();
-    KiBootStamp("known dlls");
 
     UNICODE_STRING win32k = RTL_CONSTANT_STRING(L"\\SystemRoot\\System32\\win32k.sys");
     PKLDR_DATA_TABLE_ENTRY module;
@@ -318,11 +274,8 @@ static void KiPhase1Initialization(PVOID context)
     MmLoadExportDriver("FLTMGR.SYS");
 
     extern void ExPopulateReference(void);
-    KiBootStamp("win32k");
     ExPopulateReference();
     ExInitializeCsr();
     IopPublishDeviceLinks();
-    KiBootStamp("population");
-    KiBootReport();
     MiSessionInitialize();
 }

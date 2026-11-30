@@ -5,7 +5,6 @@
 #include "../ntos.h"
 
 MimeBootInfo *HalBootInfo;
-ULONG64 HalExceptionTracePa;
 MimeSharedPage *HalSharedPage;
 
 static char g_log_buffer[1024];
@@ -167,7 +166,6 @@ BOOLEAN HalIsRomPhysical(ULONG64 pa)
 void HalInitialize(MimeBootInfo *boot)
 {
     HalBootInfo = boot;
-    HalExceptionTracePa = boot->exception_trace_phys;
     HalSharedPage = (MimeSharedPage *)HalPhysmap(boot->shared_phys);
     g_rom = (const MimeRomHeader *)HalPhysmap(boot->rom_phys);
     rom_index();

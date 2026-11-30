@@ -15,52 +15,6 @@ typedef struct KI_SERVICE_TABLE {
 
 static KSERVICE_DESCRIPTOR g_nt_services[MIME_NT_SERVICES_COUNT];
 static KI_SERVICE_TABLE g_tables[2] = {{g_nt_services, MIME_NT_SERVICES_COUNT}, {nullptr, 0}};
-static UCHAR g_reported[2][4096 / 8];
-/* calls of each service, for the thread dump; racy counts are good enough for that. */
-static ULONG64 g_calls[2][4096];
-/* ticks each service held the kernel lock, minus the time its thread waited, and its longest call. */
-static ULONG64 g_ticks[2][4096], g_longest[2][4096];
-
-/* long kernel lock holds, by the service or vector that held it, see KiNoteLongHold. */
-#define KI_HOLD_REASONS (0x2001 + 256)
-static ULONG64 g_long_ticks[KI_HOLD_REASONS], g_long_max[KI_HOLD_REASONS], g_long_calls[KI_HOLD_REASONS];
-static ULONG64 g_long_total;
-void AfdDumpStats(void);
-/* per hypercall: calls, time taken, and how much of it with the kernel lock held. the x64 hal counts them. */
-ULONG64 HalHypercallCalls[64], HalHypercallTicks[64], HalHypercallLongest[64], HalHypercallLockedTicks[64];
-
-/* the time processors waited for the lock, by what they took it for. 0 is a thread that goes on after a wait. */
-static ULONG64 g_wait_ticks[KI_HOLD_REASONS], g_wait_calls[KI_HOLD_REASONS];
-
-/* called with the lock, once what it was taken for is known. the fifth counter is the wait already told. */
-void KiNoteLockWait(ULONG reason)
-{
-    ULONG64 *stats = KiLockStats[KeGetCurrentPrcb()->Number];
-    ULONG64 waited = stats[2] - stats[4];
-    if (!waited || stats[2] < stats[4]) {
-        stats[4] = stats[2];
-        return;
-    }
-    stats[4] = stats[2];
-    if (reason >= KI_HOLD_REASONS)
-        reason = 0;
-    g_wait_ticks[reason] += waited;
-    g_wait_calls[reason]++;
-}
-
-/* called as the lock is released after being held for longer than KiLongHoldTicks, with the lock still held. */
-void KiNoteLongHold(ULONG64 held)
-{
-    ULONG reason = KiKernelLock[KI_LOCK_REASON];
-    if (reason >= KI_HOLD_REASONS)
-        reason = 0;
-    g_long_ticks[reason] += held;
-    g_long_calls[reason]++;
-    g_long_total++;
-    if (held > g_long_max[reason])
-        g_long_max[reason] = held;
-}
-
 static WIN32_CALLOUTS g_win32;
 
 void NTAPI PsEstablishWin32Callouts(WIN32_CALLOUTS *callouts)
@@ -147,9 +101,6 @@ void KiRegisterLateServices(void)
 
 static const char *service_name(ULONG table, ULONG index)
 {
-    if (table == 2)
-        return index == 0 ? "fault-fast" : index == 1 ? "fault-slow" : index == 2 ? "fault-fast-miss"
-               : index == 3 ? "ioc-post" : "fault";
     if (table == 0 && index < MIME_NT_SERVICES_COUNT && MIME_NT_SERVICES_NAMES[index])
         return MIME_NT_SERVICES_NAMES[index];
     if (table == 1 && index < MIME_WIN32K_SERVICES_COUNT && MIME_WIN32K_SERVICES_NAMES[index])
@@ -162,11 +113,8 @@ static void finish_service(PKTHREAD thread, PKTRAP_FRAME frame, ULONG table, ULO
                            ULONG64 entry_pc)
 {
     /* the level belongs to the processor, so a service that leaves it raised would break the next thread to wait here. */
-    KIRQL left = KiCurrentIrql();
-    if (left != PASSIVE_LEVEL) {
-        KiLogPrintf("service %s returned at irql %u", service_name(table, index), (ULONG)left);
+    if (KiCurrentIrql() != PASSIVE_LEVEL)
         KeLowerIrql(PASSIVE_LEVEL);
-    }
     KI_SERVICE_RESULT(frame) = result;
 #ifdef __x86_64__
     thread->ContextSetInService = FALSE;
@@ -213,11 +161,7 @@ void KiLeaveFastService(PKTHREAD thread)
         pcr->UserMode = 0;
         KiAcquireKernelLock();
     }
-    /* the frame may hold the result by now, not the number. */
-    KiKernelLock[KI_LOCK_REASON] = thread->FastReason;
-    KiNoteLockWait(thread->FastReason);
     thread->FastService = FALSE;
-    pcr->Prcb.FastServicesLocked++;
     KiEnableInterrupts();
 }
 
@@ -236,7 +180,6 @@ enum {
     FAST_QUERY,
     FAST_RESOLUTION,
 };
-static_assert(FAST_RESOLUTION + 1 == KI_FAST_SERVICE_KINDS);
 
 /* a wait on more objects than this is left to the usual way: the wait blocks are on the stack. */
 #define FAST_WAIT_OBJECTS 8
@@ -344,7 +287,6 @@ ULONG KiFastSystemService(PKTRAP_FRAME frame)
 #endif
         if (current->ServiceInstrumented)
             KiInstrumentServiceReturn(frame, ((PEPROCESS)current->Process)->InstrumentationCallback);
-        pcr->Prcb.FastWin32Services++;
         return 1;
     }
     ULONG kind;
@@ -541,7 +483,6 @@ ULONG KiFastSystemService(PKTRAP_FRAME frame)
     thread->TrapFrame = frame;
     thread->PreviousMode = UserMode;
     thread->FastService = TRUE;
-    thread->FastReason = number + 1;
     FAST_OUTPUT outputs[FAST_OUTPUTS];
     ULONG output_count = 0, written = 0;
     NTSTATUS status = STATUS_SUCCESS;
@@ -671,7 +612,6 @@ ULONG KiFastSystemService(PKTRAP_FRAME frame)
                     thread->FastService = FALSE;
                     if (thread->ServiceInstrumented)
                         KiInstrumentServiceReturn(frame, ((PEPROCESS)thread->Process)->InstrumentationCallback);
-                    pcr->Prcb.FastServices[kind]++;
                     return 1;
                 }
             }
@@ -717,11 +657,6 @@ void KiSystemService(PKTRAP_FRAME frame)
     ULONG table = number >> 12;
     ULONG index = number & 0xFFF;
     ULONG64 result;
-    ULONG64 started = HalReadCounter(), blocked = thread->BlockedTicks;
-    KiKernelLock[KI_LOCK_REASON] = (table << 12 | index) + 1;
-    KiNoteLockWait((table << 12 | index) + 1);
-    if (table < 2)
-        g_calls[table][index]++;
     KI_SERVICE_TABLE *t = table < 2 ? &g_tables[table] : nullptr;
     /* a process with win32k system calls disabled never becomes a gui process and its first call fails, a guess based on the policy's audit only mode. */
     BOOLEAN locked = table == 1 && !thread->Win32Thread &&
@@ -739,13 +674,6 @@ void KiSystemService(PKTRAP_FRAME frame)
         /* a number past the end of the table of windows. */
         result = (ULONG)STATUS_INVALID_SYSTEM_SERVICE;
     } else if (!t || !t->Table || index >= t->Count || !t->Table[index].Routine) {
-        if (table < 2 && !(g_reported[table][index / 8] & (1u << (index % 8)))) {
-            g_reported[table][index / 8] |= (UCHAR)(1u << (index % 8));
-            KiLogPrintf("unimplemented system service %s (0x%04x) called by %s", service_name(table, index), number,
-                        PsCurrentProcess()->ImageFileName);
-            /* who calls it, for the first call. */
-            KiTraceUserStack(KI_TRAP_PC(frame), KI_TRAP_SP(frame));
-        }
         /*
          * most services of win32k answer a value that is zero when they fail. those of the graphics kernel answer a
          * status, where zero would say the adapters and devices they did not make are there.
@@ -768,12 +696,6 @@ void KiSystemService(PKTRAP_FRAME frame)
             result = (ULONG)STATUS_ACCESS_VIOLATION;
         else
             result = KiCallService(t->Table[index].Routine, args, stack);
-    }
-    if (table < 2) {
-        ULONG64 held = HalReadCounter() - started - (thread->BlockedTicks - blocked);
-        g_ticks[table][index] += held;
-        if (held > g_longest[table][index])
-            g_longest[table][index] = held;
     }
     finish_service(thread, frame, table, index, result, entry_pc);
 }
@@ -927,183 +849,3 @@ void KiFreeCapturedString(PUNICODE_STRING s)
     s->Buffer = nullptr;
 }
 
-/* the counters of the dump, started over. */
-static void reset_dump_counters(void)
-{
-    memset(HalHypercallCalls, 0, sizeof(HalHypercallCalls));
-    memset(HalHypercallTicks, 0, sizeof(HalHypercallTicks));
-    memset(HalHypercallLockedTicks, 0, sizeof(HalHypercallLockedTicks));
-    memset(HalHypercallLongest, 0, sizeof(HalHypercallLongest));
-    memset(g_long_ticks, 0, sizeof(g_long_ticks));
-    memset(g_long_calls, 0, sizeof(g_long_calls));
-    memset(g_long_max, 0, sizeof(g_long_max));
-    g_long_total = 0;
-    KiKernelLock[KI_LOCK_HELD] = KiKernelLock[KI_LOCK_HELD + 1] = 0;
-    memset(g_calls, 0, sizeof(g_calls));
-    memset(g_ticks, 0, sizeof(g_ticks));
-    memset(g_longest, 0, sizeof(g_longest));
-    memset(KiLockStats, 0, sizeof(KiLockStats));
-    memset(MmFaultStats, 0, sizeof(MmFaultStats));
-}
-
-/* the services called most since the last dump, then the counts start over. */
-void KiDumpServiceCalls(void)
-{
-    MM_FAULT_STATS total = {};
-    for (ULONG i = 0; i < MAXIMUM_PROCESSORS; i++) {
-        total.Fast += MmFaultStats[i].Fast;
-        total.Gated += MmFaultStats[i].Gated;
-        total.Rejected += MmFaultStats[i].Rejected;
-        total.Slow += MmFaultStats[i].Slow;
-    }
-    KiLogPrintf("faults: %llu without the kernel lock, %llu turned away at the gate, %llu not demand zero, %llu with it",
-                total.Fast, total.Gated, total.Rejected, total.Slow);
-    ULONG64 acquires = 0, contended = 0, waited = 0, longest = 0;
-    for (ULONG i = 0; i < MAXIMUM_PROCESSORS; i++) {
-        acquires += KiLockStats[i][0];
-        contended += KiLockStats[i][1];
-        waited += KiLockStats[i][2];
-        if (KiLockStats[i][3] > longest)
-            longest = KiLockStats[i][3];
-    }
-    KiLogPrintf("kernel lock: %llu taken, %llu after waiting, %llu us waited in all, longest wait %llu us", acquires,
-                contended, HalCounterToHns(waited) / 10, HalCounterToHns(longest) / 10);
-    /* the services that held the lock longest, with how often and how long at most. */
-    for (int round = 0; round < 12; round++) {
-        ULONG64 best = 0;
-        ULONG bt = 0, bi = 0;
-        for (ULONG t = 0; t < 2; t++)
-            for (ULONG i = 0; i < 4096; i++)
-                if (g_ticks[t][i] > best)
-                    best = g_ticks[t][i], bt = t, bi = i;
-        if (!best)
-            break;
-        ULONG64 calls = g_calls[bt][bi];
-        KiLogPrintf("calls %s: %llu, held %llu us in all, %llu ns each, longest %llu us", service_name(bt, bi), calls,
-                    HalCounterToHns(best) / 10, calls ? HalCounterToHns(best) * 100 / calls : 0,
-                    HalCounterToHns(g_longest[bt][bi]) / 10);
-        g_ticks[bt][bi] = 0;
-    }
-    /* the services called most often, which the list above leaves out when each call is short. */
-    for (int round = 0; round < 16; round++) {
-        ULONG64 best = 0;
-        ULONG bt = 0, bi = 0;
-        for (ULONG t = 0; t < 2; t++)
-            for (ULONG i = 0; i < 4096; i++)
-                if (g_calls[t][i] > best)
-                    best = g_calls[t][i], bt = t, bi = i;
-        if (!best)
-            break;
-        KiLogPrintf("most called %s: %llu", service_name(bt, bi), best);
-        g_calls[bt][bi] = 0;
-    }
-    /* the lock as a whole: the time it was held, and what held it for a long time. */
-    ULONG64 held = KiKernelLock[KI_LOCK_HELD] | (ULONG64)KiKernelLock[KI_LOCK_HELD + 1] << 32;
-    KiLogPrintf("kernel lock: held %llu us in all, %llu holds over %llu us", HalCounterToHns(held) / 10, g_long_total,
-                HalCounterToHns(KiLongHoldTicks) / 10);
-    for (int round = 0; round < 10; round++) {
-        ULONG64 best = 0;
-        ULONG bi = 0;
-        for (ULONG i = 0; i < KI_HOLD_REASONS; i++)
-            if (g_long_ticks[i] > best)
-                best = g_long_ticks[i], bi = i;
-        if (!best)
-            break;
-        const char *name = bi < 0x2001 && bi ? service_name((bi - 1) >> 12, (bi - 1) & 0xFFF)
-                         : bi == KI_LOCK_REASON_FOREIGN ? "foreign driver call"
-                                                         : "trap";
-        KiLogPrintf("long holds by %s %u: %llu, %llu us in all, at most %llu us", name,
-                    bi < 0x2001 ? 0 : bi - 0x2001, g_long_calls[bi], HalCounterToHns(best) / 10,
-                    HalCounterToHns(g_long_max[bi]) / 10);
-        g_long_ticks[bi] = 0;
-    }
-    for (int round = 0; round < 12; round++) {
-        ULONG64 best = 0;
-        ULONG bi = 0;
-        for (ULONG i = 0; i < KI_HOLD_REASONS; i++)
-            if (g_wait_ticks[i] > best)
-                best = g_wait_ticks[i], bi = i;
-        if (!best)
-            break;
-        const char *name = bi == KI_LOCK_REASON_FOREIGN ? "foreign driver call"
-                         : bi >= 0x2001                ? "trap"
-                         : bi                          ? service_name((bi - 1) >> 12, (bi - 1) & 0xFFF)
-                                                       : "a thread back";
-        KiLogPrintf("lock waits by %s %u: %llu, %llu us in all", name, bi < 0x2001 ? 0 : bi - 0x2001, g_wait_calls[bi],
-                    HalCounterToHns(best) / 10);
-        g_wait_ticks[bi] = 0;
-    }
-    memset(g_wait_calls, 0, sizeof(g_wait_calls));
-    /* the hypercalls made with the lock held, the host's work that every other processor waited for. */
-    for (int round = 0; round < 8; round++) {
-        ULONG64 best = 0;
-        ULONG bi = 0;
-        for (ULONG i = 0; i < 64; i++)
-            if (HalHypercallTicks[i] > best)
-                best = HalHypercallTicks[i], bi = i;
-        if (!best)
-            break;
-        KiLogPrintf("hypercall 0x%02x: %llu, %llu us in all, %llu us of it with the lock, at most %llu us", bi,
-                    HalHypercallCalls[bi], HalCounterToHns(best) / 10, HalCounterToHns(HalHypercallLockedTicks[bi]) / 10,
-                    HalCounterToHns(HalHypercallLongest[bi]) / 10);
-        HalHypercallTicks[bi] = 0;
-    }
-    /* the idle waits, and how long the processors watch their flags before halting, see KiIdleWait. */
-    static ULONG64 ipis_before;
-    ULONG64 polls = 0, halts = 0, ipis = 0, watch = 0;
-    for (ULONG i = 0; i < KeNumberProcessors; i++) {
-        PKPRCB p = KiProcessorBlock[i];
-        if (!p)
-            continue;
-        polls += p->IdlePolls;
-        halts += p->IdleHalts;
-        ipis += p->IpiSent;
-        watch += p->IdlePoll;
-        p->IdlePolls = p->IdleHalts = 0;
-    }
-    KiLogPrintf("idle: %llu waits ended while watching, %llu by an interrupt after a halt, %llu interrupts asked for, "
-                "%llu us watched on average",
-                polls, halts, ipis - ipis_before, HalCounterToHns(watch / KeNumberProcessors) / 10);
-    ipis_before = ipis;
-#ifdef __x86_64__
-    ULONG64 taken = 0, spun = 0, spin_ticks = 0;
-    for (ULONG i = 0; i < KeNumberProcessors; i++) {
-        PKPRCB p = KiProcessorBlock[i];
-        if (!p)
-            continue;
-        taken += p->DispatcherTaken;
-        spun += p->DispatcherWaited;
-        spin_ticks += p->DispatcherWaitTicks;
-        p->DispatcherTaken = p->DispatcherWaited = p->DispatcherWaitTicks = 0;
-    }
-    KiLogPrintf("dispatcher lock: %llu taken, %llu after waiting, %llu us waited in all", taken, spun,
-                HalCounterToHns(spin_ticks) / 10);
-    ULONG64 fast[KI_FAST_SERVICE_KINDS] = {}, fast_locked = 0, fast_win32 = 0, fast_interrupts = 0, fast_interrupts_locked = 0;
-    for (ULONG i = 0; i < KeNumberProcessors; i++) {
-        PKPRCB p = KiProcessorBlock[i];
-        if (!p)
-            continue;
-        for (ULONG k = 0; k < KI_FAST_SERVICE_KINDS; k++) {
-            fast[k] += p->FastServices[k];
-            p->FastServices[k] = 0;
-        }
-        fast_locked += p->FastServicesLocked;
-        fast_win32 += p->FastWin32Services;
-        fast_interrupts += p->FastInterrupts;
-        fast_interrupts_locked += p->FastInterruptsLocked;
-        p->FastServicesLocked = p->FastWin32Services = p->FastInterrupts = p->FastInterruptsLocked = 0;
-    }
-    KiLogPrintf("services without the kernel lock: %llu waits, %llu semaphore releases, %llu event sets, %llu more "
-                "took it to end, %llu answered by win32k", fast[0], fast[1], fast[2], fast_locked, fast_win32);
-    KiLogPrintf("more services without the kernel lock: %llu event resets, %llu delays, %llu waits on several, %llu "
-                "packets removed, %llu packets posted, %llu waits for an alert, %llu alerts, %llu alert tests, %llu memory "
-                "queries, %llu timer resolutions",
-                fast[FAST_RESET], fast[FAST_DELAY], fast[FAST_WAIT_MANY], fast[FAST_REMOVE], fast[FAST_POST],
-                fast[FAST_PARK], fast[FAST_UNPARK], fast[FAST_TEST_ALERT], fast[FAST_QUERY], fast[FAST_RESOLUTION]);
-    KiLogPrintf("interrupts in user mode without the kernel lock: %llu, %llu more took it to end", fast_interrupts,
-                fast_interrupts_locked);
-    KiDumpForeignStats();
-#endif
-    AfdDumpStats();
-    reset_dump_counters();
-}

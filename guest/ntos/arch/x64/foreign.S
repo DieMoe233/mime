@@ -5,14 +5,13 @@
     .text
 
 /*
- * r11 is the KI_FOREIGN_IMPORT of the export, see KiForeignImport. the call is counted, then made as it is when the
- * export needs no kernel lock or this processor holds it already, and through KiForeignCallLocked otherwise.
+ * r11 is the KI_FOREIGN_IMPORT of the export, see KiForeignImport. the call is made as it is when the export needs
+ * no kernel lock or this processor holds it already, and through KiForeignCallLocked otherwise.
  */
     .globl  KiForeignCall
     .p2align 4
 KiForeignCall:
-    lock incq 8(%r11)
-    testb   $1, 16(%r11)
+    testb   $1, 8(%r11)
     jnz     1f
     /* rax is no scratch here: __chkstk-like exports take it as an argument. */
     movl    %gs:KPCR_NUMBER, %r10d

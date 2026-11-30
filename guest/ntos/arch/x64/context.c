@@ -375,8 +375,6 @@ void KiIdleWait(void)
             __asm__ volatile("sti; hlt; cli" ::: "memory");
             prcb->HaltedSince = 0;
         }
-    } else if (pcr->IdleSleeping) {
-        prcb->IdlePolls++;
     }
     __atomic_store_n(&prcb->IdleState, KI_IDLE_RUNNING, __ATOMIC_SEQ_CST);
     prcb->IdleWaiting = FALSE;
@@ -395,7 +393,6 @@ void KiIdleHaltEnded(PKPRCB prcb, ULONG64 now, BOOLEAN by_request)
 {
     ULONG64 waited = now - prcb->HaltedSince, poll = prcb->IdlePoll;
     prcb->HaltedSince = 0;
-    prcb->IdleHalts++;
     if (waited > g_idle_poll_longest)
         poll /= 2;
     else if (by_request)

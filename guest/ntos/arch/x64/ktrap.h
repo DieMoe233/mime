@@ -7,7 +7,6 @@
  * context stays whole whatever the kernel did since, and ends with the
  * hardware frame, so its top is the stack top of an entry.
  */
-#define KTRAP_PHYSMAP 0xFFFF800000000000ull
 /* the end of interrupt register of the local apic in xapic mode, see HalApicMemory. */
 #define KTRAP_APIC_EOI 0xFFFF8000FEE000B0ull
 
@@ -64,7 +63,7 @@
 #define KPCR_PRCB 0x180
 #define KPCR_NUMBER (KPCR_PRCB + 0x00)
 #define KPCR_CURRENT_THREAD (KPCR_PRCB + 0x08)
-#define KPCR_DEFERRED_IPIS (KPCR_PRCB + 0xA0)
+#define KPCR_DEFERRED_IPIS (KPCR_PRCB + 0x90)
 
 /*
  * words of KiKernelLock. the lock word and its sleepers have a cache line to themselves: the waiters read it while
@@ -72,9 +71,6 @@
  */
 #define KI_LOCK_SLEEPERS 1
 #define KI_LOCK_OWNER 16
-#define KI_LOCK_REASON 17
-#define KI_LOCK_SINCE 18
-#define KI_LOCK_HELD 20
 
 /* FlushPending bits: user translations, or global ones too. */
 #define KPCR_FLUSH_USER 1

@@ -41,14 +41,10 @@ typedef struct MimeVcpu {
     int fd;
     struct kvm_run *run;
     volatile bool running; /* in KVM_RUN, where a signal kicks it out. */
-    uint64_t exits_io;
-    uint64_t exits_intr;
-    uint64_t exits_halt;
 #else
     uint64_t handle; /* hv_vcpu_t */
     void *exit_info; /* hv_vcpu_exit_t */
     uint64_t vtimer_offset;
-    volatile bool profile_pending; /* the profiler kicked it for a sample. */
 #endif
     pthread_t thread;
     /* where a secondary starts, set by MIME_HC_CPU_START. */
@@ -56,18 +52,6 @@ typedef struct MimeVcpu {
     uint64_t start_pc, start_x0, start_sp;
     /* the guest-visible microsoft hypervisor state of this processor. */
     uint64_t hv_assist_page, hv_reference_tsc, hv_crash_ctl, hv_crash[5];
-    /* the last kernel lock wait and where it resumed, printed with a triple fault. */
-    uint64_t wait_rip, wait_rsp;
-    /* exit statistics, printed with the SIGUSR1 state dump. */
-    uint64_t exits_total;
-    uint64_t exits_vtimer;
-    uint64_t exits_canceled;
-    uint64_t exits_wfi;
-    uint64_t exits_sysreg;
-    uint64_t exits_hvc[64];
-    /* by hypercall number: calls and time spent in the host, in tsc ticks. */
-    uint64_t hvc_calls[256];
-    uint64_t hvc_ticks[256];
 } MimeVcpu;
 
 /* a queued control message waiting for MIME_HC_CTRL_RECV. */
@@ -269,8 +253,6 @@ void mime_wake_signal(MimeWake *wake);
 /* false when the time ran out with no wake. */
 bool mime_wake_wait(MimeWake *wake, uint32_t milliseconds);
 void mime_vcpu_request_dump(MimeVm *vm);
-/* starts or stops sampling where the vCPUs run; async signal safe. */
-void mime_vcpu_toggle_profile(void);
 bool mime_vcpu_start_secondary(MimeVm *vm, uint32_t index, uint64_t pc, uint64_t x0, uint64_t sp);
 
 /* hcall.c */

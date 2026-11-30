@@ -1679,9 +1679,6 @@ static BOOLEAN fast_fault(PMMADDRESS_SPACE as, ULONG_PTR page, BOOLEAN write, BO
     return TRUE;
 }
 
-/* for the thread dump. one row per processor so counting shares nothing. */
-MM_FAULT_STATS MmFaultStats[MAXIMUM_PROCESSORS];
-
 BOOLEAN MmFastFault(ULONG_PTR va, BOOLEAN write, BOOLEAN execute)
 {
     if (va > MM_HIGHEST_USER_ADDRESS)
@@ -1696,7 +1693,6 @@ BOOLEAN MmFastFault(ULONG_PTR va, BOOLEAN write, BOOLEAN execute)
     ULONG gate = __atomic_load_n(&as->FaultGate, __ATOMIC_RELAXED);
     do {
         if (gate & MI_GATE_WRITER) {
-            MmFaultStats[KeGetCurrentPrcb()->Number].Gated++;
             KiRestoreInterrupts(state);
             return FALSE;
         }
@@ -1704,8 +1700,6 @@ BOOLEAN MmFastFault(ULONG_PTR va, BOOLEAN write, BOOLEAN execute)
                                           __ATOMIC_RELAXED));
     BOOLEAN handled = fast_fault(as, va & ~(ULONG_PTR)(PAGE_SIZE - 1), write, execute);
     __atomic_fetch_sub(&as->FaultGate, MI_GATE_READER, __ATOMIC_RELEASE);
-    MmFaultStats[KeGetCurrentPrcb()->Number].Fast += handled;
-    MmFaultStats[KeGetCurrentPrcb()->Number].Rejected += !handled;
     KiRestoreInterrupts(state);
     return handled;
 }
@@ -1835,7 +1829,6 @@ static BOOLEAN access_fault(ULONG_PTR va, BOOLEAN write, BOOLEAN execute, KPROCE
     /* a page that is not present yet only needs the gate, and taking the lock would close it for everyone else. */
     if (MmFastFault(va, write, execute))
         return TRUE;
-    MmFaultStats[KeGetCurrentPrcb()->Number].Slow++;
     KiCurrentThread()->FaultStatus = 0;
     MiLockAddressSpace(as);
     BOOLEAN handled = FALSE, grow = FALSE;

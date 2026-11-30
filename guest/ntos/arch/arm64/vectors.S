@@ -52,9 +52,6 @@ KiSecondaryStartup:
  */
 #define LOCK_OWNER 4
 #define LOCK_SLEEPERS 8
-#define LOCK_REASON 12
-#define LOCK_SINCE 16
-#define LOCK_HELD 24
 #define LOCK_SPINS 2048
 #define HC_WORD_WAIT 0x0D
 #define HC_WORD_WAKE 0x0E
@@ -65,15 +62,13 @@ KiSecondaryStartup:
 KiAcquireKernelLock:
     adrp    x9, KiKernelLock
     add     x9, x9, :lo12:KiKernelLock
-    mov     x12, xzr                /* when waiting began, 0 if the lock was free */
     ldr     w11, [x9]
-    tbnz    w11, #0, 1f
+    tbnz    w11, #0, 2f
     add     w10, w11, #1
     mov     w0, w11
     casa    w0, w10, [x9]
     cmp     w0, w11
     b.eq    4f
-1:  mrs     x12, cntvct_el0
 2:  mov     w10, #LOCK_SPINS
 3:  yield
     ldr     w11, [x9]
@@ -102,44 +97,13 @@ KiAcquireKernelLock:
     b.ne    2b
 4:  ldr     w10, [x18, #KPCR_NUMBER]
     str     w10, [x9, #LOCK_OWNER]
-    mrs     x11, cntvct_el0
-    str     x11, [x9, #LOCK_SINCE]
-    /* lock statistics: KiLockStats has eight counters per processor. */
-    adrp    x0, KiLockStats
-    add     x0, x0, :lo12:KiLockStats
-    add     x0, x0, x10, lsl #6
-    ldr     x1, [x0]
-    add     x1, x1, #1
-    str     x1, [x0]
-    cbz     x12, 7f
-    sub     x11, x11, x12
-    ldp     x1, x2, [x0, #8]
-    add     x1, x1, #1
-    add     x2, x2, x11
-    stp     x1, x2, [x0, #8]
-    ldr     x1, [x0, #24]
-    cmp     x11, x1
-    b.ls    7f
-    str     x11, [x0, #24]
-7:  ret
+    ret
 
     .globl  KiReleaseKernelLock
     .p2align 2
 KiReleaseKernelLock:
     adrp    x9, KiKernelLock
     add     x9, x9, :lo12:KiKernelLock
-    ldr     w10, [x9, #LOCK_OWNER]
-    ldr     w11, [x18, #KPCR_NUMBER]
-    cmp     w10, w11
-    b.eq    1f
-    brk     #0x10c
-1:  mrs     x10, cntvct_el0
-    ldr     x11, [x9, #LOCK_SINCE]
-    sub     x10, x10, x11
-    ldr     x11, [x9, #LOCK_HELD]
-    add     x11, x11, x10
-    str     x11, [x9, #LOCK_HELD]
-    str     wzr, [x9, #LOCK_REASON]
     mov     w10, #-1
     str     w10, [x9, #LOCK_OWNER]
     ldr     w10, [x9]

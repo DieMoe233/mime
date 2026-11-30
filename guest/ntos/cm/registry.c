@@ -1850,9 +1850,7 @@ void CmInitSystem1(void)
             accounts[i]->Sd = sd;
         }
     }
-    KiBootStamp("hives");
     CmpJournalInitialize();
-    KiBootStamp("journal");
     hold_user_hive_files();
 
     /* the current control set, from the restored Select key. */
@@ -1878,11 +1876,8 @@ void CmInitSystem1(void)
 
     CmpUnlock();
 
-    KiBootStamp("control set");
     CmpSpecialize();
-    KiBootStamp("specialized");
     CmpImportHostRoots();
-    KiBootStamp("host roots");
     ExAcquireFastMutex(&CmpLock);
     CmpJournalEnable();
     CmpUnlock();

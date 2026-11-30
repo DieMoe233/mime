@@ -173,7 +173,6 @@ static NTSTATUS choose_token(PCUNICODE_STRING image, ULONG level, BOOLEAN *eleva
         /* a program that can run without the rights goes on without them. */
         return level == 3 ? STATUS_CANCELLED : STATUS_SUCCESS;
     }
-    KiLogPrintf("elevation approved for %wZ", image);
     *elevated = TRUE;
     return STATUS_SUCCESS;
 }
@@ -221,7 +220,6 @@ static void handle_run(const MimeCtrlRun *run, ULONG size)
                               (USHORT)(run->cmdline_chars * sizeof(WCHAR)), (PWSTR)(text + run->image_chars)};
     UNICODE_STRING cwd = {(USHORT)(run->cwd_chars * sizeof(WCHAR)), (USHORT)(run->cwd_chars * sizeof(WCHAR)),
                           (PWSTR)(text + run->image_chars + run->cmdline_chars)};
-    KiLogPrintf("run request %llu: %wZ", run->request_id, &image);
     /* the run's terminal is a console, attached to a console program from the start. */
     MIME_CONSOLE *console = ConsoleCreate(run->request_id, run->flags, run->console_size, run->console_cursor);
     if (!console) {
@@ -320,11 +318,8 @@ void MiSessionInitialize(void)
     g_ready = TRUE;
 
     MimeCtrlHeader ready = {MIME_EVT_READY, sizeof(ready)};
-    HalSharedPage->lock_reason_pa = HalPhysicalOf((PVOID)&KiKernelLock[KI_LOCK_REASON]);
-    HalSharedPage->lock_owner_pa = HalPhysicalOf((PVOID)&KiKernelLock[KI_LOCK_OWNER]);
     HalSharedPage->guest_ready = 1;
     send_message(&ready, sizeof(ready));
-    KiLogPrintf("session ready");
     load_elevation_policy();
     load_boot_id();
     /* the host gets its answer first; the services start alongside the first requests. */
@@ -371,10 +366,8 @@ void MiSessionInitialize(void)
                 break;
             }
         }
-        if (__atomic_exchange_n(&g_dump_pending, 0, __ATOMIC_ACQ_REL)) {
+        if (__atomic_exchange_n(&g_dump_pending, 0, __ATOMIC_ACQ_REL))
             PsDumpThreads();
-            KiDumpServiceCalls();
-        }
         KeWaitForSingleObject(&g_ctrl_event, Executive, KernelMode, FALSE, nullptr);
     }
 }

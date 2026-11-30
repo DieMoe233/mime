@@ -10,11 +10,7 @@ ULONG KiReadySummary;
 PKPRCB KiProcessorBlock[MAXIMUM_PROCESSORS];
 ULONG KeNumberProcessors = 1;
 volatile ULONG KiKernelLock[32] __attribute__((aligned(64))) = {[KI_LOCK_OWNER] = ~0u};
-/* lock holds longer than this many ticks are counted by what held them, see KiNoteLongHold. */
-ULONG64 KiLongHoldTicks = ~0ull;
 ULONG64 KiKernelLockPhys;
-/* a row of eight per processor: acquisitions, those that waited, ticks waited, the longest wait. see entry.S. */
-ULONG64 KiLockStats[MAXIMUM_PROCESSORS][8];
 
 #ifdef __x86_64__
 /* a cache line to itself: the waiters read it while they spin. */
@@ -23,7 +19,6 @@ volatile ULONG KiDispatcherLock __attribute__((aligned(64)));
 void KiDispatcherLockContended(void)
 {
     PKPCR pcr = KeGetPcr();
-    ULONG64 start = HalReadCounter();
     do {
         while (__atomic_load_n(&KiDispatcherLock, __ATOMIC_RELAXED)) {
             /* a processor that changed translations may be waiting for this one to take the change in. */
@@ -32,8 +27,6 @@ void KiDispatcherLockContended(void)
             KiPause();
         }
     } while (__atomic_exchange_n(&KiDispatcherLock, 1, __ATOMIC_ACQUIRE));
-    pcr->Prcb.DispatcherWaited++;
-    pcr->Prcb.DispatcherWaitTicks += HalReadCounter() - start;
 }
 
 /* the lock is let go and interrupts are still off. */
@@ -52,16 +45,6 @@ void KiDispatcherUnlockWork(PKPRCB prcb)
 }
 #endif
 
-/* said once: a caller that works on the scheduler's structures without the dispatcher lock. */
-void KiDispatcherLockMissing(const char *what, PVOID caller)
-{
-    static BOOLEAN said;
-    if (!said) {
-        said = TRUE;
-        KiLogPrintf("%s without the dispatcher lock, from %p", what, caller);
-    }
-}
-
 ULONG64 HalHypercallUnlocked(ULONG64 nr, ULONG64 a1, ULONG64 a2, ULONG64 a3, ULONG64 a4, ULONG64 a5, ULONG64 a6,
                              PULONG64 value)
 {
@@ -74,15 +57,9 @@ ULONG64 HalHypercallUnlocked(ULONG64 nr, ULONG64 a1, ULONG64 a2, ULONG64 a3, ULO
         KiRestoreInterrupts(state);
         return HalHypercall(nr, a1, a2, a3, a4, a5, a6, value);
     }
-    ULONG64 start = HalReadCounter();
-    /* the release forgets what the lock was held for. */
-    ULONG reason = KiKernelLock[KI_LOCK_REASON];
     KiReleaseKernelLock();
     ULONG64 status = HalHypercall(nr, a1, a2, a3, a4, a5, a6, value);
     KiAcquireKernelLock();
-    KiKernelLock[KI_LOCK_REASON] = reason;
-    /* time away does not count as holding the lock in the service statistics. */
-    KiCurrentThread()->BlockedTicks += HalReadCounter() - start;
     KiRestoreInterrupts(state);
     return status;
 }
@@ -98,16 +75,11 @@ void KiCopyUnlocked(void *to, const void *from, SIZE_T length)
         ULONG64 state = KiDisableInterrupts();
         BOOLEAN held = KeGetPcr()->Irql < DISPATCH_LEVEL && KiKernelLock[KI_LOCK_OWNER] == KeGetCurrentPrcb()->Number &&
                        !KiDispatcherLockHeld();
-        ULONG64 start = held ? HalReadCounter() : 0;
-        ULONG reason = held ? KiKernelLock[KI_LOCK_REASON] : 0;
         if (held)
             KiReleaseKernelLock();
         memcpy(to, from, n);
-        if (held) {
+        if (held)
             KiAcquireKernelLock();
-            KiKernelLock[KI_LOCK_REASON] = reason;
-            KiCurrentThread()->BlockedTicks += HalReadCounter() - start;
-        }
         KiRestoreInterrupts(state);
         to = (PUCHAR)to + n;
         from = (const UCHAR *)from + n;
@@ -123,16 +95,11 @@ void KiZeroUnlocked(void *to, SIZE_T length)
         ULONG64 state = KiDisableInterrupts();
         BOOLEAN held = KeGetPcr()->Irql < DISPATCH_LEVEL && KiKernelLock[KI_LOCK_OWNER] == KeGetCurrentPrcb()->Number &&
                        !KiDispatcherLockHeld();
-        ULONG64 start = held ? HalReadCounter() : 0;
-        ULONG reason = held ? KiKernelLock[KI_LOCK_REASON] : 0;
         if (held)
             KiReleaseKernelLock();
         memset(to, 0, n);
-        if (held) {
+        if (held)
             KiAcquireKernelLock();
-            KiKernelLock[KI_LOCK_REASON] = reason;
-            KiCurrentThread()->BlockedTicks += HalReadCounter() - start;
-        }
         KiRestoreInterrupts(state);
         to = (PUCHAR)to + n;
         length -= n;
@@ -222,16 +189,9 @@ void KiThreadStartupC(PKSTART_ROUTINE routine, PVOID context)
 /* dispatcher lock held. */
 void KiInsertReadyThread(PKTHREAD thread)
 {
-    KI_ASSERT_DISPATCHER_LOCK("a thread queued");
-    /* a thread queued twice would tie the queue in a loop: said once, and the second time ignored. */
-    if (thread->State == Ready && thread->ReadyListEntry.Flink && thread->ReadyListEntry.Flink != &thread->ReadyListEntry) {
-        static BOOLEAN said;
-        if (!said) {
-            said = TRUE;
-            KiLogPrintf("thread %p is made ready again from %p", thread, __builtin_return_address(0));
-        }
+    /* a thread queued twice would tie the queue in a loop: the second time is ignored. */
+    if (thread->State == Ready && thread->ReadyListEntry.Flink && thread->ReadyListEntry.Flink != &thread->ReadyListEntry)
         return;
-    }
     int prio = thread->Priority;
     thread->State = Ready;
     InsertTailList(&KiReadyListHead[prio], &thread->ReadyListEntry);
@@ -275,7 +235,6 @@ void KiRequestDispatch(ULONG number)
         KiMemoryBarrierFull();
         if (prcb->CurrentThread == prcb->IdleThread && prcb->IdleState != KI_IDLE_HALTED)
             return;
-        prcb->IpiSent++;
         KiSendIpi(number);
     }
 }
@@ -321,10 +280,6 @@ static PKPRCB pick_processor(PKTHREAD thread)
 /* dispatcher lock held. */
 void KiReadyThread(PKTHREAD thread)
 {
-#ifndef __x86_64__
-    KI_ASSERT_KERNEL_LOCK();
-#endif
-    KI_ASSERT_DISPATCHER_LOCK("a thread made ready");
     if (thread->IdleThread) {
         thread->State = Ready;
         return;
@@ -494,10 +449,8 @@ static PKTHREAD first_ready(PKPRCB prcb)
     for (ULONG summary = KiReadySummary; summary;) {
         int prio = 31 - __builtin_clz(summary);
         PLIST_ENTRY head = &KiReadyListHead[prio];
-        if (IsListEmpty(head)) {
-            KiLogPrintf("ready queue %d empty although marked", prio);
+        if (IsListEmpty(head))
             KiReadySummary &= ~(1u << prio);
-        }
         for (PLIST_ENTRY e = head->Flink; e != head; e = e->Flink) {
             PKTHREAD thread = CONTAINING_RECORD(e, KTHREAD, ReadyListEntry);
             if (thread->Affinity >> prcb->Number & 1)
@@ -510,7 +463,6 @@ static PKTHREAD first_ready(PKPRCB prcb)
 
 static PKTHREAD select_next(PKPRCB prcb)
 {
-    KI_ASSERT_DISPATCHER_LOCK("a thread chosen");
     PKTHREAD thread = first_ready(prcb);
     if (!thread)
         return prcb->IdleThread;
@@ -532,7 +484,7 @@ static PKTHREAD select_next(PKPRCB prcb)
  * dispatcher lock is let go meanwhile: the wait for the kernel lock can be long, and its holder may need this one.
  * the thread is running by now, so nothing the caller left under the lock is the scheduler's to change.
  */
-static void take_kernel_lock_back(PKTHREAD thread)
+static void take_kernel_lock_back(void)
 {
     KiReleaseDispatcherLock(0);
     /*
@@ -541,8 +493,6 @@ static void take_kernel_lock_back(PKTHREAD thread)
      */
     KeGetPcr()->UserMode = 0;
     KiAcquireKernelLock();
-    KiKernelLock[KI_LOCK_REASON] = thread->LockReason;
-    KiNoteLockWait(0);
     (void)KiAcquireDispatcherLock();
 }
 #endif
@@ -556,10 +506,6 @@ static void take_kernel_lock_back(PKTHREAD thread)
  */
 void KiSwapThread(void)
 {
-#ifndef __x86_64__
-    KI_ASSERT_KERNEL_LOCK();
-#endif
-    KI_ASSERT_DISPATCHER_LOCK("a thread switched");
     PKPRCB prcb = KeGetCurrentPrcb();
     PKTHREAD old = prcb->CurrentThread;
     PKTHREAD next = select_next(prcb);
@@ -585,7 +531,6 @@ void KiSwapThread(void)
     }
     if (next->ApcStateProcess != old->ApcStateProcess && next->ApcStateProcess->DirectoryTableBase)
         KiSwitchAddressSpace(next->ApcStateProcess);
-    ULONG64 switched_out = HalReadCounter();
     /* the level is the thread's while it runs: the next thread finds its own when it resumes, as windows keeps a wait irql. */
     KIRQL irql = KeGetPcr()->Irql;
 #ifdef __x86_64__
@@ -594,35 +539,20 @@ void KiSwapThread(void)
      * resumes. there should be none.
      */
     ULONG depth = prcb->DispatcherDepth;
-    if (depth != 1) {
-        static BOOLEAN said;
-        if (!said) {
-            said = TRUE;
-            KiLogPrintf("thread %p switched away with the dispatcher lock taken %u times, from %p", old, depth,
-                        __builtin_return_address(0));
-        }
+    if (depth != 1)
         prcb->DispatcherDepth = 1;
-    }
     BOOLEAN owned = KiKernelLock[KI_LOCK_OWNER] == prcb->Number;
     old->KernelLocked = owned && old != prcb->IdleThread;
-    if (owned)
-        old->LockReason = KiKernelLock[KI_LOCK_REASON];
 #endif
     KiSwapContext(old, next);
     /* the thread may resume on another processor. */
     PKPCR pcr = KeGetPcr();
 #ifdef __x86_64__
-    if (old->KernelLocked) {
-        if (KiKernelLock[KI_LOCK_OWNER] != pcr->Prcb.Number)
-            take_kernel_lock_back(old);
-        else
-            KiKernelLock[KI_LOCK_REASON] = old->LockReason;
-    }
+    if (old->KernelLocked && KiKernelLock[KI_LOCK_OWNER] != pcr->Prcb.Number)
+        take_kernel_lock_back();
     pcr->Prcb.DispatcherDepth = depth;
 #endif
     pcr->Irql = irql;
-    /* the wait for the kernel lock counts as time switched out. */
-    old->BlockedTicks += HalReadCounter() - switched_out;
 }
 
 /* moves a still running thread back to the ready queue and dispatches, unless it keeps the processor. */

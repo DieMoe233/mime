@@ -217,7 +217,6 @@ static void cancel_thread_timer(PKTHREAD thread);
 /* dispatcher lock held. */
 void KiUnwaitThread(PKTHREAD thread, LONG_PTR status)
 {
-    KI_ASSERT_DISPATCHER_LOCK("a wait ended");
     for (PKWAIT_BLOCK b = thread->WaitBlockList; b; b = b->NextWaitBlock) {
         if (b->BlockState) {
             RemoveEntryList(&b->WaitListEntry);
@@ -233,7 +232,6 @@ void KiUnwaitThread(PKTHREAD thread, LONG_PTR status)
 /* dispatcher lock held. wakes threads whose wait the object now satisfies. */
 void KiSignalWaiters(PDISPATCHER_HEADER object, KPRIORITY increment)
 {
-    KI_ASSERT_DISPATCHER_LOCK("an object signaled");
     PLIST_ENTRY e = object->WaitListHead.Flink;
     while (e != &object->WaitListHead && object->SignalState > 0) {
         PKWAIT_BLOCK b = CONTAINING_RECORD(e, KWAIT_BLOCK, WaitListEntry);
@@ -289,14 +287,6 @@ NTSTATUS KiWaitObjects(ULONG count, PVOID objects[], WAIT_TYPE type, KWAIT_REASO
         return STATUS_INVALID_PARAMETER;
     if (!blocks)
         blocks = thread->WaitBlock;
-    /* an idle thread has nothing to give its processor to, so its wait would return as if satisfied. */
-    if (thread->IdleThread) {
-        static BOOLEAN said;
-        if (!said) {
-            said = TRUE;
-            KiLogPrintf("an idle thread waits, from %p", __builtin_return_address(0));
-        }
-    }
 
     ULONG64 due = 0;
     if (timeout && timeout->QuadPart != 0) {

@@ -392,8 +392,6 @@ typedef struct MimeBootInfo {
     uint64_t shared_phys; /* MimeSharedPage */
     uint64_t boot_stack_phys;
     uint64_t boot_stack_size;
-    /* a page the trap entry records each processor's last exception in, so a triple fault keeps its cause. */
-    uint64_t exception_trace_phys;
 
     uint64_t timer_frequency;
     /* GICv3 emulated by the host: distributor, redistributors, both mapped at physmap + phys as device memory. */
@@ -568,9 +566,6 @@ typedef struct MimeSharedPage {
      */
     volatile uint64_t memory_grantable;
     volatile uint64_t memory_credit;
-    /* where the kernel lock names the processor that holds it and what for, so the profiler tells the holder apart. */
-    volatile uint64_t lock_owner_pa;
-    volatile uint64_t lock_reason_pa;
     /* the processes a run started and their descendants, kept by the guest so the host knows whether a restart ends a program. */
     volatile uint32_t user_processes;
 } MimeSharedPage;

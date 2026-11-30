@@ -25,8 +25,6 @@ void KiInterruptHandler(PKTRAP_FRAME frame)
             ULONG64 ctl = KI_READ_SYSREG(cntv_ctl_el0);
             if ((ctl & 5) == 5 && !(ctl & 2))
                 KiClockInterrupt(frame);
-        } else if (intid == HAL_IPI_INTID) {
-            prcb->IpiReceived++;
         } else if (intid == HalBootInfo->irq_intid) {
             ULONG pending = __atomic_exchange_n(&HalSharedPage->irq_pending, 0, __ATOMIC_ACQ_REL);
             if (pending)

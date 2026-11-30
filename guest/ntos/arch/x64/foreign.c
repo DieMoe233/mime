@@ -1,34 +1,23 @@
 #include "../../ntos.h"
-#include <seh/x64seh.h>
-
-PVOID NTAPI RtlLookupFunctionEntry(ULONG64 pc, PULONG64 image_base, PVOID history);
-PEXCEPTION_ROUTINE NTAPI RtlVirtualUnwind(ULONG type, ULONG64 base, ULONG64 pc, PRUNTIME_FUNCTION function, PCONTEXT c,
-                                          PVOID *handler_data, PULONG64 establisher_frame,
-                                          PKNONVOLATILE_CONTEXT_POINTERS pointers);
 
 /*
- * drivers mime did not build, those of other makers: their imports of mime's code go through a stub per export, which
- * counts the calls for the statistics, and the clock samples which kernel code called the driver code it interrupts.
+ * drivers mime did not build, those of other makers: their imports of mime's code go through a stub per export.
  *
- * the system threads such a driver starts run its code without the kernel lock, unless the option foreign-locked. its
- * calls take the lock on the way in and let it go on the way out, but for the exports that touch nothing the lock
- * guards. the lock is kept while the driver is at dispatch level or has interrupts off, which keeps its spin locks
- * the kernel lock's as everywhere else. an interrupt or a fault in its code takes the lock to its end, see
- * KiTrapCommon.
+ * the system threads such a driver starts run its code without the kernel lock. its calls take the lock on the way
+ * in and let it go on the way out, but for the exports that touch nothing the lock guards. the lock is kept while the
+ * driver is at dispatch level or has interrupts off, which keeps its spin locks the kernel lock's as everywhere else.
+ * an interrupt or a fault in its code takes the lock to its end, see KiTrapCommon.
  */
 #define FOREIGN_RECORDS 1024
 #define FOREIGN_STUB 32
 #define FOREIGN_IMAGES 8
-#define FOREIGN_SITES 32
 
 #define FOREIGN_FREE 1
 
 typedef struct _KI_FOREIGN_IMPORT {
-    PVOID Target;           /* read by KiForeignCall at 0. */
-    volatile ULONG64 Calls; /* at 8. */
-    ULONG64 Flags;          /* at 16. */
+    PVOID Target;  /* read by KiForeignCall at 0. */
+    ULONG64 Flags; /* at 8. */
     PVOID Export;
-    char Name[48];
 } KI_FOREIGN_IMPORT;
 
 extern char KiForeignCall[], KiForeignReturn[];
@@ -48,11 +37,6 @@ static const char *const g_direct[] = {
     "RtlCaptureContext2", "RtlRestoreContext", "RtlVirtualUnwind", "RtlLookupFunctionEntry",
 };
 
-static struct {
-    ULONG64 Threads, Calls, Kept, Traps, Resumed;
-    ULONG64 Rip[16], Count[16];
-} g_unlocked;
-
 static KI_FOREIGN_IMPORT *g_records;
 static ULONG64 g_stub_pages[FOREIGN_RECORDS * FOREIGN_STUB / PAGE_SIZE];
 static PUCHAR g_stubs;
@@ -61,18 +45,6 @@ static struct {
     ULONG_PTR Start, End;
 } g_images[FOREIGN_IMAGES];
 static ULONG g_image_count;
-
-static struct {
-    ULONG64 Samples, ByIrql[3];
-    ULONG64 Site[FOREIGN_SITES], Count[FOREIGN_SITES];
-    PETHREAD Thread[FOREIGN_SITES];
-    ULONG Reason[FOREIGN_SITES];
-    PVOID Start[FOREIGN_SITES];
-    BOOLEAN System[FOREIGN_SITES];
-    char Image[FOREIGN_SITES][16];
-    ULONG64 Lost;
-    ULONG64 Cr8Seen, Cr8Highest, Cr8Rip;
-} g_seen;
 
 void KiNoteForeignImage(PVOID base, SIZE_T size)
 {
@@ -147,10 +119,7 @@ PVOID KiForeignImport(PVOID target, const char *name)
     ULONG i = g_count;
     KI_FOREIGN_IMPORT *r = &g_records[i];
     r->Target = r->Export = target;
-    r->Calls = 0;
     r->Flags = 0;
-    strncpy(r->Name, name, sizeof(r->Name) - 1);
-    r->Name[sizeof(r->Name) - 1] = 0;
     for (ULONG k = 0; k < RTL_NUMBER_OF(g_free); k++)
         if (!strcmp(name, g_free[k]))
             r->Flags = FOREIGN_FREE;
@@ -204,9 +173,6 @@ ULONG64 KiForeignEnter(ULONG64 *to, const ULONG64 *from)
     if (KiKernelLock[KI_LOCK_OWNER] != pcr->Prcb.Number) {
         pcr->UserMode = 0;
         KiAcquireKernelLock();
-        KiKernelLock[KI_LOCK_REASON] = KI_LOCK_REASON_FOREIGN;
-        KiNoteLockWait(KI_LOCK_REASON_FOREIGN);
-        g_unlocked.Calls++;
         took = 1;
     } else if (thread->ForeignKept) {
         thread->ForeignKept = FALSE;
@@ -229,7 +195,6 @@ void KiForeignLeave(ULONG64 took)
     if (KiKernelLock[KI_LOCK_OWNER] == pcr->Prcb.Number) {
         if (pcr->Irql >= DISPATCH_LEVEL || !(s & 0x200)) {
             pcr->Prcb.CurrentThread->ForeignKept = TRUE;
-            g_unlocked.Kept++;
         } else {
             if (pcr->FlushPending)
                 KiSettleTlbFlush();
@@ -249,7 +214,6 @@ void KiForeignTrapTaken(PKTRAP_FRAME frame)
 void KiForeignTrapExit(void)
 {
     PKPCR pcr = KeGetPcr();
-    g_unlocked.Traps++;
     pop_frame(pcr->Prcb.CurrentThread);
     if (KiKernelLock[KI_LOCK_OWNER] != pcr->Prcb.Number)
         return;
@@ -291,7 +255,6 @@ void KiForeignRestore(PCONTEXT context)
     if (!thread->ForeignCount && KiIsForeignCode(context->Rip) && KiKernelLock[KI_LOCK_OWNER] == pcr->Prcb.Number &&
         pcr->Irql < DISPATCH_LEVEL && (context->EFlags & 0x200)) {
         thread->ForeignKept = FALSE;
-        g_unlocked.Resumed++;
         if (pcr->FlushPending)
             KiSettleTlbFlush();
         __atomic_store_n(&pcr->UserMode, 1, __ATOMIC_SEQ_CST);
@@ -304,7 +267,6 @@ void KiForeignRestore(PCONTEXT context)
 void KiForeignRun(PKSTART_ROUTINE routine, PVOID context)
 {
     PKTHREAD thread = KiCurrentThread();
-    g_unlocked.Threads++;
     thread->ForeignCount = 0;
     thread->ForeignUnlocked = TRUE;
     ULONG64 s = KiDisableInterrupts();
@@ -324,153 +286,4 @@ void KiForeignRun(PKSTART_ROUTINE routine, PVOID context)
 BOOLEAN KiIsForeignCaller(ULONG_PTR return_address)
 {
     return KiIsForeignCode(return_address) || return_address == (ULONG_PTR)KiForeignReturn;
-}
-
-/* the first frame out of foreign code below an interrupt that came in it: the kernel code that called the driver. */
-static ULONG64 entered_from(PKTRAP_FRAME frame)
-{
-    PKTHREAD thread = KiCurrentThread();
-    if (!thread)
-        return 0;
-    ULONG64 top = (ULONG64)thread->InitialStack, limit = (ULONG64)thread->StackLimit - 0x100000;
-    CONTEXT c;
-    memset(&c, 0, sizeof(c));
-    c.Rip = frame->Rip;
-    c.Rsp = frame->Rsp;
-    c.Rbp = frame->Rbp;
-    c.Rbx = frame->Rbx;
-    c.Rsi = frame->Rsi;
-    c.Rdi = frame->Rdi;
-    c.R12 = frame->R12;
-    c.R13 = frame->R13;
-    c.R14 = frame->R14;
-    c.R15 = frame->R15;
-    for (ULONG depth = 0; depth < 64; depth++) {
-        if (!KiIsForeignCode(c.Rip))
-            return MiIsCodeAddress(c.Rip) ? c.Rip : 0;
-        if (c.Rsp < limit || c.Rsp + 8 > top || (c.Rsp & 7))
-            return 0;
-        ULONG64 base;
-        PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(c.Rip, &base, nullptr);
-        if (function) {
-            PVOID data;
-            ULONG64 establisher;
-            RtlVirtualUnwind(0, base, c.Rip, function, &c, &data, &establisher, nullptr);
-        } else {
-            c.Rip = *(ULONG64 *)c.Rsp;
-            c.Rsp += 8;
-        }
-    }
-    return 0;
-}
-
-/* a clock or other interrupt taken in kernel mode, with the kernel lock held. */
-void KiObserveKernelInterrupt(PKTRAP_FRAME frame, KIRQL irql)
-{
-    ULONG64 cr8;
-    __asm__ volatile("mov %%cr8, %0" : "=r"(cr8));
-    if (cr8) {
-        g_seen.Cr8Seen++;
-        if (cr8 > g_seen.Cr8Highest)
-            g_seen.Cr8Highest = cr8;
-        g_seen.Cr8Rip = frame->Rip;
-    }
-    /* mime's code that ran without the lock: the exports above and the stubs, nothing else. */
-    if (frame->Flags & KTRAP_FLAG_LOCK_TAKEN && !KiIsForeignCode(frame->Rip)) {
-        ULONG i = 0;
-        while (i < 16 && g_unlocked.Count[i] && g_unlocked.Rip[i] != frame->Rip)
-            i++;
-        if (i < 16) {
-            g_unlocked.Rip[i] = frame->Rip;
-            g_unlocked.Count[i]++;
-        }
-    }
-    if (frame->Vector != KI_VECTOR_CLOCK || !KiIsForeignCode(frame->Rip))
-        return;
-    g_seen.Samples++;
-    g_seen.ByIrql[irql >= DISPATCH_LEVEL ? 2 : irql]++;
-    ULONG64 site = entered_from(frame);
-    PETHREAD thread = PsCurrentThread();
-    /* the clock names a holder that came for no service, see KiTrapDispatch. */
-    ULONG reason = KiKernelLock[KI_LOCK_REASON];
-    if (reason >= 0x2001)
-        reason = 0;
-    for (ULONG i = 0; i < FOREIGN_SITES; i++) {
-        if (g_seen.Count[i] && g_seen.Site[i] == site && g_seen.Thread[i] == thread && g_seen.Reason[i] == reason) {
-            g_seen.Count[i]++;
-            return;
-        }
-        if (!g_seen.Count[i]) {
-            g_seen.Site[i] = site;
-            g_seen.Thread[i] = thread;
-            g_seen.Reason[i] = reason;
-            g_seen.Start[i] = thread ? thread->StartAddress : nullptr;
-            g_seen.System[i] = thread && thread->SystemThread;
-            if (thread)
-                memcpy(g_seen.Image[i], ((PEPROCESS)thread->Tcb.Process)->ImageFileName, 15);
-            g_seen.Count[i] = 1;
-            return;
-        }
-    }
-    g_seen.Lost++;
-}
-
-void KiDumpForeignStats(void)
-{
-    if (!g_image_count)
-        return;
-    ULONG64 all = 0;
-    for (ULONG i = 0; i < g_count; i++)
-        all += g_records[i].Calls;
-    KiLogPrintf("foreign calls: %llu to %u exports", all, g_count);
-    static ULONG64 taken[FOREIGN_RECORDS];
-    for (ULONG i = 0; i < g_count; i++)
-        taken[i] = __atomic_exchange_n(&g_records[i].Calls, 0, __ATOMIC_RELAXED);
-    for (int round = 0; round < 40; round++) {
-        ULONG64 best = 0;
-        ULONG bi = 0;
-        for (ULONG i = 0; i < g_count; i++)
-            if (taken[i] > best)
-                best = taken[i], bi = i;
-        if (!best)
-            break;
-        KiLogPrintf("foreign calls to %s: %llu", g_records[bi].Name, best);
-        taken[bi] = 0;
-    }
-    KiLogPrintf("foreign code sampled %llu times: %llu at passive, %llu at apc, %llu at dispatch or above, %llu "
-                "from sites past the table",
-                g_seen.Samples, g_seen.ByIrql[0], g_seen.ByIrql[1], g_seen.ByIrql[2], g_seen.Lost);
-    for (ULONG i = 0; i < FOREIGN_SITES && g_seen.Count[i]; i++) {
-        char where[96] = "an unknown frame";
-        if (g_seen.Site[i])
-            MiDescribeCodeAddress(g_seen.Site[i], where, sizeof(where));
-        char start[96] = "";
-        if (g_seen.Start[i])
-            MiDescribeCodeAddress((ULONG_PTR)g_seen.Start[i], start, sizeof(start));
-        KiLogPrintf("foreign code entered from %s %p: %llu, thread %p %s of %s started at %s, service %#x", where,
-                    (PVOID)g_seen.Site[i], g_seen.Count[i], g_seen.Thread[i],
-                    g_seen.System[i] ? "a system thread" : "a user thread", g_seen.Image[i], start,
-                    g_seen.Reason[i] ? g_seen.Reason[i] - 1 : 0);
-    }
-    if (g_seen.Cr8Seen) {
-        char where[96];
-        MiDescribeCodeAddress(g_seen.Cr8Rip, where, sizeof(where));
-        KiLogPrintf("kernel mode interrupts with cr8 raised: %llu, highest %llu, last at %s", g_seen.Cr8Seen,
-                    g_seen.Cr8Highest, where);
-    }
-    memset(&g_seen, 0, sizeof(g_seen));
-    if (g_unlocked.Threads) {
-        KiLogPrintf("foreign threads without the kernel lock: %llu, which took it for %llu calls, kept it at dispatch "
-                    "level %llu times, took it for %llu interrupts and faults and went on without it after %llu "
-                    "exceptions",
-                    g_unlocked.Threads, g_unlocked.Calls, g_unlocked.Kept, g_unlocked.Traps, g_unlocked.Resumed);
-        for (ULONG i = 0; i < 16 && g_unlocked.Count[i]; i++) {
-            char where[96];
-            MiDescribeCodeAddress(g_unlocked.Rip[i], where, sizeof(where));
-            KiLogPrintf("mime's code interrupted without the kernel lock at %s: %llu", where, g_unlocked.Count[i]);
-        }
-        g_unlocked.Calls = g_unlocked.Kept = g_unlocked.Traps = g_unlocked.Resumed = 0;
-        memset(g_unlocked.Rip, 0, sizeof(g_unlocked.Rip));
-        memset(g_unlocked.Count, 0, sizeof(g_unlocked.Count));
-    }
 }

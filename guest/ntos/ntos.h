@@ -71,19 +71,10 @@ ULONG64 HalCounterToHns(ULONG64 counter_delta);
 ULONG64 HalHnsToCounter(ULONG64 hns);
 
 void KiLogPrintf(const char *fmt, ...);
-void KiBootStamp(const char *what);
 void KiTraceUserStack(ULONG64 pc, ULONG64 sp);
 void KiTraceUserFrames(PKTRAP_FRAME frame);
 BOOLEAN KiDescribeUserAddress(ULONG_PTR va, char *out, ULONG size);
 void KiFormatUserStack(PEPROCESS process, ULONG64 sp, char *out, ULONG size);
-#define KdPrint(args) KiLogPrintf args
-
-#define ASSERT(e)                                                                                                 \
-    do {                                                                                                          \
-        if (!(e))                                                                                                 \
-            KiAssertFailed(#e, __FILE__, __LINE__);                                                               \
-    } while (0)
-DECLSPEC_NORETURN void KiAssertFailed(const char *expr, const char *file, int line);
 
 /* ------------------------------------------------------------------ ke */
 
@@ -171,9 +162,6 @@ typedef struct _KTHREAD {
     KJUMP_BUFFER *FaultRecovery;
     NTSTATUS FaultStatus; /* the status of an unresolved fault that is not an access violation, see KiApplyFaultStatus. */
     ULONG64 ContextSwitches;
-    ULONG64 BlockedTicks; /* counter ticks spent switched out, to tell a service's work from its waiting. */
-    ULONG LockReason;     /* x64: what the thread held the kernel lock for when it was switched away from. */
-    ULONG FastReason;     /* x64: the service that came without the kernel lock, for when it takes it to end. */
     BOOLEAN ForeignKept;  /* x64: a foreign driver's code without the lock left it held at dispatch level. */
     BOOLEAN ForeignUnlocked; /* x64: a foreign driver's system thread, whose code runs without the lock. */
     UCHAR ForeignCount;      /* x64: its frames that hold the lock for it, the first eight in ForeignFrames. */
@@ -232,9 +220,6 @@ typedef struct _KPROCESS {
 #define KI_IDLE_POLLING 1
 #define KI_IDLE_HALTED 2
 
-/* the kinds of service KiFastSystemService does without the kernel lock. */
-#define KI_FAST_SERVICE_KINDS 13
-
 typedef struct _KPRCB {
     ULONG Number;
     ULONG Pad;
@@ -255,22 +240,13 @@ typedef struct _KPRCB {
     ULONG64 IdleTicks;
     ULONG64 KernelTime, UserTime; /* charged with the threads' at each clock tick, in 100ns. */
     ULONG64 InterruptTime, DpcTime; /* time in interrupt handlers and dpcs, part of KernelTime. */
-    ULONG64 IpiSent, IpiReceived;
     ULONG64 PendingSince; /* interrupt time an idle processor was asked to dispatch, 0 when not. */
     ULONG64 TimerArmed;   /* counter value the timer is set to, 0 when unset. on x64 it fires once. */
     ULONG64 DeferredIpis; /* processors to interrupt once this one lets go of the kernel lock, see KiSendIpi. */
     ULONG64 IdlePoll;     /* counter ticks an idle processor watches its flags before it halts, see KiIdleWait. */
     ULONG64 HaltedSince;  /* counter value at the start of the idle wait that halted, 0 once an interrupt ended it. */
-    ULONG64 IdlePolls, IdleHalts; /* idle waits ended while watching, and by an interrupt after halting. */
     ULONG DispatcherDepth;        /* times this processor took the dispatcher lock and has not let go. */
     UCHAR UnlockWork;             /* KI_UNLOCK_*: exits to the host put off until the dispatcher lock is let go. */
-    ULONG64 DispatcherTaken, DispatcherWaited, DispatcherWaitTicks;
-    /*
-     * services done without the kernel lock by kind, see KiFastSystemService, then those that took it to end, then
-     * the ones win32k answered. last the interrupts taken in user mode without it, and those that took it to end.
-     */
-    ULONG64 FastServices[KI_FAST_SERVICE_KINDS], FastServicesLocked, FastWin32Services, FastInterrupts,
-        FastInterruptsLocked;
 } KPRCB, *PKPRCB;
 
 #define KI_UNLOCK_TIMER 1 /* the timer is to be set to TimerArmed. */
@@ -373,24 +349,13 @@ FORCEINLINE PKTHREAD KiCurrentThread(void)
  * x64 has the dispatcher lock for the scheduler, and there an idle processor has no kernel lock at all:
  * see idle_loop and KiSwapThread. the one place it opens interrupts without it is KiIdleWait.
  */
-/* the lock word first, then the KI_LOCK_* words: owner, sleepers in the host, holder, time taken, ticks held. */
+/* the lock word first, then the KI_LOCK_* words: owner and sleepers in the host. */
 extern volatile ULONG KiKernelLock[32];
-extern ULONG64 KiLongHoldTicks;
-void KiNoteLongHold(ULONG64 held);
-extern ULONG64 HalHypercallCalls[64], HalHypercallTicks[64], HalHypercallLongest[64], HalHypercallLockedTicks[64];
-#define KI_ASSERT_KERNEL_LOCK()                                                                                   \
-    do {                                                                                                          \
-        if (KiKernelLock[KI_LOCK_OWNER] != KeGetCurrentPrcb()->Number)                                            \
-            KeBugCheckEx(0xDEAD10C, KiKernelLock[KI_LOCK_OWNER], KeGetCurrentPrcb()->Number, __LINE__, 0);        \
-    } while (0)
 extern ULONG64 KiKernelLockPhys;
-extern ULONG64 KiLockStats[MAXIMUM_PROCESSORS][8];
-void KiNoteLockWait(ULONG reason);
 void KiAcquireKernelLock(void);
 void KiReleaseKernelLock(void);
 
-/* arch/x64/foreign.c: the drivers mime did not build. a lock held for their calls is named by this reason. */
-#define KI_LOCK_REASON_FOREIGN (0x2001 + 0xF1)
+/* arch/x64/foreign.c: the drivers mime did not build. */
 void KiForeignRun(PKSTART_ROUTINE routine, PVOID context);
 BOOLEAN KiIsForeignCaller(ULONG_PTR return_address);
 void KiForeignTrapTaken(PKTRAP_FRAME frame);
@@ -398,8 +363,6 @@ void KiForeignRestore(PCONTEXT context);
 void KiNoteForeignImage(PVOID base, SIZE_T size);
 BOOLEAN KiIsForeignCode(ULONG_PTR pc);
 PVOID KiForeignImport(PVOID target, const char *name);
-void KiObserveKernelInterrupt(PKTRAP_FRAME frame, KIRQL irql);
-void KiDumpForeignStats(void);
 
 /*
  * a real lock, held with interrupts off for a few instructions and never across a wait: what the services that run
@@ -431,7 +394,6 @@ FORCEINLINE void KiReleaseRawLock(volatile LONG *lock, ULONG64 state)
 extern volatile ULONG KiDispatcherLock;
 void KiDispatcherLockContended(void);
 void KiDispatcherUnlockWork(PKPRCB prcb);
-void KiDispatcherLockMissing(const char *what, PVOID caller);
 void KiSettleTlbFlush(void);
 
 FORCEINLINE ULONG64 KiAcquireDispatcherLock(void)
@@ -441,7 +403,6 @@ FORCEINLINE ULONG64 KiAcquireDispatcherLock(void)
     if (pcr->Prcb.DispatcherDepth++ == 0) {
         if (__atomic_exchange_n(&KiDispatcherLock, 1, __ATOMIC_ACQUIRE))
             KiDispatcherLockContended();
-        pcr->Prcb.DispatcherTaken++;
         /* what the lock guards is read through translations another processor may have changed meanwhile. */
         if (pcr->FlushPending)
             KiSettleTlbFlush();
@@ -465,12 +426,6 @@ FORCEINLINE BOOLEAN KiDispatcherLockHeld(void)
 {
     return KeGetCurrentPrcb()->DispatcherDepth != 0;
 }
-
-#define KI_ASSERT_DISPATCHER_LOCK(what)                                                                           \
-    do {                                                                                                          \
-        if (__builtin_expect(!KiDispatcherLockHeld(), 0))                                                         \
-            KiDispatcherLockMissing(what, __builtin_return_address(0));                                           \
-    } while (0)
 #else
 /* interrupts off under the kernel lock: nothing else runs kernel code meanwhile. */
 FORCEINLINE ULONG64 KiAcquireDispatcherLock(void)
@@ -487,13 +442,6 @@ FORCEINLINE BOOLEAN KiDispatcherLockHeld(void)
 {
     return FALSE;
 }
-
-#define KI_ASSERT_DISPATCHER_LOCK(what)                                                                           \
-    do {                                                                                                          \
-        if (__builtin_expect(KiInterruptsEnabled(), 0))                                                           \
-            KiDispatcherLockMissing(what, __builtin_return_address(0));                                           \
-    } while (0)
-void KiDispatcherLockMissing(const char *what, PVOID caller);
 #endif
 
 void KiInitializeKernel(MimeBootInfo *boot);
@@ -821,14 +769,6 @@ FORCEINLINE void MiUnlockAddressSpace(PMMADDRESS_SPACE as)
 BOOLEAN MmFastFault(ULONG_PTR va, BOOLEAN write, BOOLEAN execute);
 BOOLEAN MmFastQueryVirtual(PEPROCESS process, PVOID base, PMEMORY_BASIC_INFORMATION info);
 
-/* user mode faults by how they were resolved, for the thread dump. */
-typedef struct DECLSPEC_ALIGN(64) _MM_FAULT_STATS {
-    ULONG64 Fast;     /* without the kernel lock. */
-    ULONG64 Gated;    /* turned away because the address space was being changed. */
-    ULONG64 Rejected; /* not a fault the fast path handles. */
-    ULONG64 Slow;     /* resolved or refused by MmAccessFault. */
-} MM_FAULT_STATS;
-extern MM_FAULT_STATS MmFaultStats[MAXIMUM_PROCESSORS];
 
 typedef struct _MI_IMAGE_INFO {
     ULONG_PTR ImageBase; /* preferred. */
@@ -1649,7 +1589,6 @@ void PspJobProcessExit(PEPROCESS process);
 void PsDumpThreads(void);
 void NpfsDumpState(void);
 PVOID KiSatisfiedWaitObject(PKTHREAD thread);
-void KiDumpServiceCalls(void);
 extern POBJECT_TYPE IoCompletionObjectType;
 PEPROCESS PspLookupProcess(HANDLE pid);
 PETHREAD PspLookupThread(HANDLE tid);

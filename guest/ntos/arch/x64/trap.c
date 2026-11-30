@@ -421,8 +421,6 @@ static void interrupt(PKTRAP_FRAME frame)
     PKPCR pcr = KeGetPcr();
     PKPRCB prcb = pcr->CurrentPrcb;
     KIRQL old = pcr->Irql;
-    if (!KI_TRAP_FROM_USER(frame))
-        KiObserveKernelInterrupt(frame, old);
     pcr->Irql = CLOCK_LEVEL;
     prcb->InterruptCount++;
     ULONG64 start = HalReadCounter();
@@ -432,9 +430,6 @@ static void interrupt(PKTRAP_FRAME frame)
     switch (frame->Vector) {
     case KI_VECTOR_CLOCK:
         KiClockInterrupt(frame);
-        break;
-    case KI_VECTOR_IPI:
-        prcb->IpiReceived++;
         break;
     case KI_VECTOR_HOST: {
         ULONG pending = __atomic_exchange_n(&HalSharedPage->irq_pending, 0, __ATOMIC_ACQ_REL);
@@ -480,8 +475,6 @@ ULONG KiFastUserInterrupt(PKTRAP_FRAME frame)
     ULONG64 start = HalReadCounter();
     if (vector == KI_VECTOR_CLOCK)
         KiClockInterrupt(frame);
-    else
-        prcb->IpiReceived++;
     KiChargeServiceTime(prcb, start, FALSE);
     pcr->Irql = PASSIVE_LEVEL;
 
@@ -496,18 +489,13 @@ ULONG KiFastUserInterrupt(PKTRAP_FRAME frame)
     }
     /* whoever asks for more after this finds the thread running and interrupts it again. */
     if (!owned && !pcr->Prcb.DpcPending && !thread->KernelApcPending && !thread->Terminating && !thread->UserApcPending &&
-        pcr->Irql == PASSIVE_LEVEL) {
-        pcr->Prcb.FastInterrupts++;
+        pcr->Irql == PASSIVE_LEVEL)
         return 1;
-    }
     if (!owned) {
         /* a processor that changes an address space waits for those in user mode, and the wait for the lock answers none. */
         pcr->UserMode = 0;
         KiAcquireKernelLock();
     }
-    KiKernelLock[KI_LOCK_REASON] = 0x2001 + vector;
-    KiNoteLockWait(0x2001 + vector);
-    pcr->Prcb.FastInterruptsLocked++;
     if (pcr->Prcb.DpcPending) {
         KIRQL old = pcr->Irql;
         pcr->Irql = DISPATCH_LEVEL;
@@ -528,17 +516,8 @@ BOOLEAN KiFastPageFault(PKTRAP_FRAME frame)
 
 void KiTrapDispatch(PKTRAP_FRAME frame)
 {
-    /*
-     * the lock holder for statistics: the vector, past the system service numbers. a holder this trap interrupted
-     * keeps its own, which the release clears.
-     */
     if (frame->Flags & KTRAP_FLAG_LOCK_TAKEN)
         KiForeignTrapTaken(frame);
-    if (KiKernelLock[KI_LOCK_OWNER] == KeGetCurrentPrcb()->Number) {
-        if (!KiKernelLock[KI_LOCK_REASON])
-            KiKernelLock[KI_LOCK_REASON] = 0x2001 + (frame->Vector & 0xFF);
-        KiNoteLockWait(0x2001 + (frame->Vector & 0xFF));
-    }
     /* this frame holds every register of user mode, which the frame of a system service does not. */
     if (KI_TRAP_FROM_USER(frame))
         KiNoteUserTrap(KiCurrentThread(), frame);

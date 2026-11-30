@@ -57,9 +57,6 @@ KiSecondaryStartup:
  */
 #define LOCK_SLEEPERS (KI_LOCK_SLEEPERS * 4)
 #define LOCK_OWNER (KI_LOCK_OWNER * 4)
-#define LOCK_REASON (KI_LOCK_REASON * 4)
-#define LOCK_SINCE (KI_LOCK_SINCE * 4)
-#define LOCK_HELD (KI_LOCK_HELD * 4)
 #define LOCK_SPINS 2048
 #define HC_WORD_WAIT 0x0D
 #define HC_WORD_WAKE 0x0E
@@ -68,17 +65,12 @@ KiSecondaryStartup:
     .p2align 6
 KiAcquireKernelLock:
     leaq    KiKernelLock(%rip), %r8
-    xorl    %r11d, %r11d            /* when waiting began, 0 if the lock was free */
     movl    (%r8), %eax
     testb   $1, %al
-    jnz     1f
+    jnz     2f
     leal    1(%rax), %ecx
     lock cmpxchgl %ecx, (%r8)
     je      4f
-1:  rdtsc
-    shlq    $32, %rdx
-    orq     %rdx, %rax
-    movq    %rax, %r11
 2:  movl    $LOCK_SPINS, %r10d
 3:  pause
     movl    (%r8), %eax
@@ -105,27 +97,8 @@ KiAcquireKernelLock:
 6:  leal    1(%rax), %ecx
     lock cmpxchgl %ecx, (%r8)
     jne     2b
-4:  rdtsc
-    shlq    $32, %rdx
-    orq     %rdx, %rax
-    movq    %rax, LOCK_SINCE(%r8)
-    movl    %gs:KPCR_NUMBER, %eax
+4:  movl    %gs:KPCR_NUMBER, %eax
     movl    %eax, LOCK_OWNER(%r8)
-    /* lock statistics: KiLockStats has eight counters per processor. */
-    shll    $6, %eax
-    leaq    KiLockStats(%rip), %rcx
-    addq    %rax, %rcx
-    incq    (%rcx)
-    testq   %r11, %r11
-    jz      7f
-    movq    LOCK_SINCE(%r8), %rax
-    subq    %r11, %rax
-    incq    8(%rcx)
-    addq    %rax, 16(%rcx)
-    cmpq    24(%rcx), %rax
-    jbe     7f
-    movq    %rax, 24(%rcx)
-7:
     /* kernel translations another processor changed while this one was away. */
     testb   $KPCR_FLUSH_GLOBAL, %gs:KPCR_FLUSH_PENDING
     jz      8f
@@ -151,24 +124,6 @@ KiAcquireKernelLock:
     .p2align 6
 KiReleaseKernelLock:
     leaq    KiKernelLock(%rip), %r8
-    movl    LOCK_OWNER(%r8), %eax
-    cmpl    %gs:KPCR_NUMBER, %eax
-    je      1f
-    ud2
-1:  /* hold time, counted overall and, for long holds, by holder. */
-    rdtsc
-    shlq    $32, %rdx
-    orq     %rdx, %rax
-    subq    LOCK_SINCE(%r8), %rax
-    addq    %rax, LOCK_HELD(%r8)
-    cmpq    KiLongHoldTicks(%rip), %rax
-    jb      3f
-    subq    $40, %rsp
-    movq    %rax, %rcx
-    call    KiNoteLongHold
-    addq    $40, %rsp
-    leaq    KiKernelLock(%rip), %r8
-3:  movl    $0, LOCK_REASON(%r8)
     movl    $-1, LOCK_OWNER(%r8)
     lock incl (%r8)
     cmpl    $0, LOCK_SLEEPERS(%r8)
@@ -537,34 +492,6 @@ KiTrapCommon:
     SAVE_XMM
     movq    %cr2, %rax
     movq    %rax, KTRAP_CR2(%rsp)
-    /* keep the exception in the boot trace page; a triple fault then names it. */
-    movq    HalExceptionTracePa(%rip), %r10
-    testq   %r10, %r10
-    jz      9f
-    movl    %gs:KPCR_NUMBER, %eax
-    shll    $8, %eax
-    addq    %rax, %r10
-    movabsq $KTRAP_PHYSMAP, %rax
-    addq    %rax, %r10
-    movzbl  0(%r10), %eax
-    movl    %eax, %r11d
-    andl    $3, %r11d
-    imull   $56, %r11d
-    leaq    8(%r10,%r11), %r11
-    movq    KTRAP_VECTOR(%rsp), %rax
-    movq    %rax, 0(%r11)
-    movq    KTRAP_RIP(%rsp), %rax
-    movq    %rax, 8(%r11)
-    movq    KTRAP_RSP(%rsp), %rax
-    movq    %rax, 16(%r11)
-    movq    KTRAP_CR2(%rsp), %rax
-    movq    %rax, 24(%r11)
-    movq    KTRAP_ERROR(%rsp), %rax
-    movq    %rax, 32(%r11)
-    movzbl  0(%r10), %eax
-    incl    %eax
-    movb    %al, 0(%r10)
-9:
     movq    %rsp, %rbx
     subq    $0x20, %rsp
     /*

@@ -1,7 +1,4 @@
 #include "vmm.h"
-#include "../gpu/gpu.h"
-#include "../../guest/xta64/jit.h"
-#include "../../guest/xta64/x86.h"
 
 #include <mime/hyperv.h>
 
@@ -9,7 +6,6 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <unistd.h>
 #include <string.h>
 #include <time.h>
 
@@ -62,23 +58,12 @@ uint64_t mime_vcpu_sysreg(MimeVcpu *vcpu, uint32_t reg)
 
 static void dump_backtrace(MimeVcpu *vcpu);
 
-static void dump_exits(MimeVcpu *vcpu)
-{
-    mime_error("  exits %llu: vtimer %llu, canceled %llu, wfi %llu, sysreg %llu", (unsigned long long)vcpu->exits_total,
-               (unsigned long long)vcpu->exits_vtimer, (unsigned long long)vcpu->exits_canceled,
-               (unsigned long long)vcpu->exits_wfi, (unsigned long long)vcpu->exits_sysreg);
-    for (int i = 0; i < 64; i++)
-        if (vcpu->exits_hvc[i])
-            mime_error("  exits hypercall %#x: %llu", i, (unsigned long long)vcpu->exits_hvc[i]);
-    mime_error("  lazy memory: rom %llu KiB, %u windows %llu KiB", (unsigned long long)vcpu->vm->rom.filled_bytes >> 10,
-               vcpu->vm->window_count, (unsigned long long)vcpu->vm->window_bytes >> 10);
-}
-
 static void dump_state(MimeVcpu *vcpu, const char *why)
 {
     hv_vcpu_exit_t *exit = vcpu->exit_info;
     mime_error("vcpu %u: %s", vcpu->index, why);
-    dump_exits(vcpu);
+    mime_error("  lazy memory: rom %llu KiB, %u windows %llu KiB", (unsigned long long)vcpu->vm->rom.filled_bytes >> 10,
+               vcpu->vm->window_count, (unsigned long long)vcpu->vm->window_bytes >> 10);
     mime_error("  syndrome %#llx va %#llx pa %#llx", (unsigned long long)exit->exception.syndrome,
                (unsigned long long)exit->exception.virtual_address,
                (unsigned long long)exit->exception.physical_address);
@@ -160,100 +145,6 @@ static void dump_backtrace(MimeVcpu *vcpu)
 }
 
 static volatile bool g_dump_requested;
-
-/*
- * a sampling profiler: kill -PROF starts it and stops it. while on, a thread kicks every vCPU each millisecond and
- * the vCPU records where it was, with ttbr0 telling the guest processes apart; stopping writes the samples to
- * profile.txt in the state directory, one "vcpu pc cpsr ttbr0 lr x86" line each, to symbolize with the guest's binaries.
- * x86 is the x86 address of the block of xta64's translated code the sample is in, found as a fault finds it: by the
- * header before the block's code. it only means something for samples in translated code.
- */
-typedef struct ProfileSample {
-    uint64_t pc, ttbr0, lr, x86;
-    uint32_t cpsr, vcpu;
-} ProfileSample;
-
-static uint64_t profile_x86(MimeVcpu *vcpu, uint64_t pc)
-{
-    uint64_t word, block, rip;
-    /* the scan stays in the pc's half of the address space, whose table is read once. */
-    uint64_t table = guest_table(vcpu, pc);
-    for (uint64_t p = pc & ~63ull, steps = 0;
-         steps < 4096 && p >> 63 == pc >> 63 && table_read64(vcpu, table, p, &word); p -= 64, steps++)
-        if (word == X86_JIT_MAGIC)
-            return guest_read64(vcpu, p + 8, &block) && block && guest_read64(vcpu, block, &rip) ? rip : 0;
-    return 0;
-}
-
-#define PROFILE_SAMPLES (1u << 22)
-
-static volatile bool g_profiling;
-static ProfileSample *g_samples;
-static uint32_t g_sample_count;
-static MimeVm *g_profile_vm;
-
-void mime_vcpu_toggle_profile(void)
-{
-    g_profiling = !g_profiling;
-}
-
-static void profile_record(MimeVcpu *vcpu)
-{
-    vcpu->profile_pending = false;
-    uint32_t at = __atomic_fetch_add(&g_sample_count, 1, __ATOMIC_RELAXED);
-    if (!g_samples || at >= PROFILE_SAMPLES)
-        return;
-    uint32_t cpsr = (uint32_t)get_reg(vcpu, HV_REG_CPSR);
-    uint64_t pc = get_reg(vcpu, HV_REG_PC);
-    g_samples[at] = (ProfileSample){pc, get_sys(vcpu, HV_SYS_REG_TTBR0_EL1), get_reg(vcpu, HV_REG_LR),
-                                    (cpsr & 0xF) ? 0 : profile_x86(vcpu, pc), cpsr, vcpu->index};
-}
-
-static void profile_write(void)
-{
-    char path[MIME_PATH_MAX];
-    snprintf(path, sizeof(path), "%s/profile.txt", mime_daemon_paths()->state);
-    FILE *f = fopen(path, "w");
-    if (!f)
-        return;
-    uint32_t n = g_sample_count < PROFILE_SAMPLES ? g_sample_count : PROFILE_SAMPLES;
-    for (uint32_t i = 0; i < n; i++)
-        fprintf(f, "%u %llx %x %llx %llx %llx\n", g_samples[i].vcpu, (unsigned long long)g_samples[i].pc,
-                g_samples[i].cpsr, (unsigned long long)g_samples[i].ttbr0, (unsigned long long)g_samples[i].lr,
-                (unsigned long long)g_samples[i].x86);
-    fclose(f);
-    mime_info("profile: %u samples in %s", n, path);
-}
-
-static void *profile_main(void *arg)
-{
-    MimeVm *vm = arg;
-    bool was = false;
-    pthread_setname_np("mime-profile");
-    for (;;) {
-        if (g_profiling) {
-            if (!was) {
-                if (!g_samples)
-                    g_samples = calloc(PROFILE_SAMPLES, sizeof(*g_samples));
-                g_sample_count = 0;
-                was = true;
-                mime_info("profile: sampling");
-            }
-            for (uint32_t i = 0; i < vm->vcpu_count; i++) {
-                vm->vcpus[i].profile_pending = true;
-                mime_vcpu_kick(&vm->vcpus[i]);
-            }
-            usleep(1000);
-        } else {
-            if (was) {
-                was = false;
-                profile_write();
-            }
-            usleep(50000);
-        }
-    }
-    return nullptr;
-}
 
 /* async-signal context: only sets a flag and forces the vCPUs out of the guest. */
 void mime_vcpu_request_dump(MimeVm *vm)
@@ -339,7 +230,6 @@ static bool handle_exception(MimeVcpu *vcpu)
         for (int i = 0; i < 18; i++)
             regs[i] = get_reg(vcpu, (hv_reg_t)(HV_REG_X0 + i));
         uint64_t immediate = syndrome & 0xFFFF;
-        vcpu->exits_hvc[regs[0] & 63]++;
         if (immediate == 1 || (immediate == 0 && regs[0] == MIME_HV_SMCCC_HYPERCALL))
             mime_hv_dispatch(vcpu, immediate == 1, regs);
         else
@@ -350,14 +240,12 @@ static bool handle_exception(MimeVcpu *vcpu)
     }
     case EC_WFX:
         /* the virtual GIC handles WFI inside the macOS kernel; this is a fallback if that changes. */
-        vcpu->exits_wfi++;
         set_reg(vcpu, HV_REG_PC, get_reg(vcpu, HV_REG_PC) + 4);
         return true;
     case EC_SYSREG: {
         /* unknown system register: reads as zero, writes are ignored. */
         uint32_t rt = (uint32_t)(syndrome >> 5) & 0x1F;
         bool read = syndrome & 1;
-        vcpu->exits_sysreg++;
         if (read && rt != 31)
             set_reg(vcpu, (hv_reg_t)(HV_REG_X0 + rt), 0);
         set_reg(vcpu, HV_REG_PC, get_reg(vcpu, HV_REG_PC) + 4);
@@ -430,12 +318,6 @@ static void *vcpu_main(void *arg)
         pthread_cond_wait(&vm->vcpu_cond, &vm->lock);
     pthread_mutex_unlock(&vm->lock);
     if (vcpu->index == 0) {
-        if (!g_profile_vm) {
-            pthread_t t;
-            g_profile_vm = vm;
-            pthread_create(&t, nullptr, profile_main, vm);
-            pthread_detach(t);
-        }
         set_sys(vcpu, HV_SYS_REG_SP_EL1, vm->boot_stack_top);
         set_reg(vcpu, HV_REG_PC, vm->kernel_entry);
         set_reg(vcpu, HV_REG_X0, MIME_KVA_PHYSMAP + MIME_RAM_BASE + 0x1000);
@@ -452,7 +334,6 @@ static void *vcpu_main(void *arg)
             mime_vm_request_stop(vm, 1);
             break;
         }
-        vcpu->exits_total++;
         switch (exit->reason) {
         case HV_EXIT_REASON_EXCEPTION:
             if (!handle_exception(vcpu)) {
@@ -461,16 +342,11 @@ static void *vcpu_main(void *arg)
             }
             break;
         case HV_EXIT_REASON_VTIMER_ACTIVATED:
-            vcpu->exits_vtimer++;
             break;
         case HV_EXIT_REASON_CANCELED:
-            vcpu->exits_canceled++;
-            if (vcpu->profile_pending)
-                profile_record(vcpu);
             if (g_dump_requested) {
                 g_dump_requested = false;
                 dump_state(vcpu, "state dump requested");
-                mime_vk_dump_stats();
             }
             break;
         default:

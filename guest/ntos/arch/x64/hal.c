@@ -9,8 +9,6 @@ ULONG64 HalHypercall(ULONG64 nr, ULONG64 a1, ULONG64 a2, ULONG64 a3, ULONG64 a4,
     register ULONG64 r8 __asm__("r8") = a5;
     register ULONG64 r9 __asm__("r9") = a6;
     ULONG64 rdx = a3;
-    ULONG64 number = nr;
-    ULONG64 start = HalReadCounter();
     if (nr == MIME_HC_VK_KICK) {
         /* its own port: the host's kernel wakes the thread and the processor never leaves it. */
         __asm__ volatile("outl %%eax, %[port]" : : "a"((ULONG)a1), [port] "i"(MIME_VK_KICK_PORT) : "memory");
@@ -20,16 +18,6 @@ ULONG64 HalHypercall(ULONG64 nr, ULONG64 a1, ULONG64 a2, ULONG64 a3, ULONG64 a4,
                          : "+a"(nr), "+d"(rdx)
                          : [port] "i"(MIME_HC_PORT), "D"(a1), "S"(a2), "r"(r10), "r"(r8), "r"(r9)
                          : "memory");
-    }
-    if (number < 64) {
-        /* racy without the lock, good enough for statistics. */
-        ULONG64 took = HalReadCounter() - start;
-        HalHypercallCalls[number]++;
-        HalHypercallTicks[number] += took;
-        if (KiKernelLock[KI_LOCK_OWNER] == KeGetCurrentPrcb()->Number)
-            HalHypercallLockedTicks[number] += took;
-        if (took > HalHypercallLongest[number])
-            HalHypercallLongest[number] = took;
     }
     if (value)
         *value = rdx;

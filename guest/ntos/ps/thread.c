@@ -1749,7 +1749,7 @@ void PsDumpThreads(void)
                         satisfied[i]);
         ObDereferenceObject(threads[i]);
     }
-    /* the root table of each process, which the host's profiler records with every sample, and who holds its loader lock. */
+    /* who holds the loader lock of each process. */
     for (PLIST_ENTRY p = PsActiveProcessHead.Flink; p != &PsActiveProcessHead; p = p->Flink) {
         PEPROCESS process = CONTAINING_RECORD(p, EPROCESS, ActiveProcessLinks);
         if (!process->SystemProcess && process->Peb && !process->Terminating && !IsListEmpty(&process->ThreadListHead)) {
@@ -1765,8 +1765,6 @@ void PsDumpThreads(void)
                             lock.RecursionCount);
             KeUnstackDetachProcess(&saved);
         }
-        KiLogPrintf("process %s %u table %llx", process->ImageFileName, (ULONG)(ULONG_PTR)process->UniqueProcessId,
-                    (unsigned long long)process->Pcb.DirectoryTableBase);
     }
     NpfsDumpState();
 }

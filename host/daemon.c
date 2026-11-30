@@ -148,7 +148,6 @@ static void notify_restarted(void)
         }
         free(toast);
     }
-    mime_info("the machine has restarted%s%s", by[0] ? " for " : "", by);
     unsetenv(RESTARTED_ENV);
 }
 
@@ -156,13 +155,11 @@ void mime_daemon_guest_event(MimeVm *vm, const MimeCtrlHeader *msg)
 {
     switch (msg->type) {
     case MIME_EVT_READY:
-        mime_info("guest kernel is ready");
         vm->guest_ready = true;
         notify_restarted();
         break;
     case MIME_EVT_PROCESS_STARTED: {
         const MimeEvtProcess *p = (const MimeEvtProcess *)msg;
-        mime_info("request %llu started as process %u", (unsigned long long)p->request_id, p->process_id);
         uint32_t subsystem = p->status;
         notify_run(p->request_id, MIME_IPC_STARTED, &subsystem, sizeof(subsystem));
         break;
@@ -189,7 +186,6 @@ void mime_daemon_guest_event(MimeVm *vm, const MimeCtrlHeader *msg)
     }
     case MIME_EVT_PROCESS_EXIT: {
         const MimeEvtProcess *p = (const MimeEvtProcess *)msg;
-        mime_info("process %u exited with code %u", p->process_id, p->status);
         mime_ui_process_exit(p->process_id);
         int32_t code = (int32_t)p->status;
         notify_run(p->request_id, MIME_IPC_EXIT, &code, sizeof(code));
@@ -208,7 +204,6 @@ void mime_daemon_guest_event(MimeVm *vm, const MimeCtrlHeader *msg)
         if (sizeof(*d) + d->length > msg->size)
             break;
         const char *text = (const char *)(d + 1);
-        mime_info("debug output [pid %u]: %.*s", d->process_id, (int)d->length, text);
         if (d->request_id)
             notify_run(d->request_id, MIME_IPC_DEBUG, text, d->length);
         break;
@@ -369,7 +364,6 @@ static uint64_t handle_run(int fd, char *payload, uint32_t size)
     g_runs[slot] = (PendingRun){.used = true, .request_id = run->request_id, .fd = fd};
     pthread_mutex_unlock(&g_runs_lock);
 
-    mime_info("run request %llu: %s (cwd %s)", (unsigned long long)run->request_id, cmdline, guest_cwd);
     uint64_t id = run->request_id;
     mime_vm_queue_ctrl(&g_vm, buf, msg_size);
     free(buf);
@@ -537,7 +531,6 @@ static void *client_thread(void *arg)
         }
         break;
     case MIME_IPC_STOP: {
-        mime_info("shutdown requested");
         pthread_mutex_lock(&g_runs_lock);
         if (g_stop_count < (int)MIME_ARRAY_COUNT(g_stop_fds))
             g_stop_fds[g_stop_count++] = fd;
@@ -635,8 +628,6 @@ static void on_dump_signal(int sig)
     mime_vm_raise_irq(&g_vm, MIME_IRQ_DUMP);
 }
 
-static void on_profile_signal(int sig) { mime_vcpu_toggle_profile(); }
-
 static bool listen_socket(const MimePaths *paths)
 {
     unlink(paths->socket);
@@ -717,7 +708,6 @@ int mime_vmm_main(const MimePaths *paths, int lock_fd)
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
     signal(SIGUSR1, on_dump_signal); /* kill -USR1 dumps the vcpu state to the log. */
-    signal(SIGPROF, on_profile_signal); /* kill -PROF starts and stops the profiler. */
     {
         /* loaded now, as the handler cannot load libgcc. */
         void *frame;
@@ -782,7 +772,6 @@ int mime_vmm_main(const MimePaths *paths, int lock_fd)
     mime_audio_prepare();
     if (!mime_vm_create(&g_vm, paths, mime_vm_default_ram()))
         return 1;
-    uint64_t created_ns = mime_now_ns();
 
     /* no program runs without microsoft's copies of the system files, which mime setup gets, see host/genuine.c. */
     if (!mime_genuine_open_all(&g_vm))
@@ -796,7 +785,6 @@ int mime_vmm_main(const MimePaths *paths, int lock_fd)
     if (!mime_vm_start(&g_vm))
         return 1;
     mime_memory_monitor_start(&g_vm);
-    uint64_t started_ns = mime_now_ns();
 
     /*
      * connects to the desktop during guest boot; the guest window manager waits for display initialization before
@@ -804,7 +792,6 @@ int mime_vmm_main(const MimePaths *paths, int lock_fd)
      */
     mime_ui_init(on_input, nullptr);
     mime_ui_desktop_start(g_paths);
-    uint64_t ui_ns = mime_now_ns();
     /*
      * overlaps the driver's roughly 200 ms startup with guest boot and application startup. begin after loading
      * desktop libraries to avoid the driver's 15 ms loader lock delay.
@@ -814,11 +801,6 @@ int mime_vmm_main(const MimePaths *paths, int lock_fd)
     get_keyboard();
     g_vm.boot->wheel_lines = mime_ui_wheel_lines();
     __atomic_store_n(&g_vm.boot->display_ready, 1, __ATOMIC_RELEASE);
-    mime_info("display %ux%u at %u dpi", g_vm.boot->display.width, g_vm.boot->display.height,
-              g_vm.boot->display.dpi);
-    mime_info("startup: machine %llu us, kernel and processors %llu us, display %llu us while the guest boots",
-              (unsigned long long)((created_ns - g_start_ns) / 1000), (unsigned long long)((started_ns - created_ns) / 1000),
-              (unsigned long long)((ui_ns - started_ns) / 1000));
 
     pthread_t t;
     pthread_create(&t, nullptr, accept_thread, nullptr);

@@ -168,7 +168,6 @@ LARGE_INTEGER NTAPI KeQueryPerformanceCounter(PLARGE_INTEGER frequency)
 /* dispatcher lock held. */
 void KiProgramNextTimer(void)
 {
-    KI_ASSERT_DISPATCHER_LOCK("the timer set");
     PKPRCB prcb = KeGetCurrentPrcb();
     ULONG64 deadline = ~0ull;
     if (prcb->CurrentThread != prcb->IdleThread)
@@ -224,7 +223,6 @@ void KiProgramNextTimer(void)
 /* dispatcher lock held. */
 void KiInsertTimer(PKTIMER timer, ULONG64 due)
 {
-    KI_ASSERT_DISPATCHER_LOCK("a timer queued");
     if (timer->TimerListEntry.Flink)
         RemoveEntryList(&timer->TimerListEntry);
     timer->DueTime.QuadPart = due;
@@ -338,7 +336,7 @@ static void update_shared_time(ULONG64 counter)
 /*
  * an idle processor asked to dispatch does so within microseconds, unless
  * the kernel lock is held long, as while a process is created. one still
- * waiting after eight ticks gets its ipi again and is logged.
+ * waiting after eight ticks gets its ipi again.
  */
 static void check_stalled_dispatch(ULONG64 now)
 {
@@ -350,10 +348,7 @@ static void check_stalled_dispatch(ULONG64 now)
         } else if (!p->PendingSince) {
             p->PendingSince = now;
         } else if (now - p->PendingSince > 8 * KI_CLOCK_TICK_HNS && p != KeGetCurrentPrcb()) {
-            KiLogPrintf("processor %u still idle %llu ms after a dispatch request (ipi sent %llu, received %llu)", i,
-                        (now - p->PendingSince) / 10000, p->IpiSent, p->IpiReceived);
             p->PendingSince = now;
-            p->IpiSent++;
             KiSendIpi(i);
         }
     }

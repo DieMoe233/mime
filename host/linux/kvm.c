@@ -18,7 +18,6 @@
 #include <linux/futex.h>
 #include <linux/kvm.h>
 #include <poll.h>
-#include <semaphore.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -66,8 +65,6 @@ static bool g_intel;
 static bool g_xapic;
 static bool g_mwaitx;
 static volatile bool g_dump_requested;
-static volatile bool g_profiling;
-static void profile_sample(MimeVcpu *vcpu);
 
 void mime_host_volume_label(char *out, size_t size)
 {
@@ -764,16 +761,7 @@ static bool handle_io(MimeVcpu *vcpu)
     }
     struct kvm_regs *r = &run->s.regs.regs;
     uint64_t regs[8] = {r->rax, r->rdi, r->rsi, r->rdx, r->r10, r->r8, r->r9, 0};
-    vcpu->exits_hvc[regs[0] & 63]++;
-    uint64_t number = regs[0] & 255, started = __rdtsc();
-    uint64_t wait_rip = r->rip, wait_rsp = r->rsp;
     mime_hcall_dispatch(vcpu, regs);
-    if (number == 0xa) {
-        vcpu->wait_rip = wait_rip;
-        vcpu->wait_rsp = wait_rsp;
-    }
-    vcpu->hvc_calls[number]++;
-    vcpu->hvc_ticks[number] += __rdtsc() - started;
     r->rax = regs[0];
     r->rdx = regs[1];
     run->kvm_dirty_regs |= KVM_SYNC_X86_REGS;
@@ -799,7 +787,7 @@ static void *vcpu_main(void *arg)
         mime_vm_request_stop(vm, 1);
         return nullptr;
     }
-    vcpu->run->kvm_valid_regs = KVM_SYNC_X86_REGS | KVM_SYNC_X86_SREGS;
+    vcpu->run->kvm_valid_regs = KVM_SYNC_X86_REGS;
     /* KVM holds processors other than the first for an init and startup ipi pair; the guest starts them by hypercall. */
     struct kvm_mp_state runnable = {KVM_MP_STATE_RUNNABLE};
     if (ioctl(vcpu->fd, KVM_SET_MP_STATE, &runnable) != 0)
@@ -828,23 +816,13 @@ static void *vcpu_main(void *arg)
     else
         set_entry_regs(vcpu, vcpu->start_pc, vcpu->start_x0, vcpu->start_sp);
 
-    struct kvm_regs previous = vcpu->run->s.regs.regs;
-    struct kvm_sregs previous_sregs = vcpu->run->s.regs.sregs;
     while (!vm->stopping) {
-        previous = vcpu->run->s.regs.regs;
-        previous_sregs = vcpu->run->s.regs.sregs;
         int r = ioctl(vcpu->fd, KVM_RUN, 0);
-        vcpu->exits_total++;
         if (r != 0) {
             if (errno == EINTR || errno == EAGAIN) {
-                vcpu->exits_intr++;
                 __atomic_store_n(&vcpu->run->immediate_exit, 0, __ATOMIC_SEQ_CST);
-                if (g_profiling)
-                    profile_sample(vcpu);
                 if (g_dump_requested) {
                     dump_state(vcpu, "state dump requested");
-                    if (vcpu->index == 0)
-                        mime_vk_dump_stats();
                     if (vcpu->index + 1 == vm->vcpu_count)
                         g_dump_requested = false;
                 }
@@ -871,14 +849,10 @@ static void *vcpu_main(void *arg)
         }
         switch (vcpu->run->exit_reason) {
         case KVM_EXIT_IO:
-            vcpu->exits_io++;
             handle_io(vcpu);
             break;
         case KVM_EXIT_INTR:
-            vcpu->exits_intr++;
-            break;
         case KVM_EXIT_HLT:
-            vcpu->exits_halt++;
             break;
         case KVM_EXIT_MMIO:
             if (mime_pci_mmio(vm, vcpu->run->mmio.phys_addr, vcpu->run->mmio.len, vcpu->run->mmio.is_write,
@@ -892,21 +866,7 @@ static void *vcpu_main(void *arg)
             break;
         case KVM_EXIT_TRIPLE_FAULT:
         case KVM_EXIT_SHUTDOWN: {
-            uint8_t *xtrace = vm->ram + 0x2000 + (size_t)vcpu->index * 256;
             dump_state(vcpu, "guest triple fault");
-            mime_error("  before the reset: rip %#llx rsp %#llx cr2 %#llx cr3 %#llx",
-                       (unsigned long long)previous.rip, (unsigned long long)previous.rsp,
-                       (unsigned long long)previous_sregs.cr2, (unsigned long long)previous_sregs.cr3);
-            mime_error("  last lock wait: rip %#llx rsp %#llx", (unsigned long long)vcpu->wait_rip,
-                       (unsigned long long)vcpu->wait_rsp);
-            for (int slot = 0; slot < 4; slot++) {
-                uint64_t *e = (uint64_t *)(xtrace + 8 + slot * 56);
-                if (!e[0] && !e[1])
-                    continue;
-                mime_error("  exception %d: vector %llu rip %#llx rsp %#llx cr2 %#llx err %#llx", slot,
-                           (unsigned long long)e[0], (unsigned long long)e[1], (unsigned long long)e[2],
-                           (unsigned long long)e[3], (unsigned long long)e[4]);
-            }
             mime_daemon_guest_halted(vm, 3);
             mime_vm_request_stop(vm, 3);
             break;
@@ -958,9 +918,6 @@ bool mime_vcpu_start(MimeVcpu *vcpu)
     return r == 0;
 }
 
-static void *profile_thread(void *arg);
-static sem_t g_profile_sem;
-
 /*
  * uses a vCPU that never runs for KVM prefault ioctls because running CPUs hold their ioctl context. prefaulting
  * avoids first-read exits and page-cache lookups, 3 to 4 microseconds per page; Helium startup reads 30 thousand
@@ -990,11 +947,7 @@ bool mime_kvm_prefault(MimeVm *vm, uint64_t gpa, uint64_t size)
 
 bool mime_vm_start(MimeVm *vm)
 {
-    pthread_t profiler;
     mime_kvm_prefault_open(vm);
-    sem_init(&g_profile_sem, 0, 0);
-    if (pthread_create(&profiler, nullptr, profile_thread, vm) == 0)
-        pthread_detach(profiler);
     for (uint32_t i = 0; i < vm->vcpu_count; i++) {
         vm->vcpus[i].vm = vm;
         vm->vcpus[i].index = i;
@@ -1050,13 +1003,6 @@ static void dump_state(MimeVcpu *vcpu, const char *why)
         return;
     }
     mime_error("vcpu %u: %s", vcpu->index, why);
-    mime_error("  exits %llu: io %llu, interrupted %llu, halt %llu", (unsigned long long)vcpu->exits_total,
-               (unsigned long long)vcpu->exits_io, (unsigned long long)vcpu->exits_intr,
-               (unsigned long long)vcpu->exits_halt);
-    for (int i = 0; i < 256; i++)
-        if (vcpu->hvc_calls[i])
-            mime_error("  hypercall %#x: %llu calls, %llu us in the host", i, (unsigned long long)vcpu->hvc_calls[i],
-                       (unsigned long long)(vm->tsc_hz ? vcpu->hvc_ticks[i] / (vm->tsc_hz / 1000000) : 0));
     mime_error("  rip %#llx rsp %#llx rflags %#llx cs %#x cr2 %#llx cr3 %#llx", (unsigned long long)regs.rip,
                (unsigned long long)regs.rsp, (unsigned long long)regs.rflags, sregs.cs.selector,
                (unsigned long long)sregs.cr2, (unsigned long long)sregs.cr3);
@@ -1080,242 +1026,4 @@ static void dump_state(MimeVcpu *vcpu, const char *why)
             shown++;
         }
     }
-}
-
-/* ------------------------------------------------------------------ profiling */
-
-/*
- * kill -PROF starts sampling where the vcpus run, a second one stops and
- * logs the hottest addresses with their module.
- */
-#define PROFILE_SLOTS 65536
-#define PROFILE_VCPUS 64
-
-typedef struct ProfileSample {
-    uint64_t rip, cr3;
-    uint32_t count;
-} ProfileSample;
-
-static ProfileSample *g_samples[PROFILE_VCPUS];
-
-void mime_vcpu_toggle_profile(void) { sem_post(&g_profile_sem); }
-
-static void profile_sample(MimeVcpu *vcpu)
-{
-    struct kvm_regs regs;
-    struct kvm_sregs sregs;
-    ProfileSample *table = vcpu->index < PROFILE_VCPUS ? g_samples[vcpu->index] : nullptr;
-    if (!table || ioctl(vcpu->fd, KVM_GET_REGS, &regs) != 0 || ioctl(vcpu->fd, KVM_GET_SREGS, &sregs) != 0)
-        return;
-    /* kernel addresses are the same in every process. */
-    uint64_t cr3 = regs.rip >> 63 ? 0 : sregs.cr3 & ~0xFFFull;
-    /* a sample of the kernel lock's holder is kept apart, by what it holds the lock for: an odd value is no table. */
-    MimeSharedPage *shared = vcpu->vm->shared;
-    uint64_t owner_pa = shared ? shared->lock_owner_pa : 0;
-    uint32_t *owner = owner_pa ? mime_vm_phys(vcpu->vm, owner_pa, 4) : nullptr;
-    uint32_t *reason = owner ? mime_vm_phys(vcpu->vm, shared->lock_reason_pa, 4) : nullptr;
-    if (reason && __atomic_load_n(owner, __ATOMIC_RELAXED) == vcpu->index)
-        cr3 = (uint64_t)__atomic_load_n(reason, __ATOMIC_RELAXED) << 1 | 1;
-    uint64_t h = (regs.rip * 0x9E3779B97F4A7C15ull) ^ cr3;
-    for (uint32_t i = (uint32_t)(h >> 40) & (PROFILE_SLOTS - 1), n = 0; n < PROFILE_SLOTS / 2;
-         i = (i + 1) & (PROFILE_SLOTS - 1), n++) {
-        ProfileSample *e = &table[i];
-        if (!e->count) {
-            *e = (ProfileSample){regs.rip, cr3, 1};
-            return;
-        }
-        if (e->rip == regs.rip && e->cr3 == cr3) {
-            e->count++;
-            return;
-        }
-    }
-}
-
-static bool guest_read(MimeVm *vm, uint64_t cr3, uint64_t va, void *out, size_t size)
-{
-    while (size) {
-        uint64_t pa;
-        size_t n = MIME_MIN(size, 4096 - (va & 4095));
-        if (!guest_translate(vm, cr3, va, &pa))
-            return false;
-        void *p = mime_vm_phys(vm, pa, n);
-        if (!p)
-            return false;
-        memcpy(out, p, n);
-        out = (uint8_t *)out + n, va += n, size -= n;
-    }
-    return true;
-}
-
-/* the image holding a user address: its export name and base. */
-static bool find_module(MimeVm *vm, uint64_t cr3, uint64_t rip, char *name, size_t size, uint64_t *base)
-{
-    for (uint64_t b = rip & ~0xFFFFull, n = 0; n < 4096; b -= 0x10000, n++) {
-        uint16_t mz;
-        uint32_t lfanew, pe, image_size, exports, name_rva;
-        if (!guest_read(vm, cr3, b, &mz, 2) || mz != 0x5A4D)
-            continue;
-        if (!guest_read(vm, cr3, b + 0x3C, &lfanew, 4) || !guest_read(vm, cr3, b + lfanew, &pe, 4) ||
-            pe != 0x4550)
-            continue;
-        if (!guest_read(vm, cr3, b + lfanew + 24 + 56, &image_size, 4) || rip >= b + image_size)
-            return false;
-        snprintf(name, size, "?");
-        if (guest_read(vm, cr3, b + lfanew + 24 + 112, &exports, 4) && exports &&
-            guest_read(vm, cr3, b + exports + 12, &name_rva, 4)) {
-            guest_read(vm, cr3, b + name_rva, name, size - 1);
-            name[size - 1] = 0;
-        }
-        *base = b;
-        return true;
-    }
-    return false;
-}
-
-static int compare_samples(const void *a, const void *b)
-{
-    uint32_t x = ((const ProfileSample *)a)->count, y = ((const ProfileSample *)b)->count;
-    return x < y ? 1 : x > y ? -1 : 0;
-}
-
-/* merges per-CPU address counts and sorts by frequency. */
-#define PROFILE_MERGED (PROFILE_SLOTS * 4)
-
-static size_t profile_merge(ProfileSample *all, uint64_t *total)
-{
-    ProfileSample *hash = calloc(PROFILE_MERGED, sizeof(*hash));
-    size_t count = 0;
-    *total = 0;
-    if (!hash)
-        return 0;
-    for (uint32_t v = 0; v < PROFILE_VCPUS; v++)
-        for (uint32_t i = 0; g_samples[v] && i < PROFILE_SLOTS; i++) {
-            ProfileSample *e = &g_samples[v][i];
-            if (!e->count)
-                continue;
-            *total += e->count;
-            uint64_t h = (e->rip * 0x9E3779B97F4A7C15ull) ^ e->cr3;
-            for (uint32_t k = (uint32_t)(h >> 40) & (PROFILE_MERGED - 1), n = 0; n < PROFILE_MERGED;
-                 k = (k + 1) & (PROFILE_MERGED - 1), n++) {
-                if (!hash[k].count) {
-                    hash[k] = *e;
-                    break;
-                }
-                if (hash[k].rip == e->rip && hash[k].cr3 == e->cr3) {
-                    hash[k].count += e->count;
-                    break;
-                }
-            }
-        }
-    for (size_t k = 0; k < PROFILE_MERGED; k++)
-        if (hash[k].count)
-            all[count++] = hash[k];
-    free(hash);
-    qsort(all, count, sizeof(*all), compare_samples);
-    return count;
-}
-
-static void profile_report(MimeVm *vm)
-{
-    uint64_t total;
-    ProfileSample *all = calloc(PROFILE_MERGED, sizeof(*all));
-    if (!all)
-        return;
-    size_t count = profile_merge(all, &total);
-    mime_error("profile: %llu samples", (unsigned long long)total);
-    /* groups samples by module, combining kernel addresses. */
-    struct {
-        char name[40];
-        uint64_t count;
-    } modules[64] = {};
-    size_t used = 0;
-    for (size_t i = 0; i < count; i++) {
-        char name[64];
-        uint64_t base;
-        const char *who = "kernel";
-        if (all[i].cr3 && !(all[i].cr3 & 1))
-            who = find_module(vm, all[i].cr3, all[i].rip, name, sizeof(name), &base) ? name : "user, no module";
-        size_t m = 0;
-        while (m < used && strcmp(modules[m].name, who) != 0)
-            m++;
-        if (m == used && used < 64) {
-            snprintf(modules[used].name, sizeof(modules[used].name), "%s", who);
-            used++;
-        }
-        if (m < used)
-            modules[m].count += all[i].count;
-    }
-    for (size_t m = 0; m < used; m++)
-        if (modules[m].count * 1000 >= total)
-            mime_error("profile module %5.2f%% %s", 100.0 * modules[m].count / (double)total, modules[m].name);
-    /* the holder of the kernel lock: every address, since each is a small part of the whole. */
-    size_t held = 0;
-    for (size_t i = 0; i < count && held < 400; i++)
-        if (all[i].cr3 & 1) {
-            mime_error("profile held %6u %#llx for %u", all[i].count, (unsigned long long)all[i].rip,
-                       (unsigned)(all[i].cr3 >> 1));
-            held++;
-        }
-    /* all of them by where the code is, 16 MB at a time, since the lines above leave out the rare addresses. */
-    struct {
-        uint64_t area, count;
-    } areas[32] = {};
-    size_t area_count = 0;
-    uint64_t held_total = 0;
-    for (size_t i = 0; i < count; i++) {
-        if (!(all[i].cr3 & 1))
-            continue;
-        held_total += all[i].count;
-        size_t k = 0;
-        while (k < area_count && areas[k].area != all[i].rip >> 24)
-            k++;
-        if (k == area_count && area_count < 32)
-            areas[area_count++].area = all[i].rip >> 24;
-        if (k < area_count)
-            areas[k].count += all[i].count;
-    }
-    mime_error("profile held in all %llu", (unsigned long long)held_total);
-    for (size_t k = 0; k < area_count; k++)
-        mime_error("profile held area %#llx %llu", (unsigned long long)(areas[k].area << 24),
-                   (unsigned long long)areas[k].count);
-    for (size_t i = 0; i < count && i < 600; i++) {
-        char name[64];
-        uint64_t base;
-        if (all[i].cr3 & 1)
-            mime_error("profile %6u %5.2f%% %#llx", all[i].count, 100.0 * all[i].count / (double)total,
-                       (unsigned long long)all[i].rip);
-        else if (all[i].cr3 && find_module(vm, all[i].cr3, all[i].rip, name, sizeof(name), &base))
-            mime_error("profile %6u %5.2f%% %s+%#llx", all[i].count, 100.0 * all[i].count / (double)total, name,
-                       (unsigned long long)(all[i].rip - base));
-        else
-            mime_error("profile %6u %5.2f%% %#llx", all[i].count, 100.0 * all[i].count / (double)total,
-                       (unsigned long long)all[i].rip);
-    }
-    free(all);
-}
-
-static void *profile_thread(void *arg)
-{
-    MimeVm *vm = arg;
-    mime_set_thread_name("mime-profile");
-    for (;;) {
-        while (sem_wait(&g_profile_sem) != 0) {}
-        for (uint32_t v = 0; v < vm->vcpu_count && v < PROFILE_VCPUS; v++)
-            g_samples[v] = calloc(PROFILE_SLOTS, sizeof(ProfileSample));
-        mime_error("profile: sampling");
-        g_profiling = true;
-        while (sem_trywait(&g_profile_sem) != 0) {
-            usleep(250);
-            for (uint32_t v = 0; v < vm->vcpu_count; v++)
-                mime_vcpu_kick(&vm->vcpus[v]);
-        }
-        g_profiling = false;
-        usleep(10000);
-        profile_report(vm);
-        for (uint32_t v = 0; v < PROFILE_VCPUS; v++) {
-            free(g_samples[v]);
-            g_samples[v] = nullptr;
-        }
-    }
-    return nullptr;
 }
