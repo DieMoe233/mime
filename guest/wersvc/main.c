@@ -8,6 +8,7 @@
  */
 #include <mime/nt.h>
 #include <mime/ntapi.h>
+#include <mime/ntrtlsec.h>
 #include <mime/win32/winbase.h>
 #include <mime/win32/winsvc.h>
 
@@ -73,6 +74,11 @@ NTSYSAPI NTSTATUS NTAPI RtlAdjustPrivilege(ULONG privilege, BOOLEAN enable, BOOL
 #define SE_IMPERSONATE_PRIVILEGE_ 29
 #define IMPERSONATION_LEVEL 2
 #define TOKEN_PRIMARY 1
+#define TOKEN_USER 1
+#define TOKEN_SESSION_ID 12
+#define TOKEN_INTEGRITY_LEVEL 25
+#define TOKEN_IS_APP_CONTAINER 29
+#define SECURITY_MANDATORY_MEDIUM_RID_ 0x2000
 
 /* the message of the port: the header, then the kind, the status, and what the kind carries. */
 #define WER_MESSAGE_SIZE 0x578
@@ -120,11 +126,58 @@ static DWORD WINAPI control_handler(DWORD control, DWORD event_type, LPVOID even
  * WerFault.exe -u -p <pid> -s <section> as the user of the process, in its session, with the shared memory of faultrep
  * inherited at the value the command line names. returns WerFault's handle duplicated into the process.
  */
+static BOOL low_rights(HANDLE token)
+{
+    ULONG app = 0, n;
+    if (NT_SUCCESS(NtQueryInformationToken(token, TOKEN_IS_APP_CONTAINER, &app, sizeof(app), &n)) && app)
+        return TRUE;
+    PSID label[2 + SECURITY_MAX_SID_SIZE / sizeof(PSID)];
+    if (!NT_SUCCESS(NtQueryInformationToken(token, TOKEN_INTEGRITY_LEVEL, label, sizeof(label), &n)))
+        return FALSE;
+    return *RtlSubAuthoritySid(label[0], *RtlSubAuthorityCountSid(label[0]) - 1) < SECURITY_MANDATORY_MEDIUM_RID_;
+}
+
+/* a service's virtual account, S-1-5-80 to S-1-5-111. */
+static BOOL virtual_account(HANDLE token)
+{
+    PSID user[2 + SECURITY_MAX_SID_SIZE / sizeof(PSID)];
+    ULONG n;
+    if (!NT_SUCCESS(NtQueryInformationToken(token, TOKEN_USER, user, sizeof(user), &n)))
+        return FALSE;
+    static const UCHAR nt_authority[6] = {0, 0, 0, 0, 0, 5};
+    return *RtlSubAuthorityCountSid(user[0]) && !memcmp(RtlIdentifierAuthoritySid(user[0]), nt_authority, 6) &&
+           *RtlSubAuthoritySid(user[0], 0) - 80 <= 31;
+}
+
+/*
+ * as WerpInitiateCrashReporting of faultrep 26300: the crash of an app container or of a token below medium integrity
+ * gets the token of its session's user, and keeps its own when the session has none.
+ */
+static void user_token_for(HANDLE *token)
+{
+    ULONG session = 0, n;
+    if (!low_rights(*token) || virtual_account(*token) ||
+        !NT_SUCCESS(NtQueryInformationToken(*token, TOKEN_SESSION_ID, &session, sizeof(session), &n)) || !session)
+        return;
+    HMODULE wts = LoadLibraryExW(L"wtsapi32.dll", nullptr, 0x800);
+    BOOL(WINAPI * query)(ULONG, PHANDLE) = wts ? (void *)GetProcAddress(wts, "WTSQueryUserToken") : nullptr;
+    HANDLE user = nullptr;
+    if (query && query(session, &user)) {
+        CloseHandle(*token);
+        *token = user;
+    }
+    if (wts)
+        FreeLibrary(wts);
+}
+
 static NTSTATUS start_werfault(HANDLE client, HANDLE inherited, HANDLE *werfault, HANDLE *ours)
 {
     HANDLE token = nullptr, primary = nullptr;
     NTSTATUS status = STATUS_ACCESS_DENIED;
-    if (OpenProcessToken(client, TOKEN_ACCESS, &token) &&
+    BOOL opened = OpenProcessToken(client, TOKEN_ACCESS, &token);
+    if (opened)
+        user_token_for(&token);
+    if (opened &&
         DuplicateTokenEx(token, MAXIMUM_ALLOWED, nullptr, IMPERSONATION_LEVEL, TOKEN_PRIMARY, &primary)) {
         WCHAR system[MAX_PATH], image[MAX_PATH + 16], line[MAX_PATH + 96];
         /* a 32-bit program's crash goes to the WerFault of SysWOW64. */
