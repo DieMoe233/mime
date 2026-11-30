@@ -670,8 +670,9 @@ BOOL GdiBltFromSurface(HDC hdst, int x, int y, int width, int height, SURFACE *s
     DRAW_CONTEXT ctx;
     BOOL ok = FALSE;
     RECT r = {0, 0, 0, 0};
-    if (begin_draw(hdst, &ctx)) {
-        LONG dx = x, dy = y;
+    if (begin_draw(hdst, &ctx) && !RgnIsEmpty(&ctx.Clip)) {
+        /* measured on windows 11: a mirrored dc shows the system bitmaps as they are, as NOMIRRORBITMAP places them. */
+        LONG dx = DcMirrorWidth(ctx.Dc) ? x + width : x, dy = y;
         DcLogicalToSurface(ctx.Dc, &dx, &dy);
         ok = BltSurface(ctx.Dc->Surface, &ctx.Clip, dx, dy, width, height, src, src_x, src_y, rop, ctx.Dc);
         r = (RECT){dx, dy, dx + width, dy + height};
