@@ -365,8 +365,6 @@ SEH_EXPORT BOOLEAN NTAPI RtlDispatchFrameException(PEXCEPTION_RECORD record, PCO
              */
             break;
         default: {
-            DbgPrint("seh: the handler %p of frame %p returned %d for exception %08x\n", (PVOID)handler,
-                     (PVOID)dc.EstablisherFrame, (int)r, (ULONG)record->ExceptionCode);
             EXCEPTION_RECORD invalid = {};
             invalid.ExceptionCode = STATUS_INVALID_DISPOSITION;
             invalid.ExceptionFlags = EXCEPTION_NONCONTINUABLE;
@@ -424,10 +422,8 @@ SEH_EXPORT void NTAPI RtlUnwindEx(PVOID target_frame, PVOID target_ip, PEXCEPTIO
     for (ULONG depth = 0; depth < 4096; depth++) {
         CONTEXT next = c;
         PEXCEPTION_ROUTINE handler = unwind_frame(UNW_FLAG_UHANDLER, &next, &dc);
-        if (!frame_in_stack(dc.EstablisherFrame) || (target_frame && dc.EstablisherFrame > (ULONG64)target_frame)) {
-            DbgPrint("RtlUnwindEx: frame %p is not on the way to %p\n", (PVOID)dc.EstablisherFrame, target_frame);
+        if (!frame_in_stack(dc.EstablisherFrame) || (target_frame && dc.EstablisherFrame > (ULONG64)target_frame))
             RtlRaiseStatus(STATUS_INVALID_UNWIND_TARGET);
-        }
         BOOLEAN target = target_frame && dc.EstablisherFrame == (ULONG64)target_frame;
         if (target)
             record->ExceptionFlags |= EXCEPTION_TARGET_UNWIND;

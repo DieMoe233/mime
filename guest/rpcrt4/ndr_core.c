@@ -620,28 +620,3 @@ RPCRTAPI void RPC_ENTRY I_RpcPauseExecution(ULONG milliseconds)
 {
     Sleep(milliseconds);
 }
-
-#ifdef NDR_TRACE
-void NdrpTraceRaise(ULONG status, const char *file, int line)
-{
-    char text[200];
-    char *out = text;
-    for (const char *t = "rpc raise "; *t; t++)
-        *out++ = *t;
-    for (const char *f = file; *f; f++)
-        *out++ = *f;
-    *out++ = ':';
-    char digits[12];
-    int count = 0;
-    for (int v = line; v || !count; v /= 10)
-        digits[count++] = (char)('0' + v % 10);
-    while (count)
-        *out++ = digits[--count];
-    *out++ = ' ';
-    for (int shift = 28; shift >= 0; shift -= 4)
-        *out++ = "0123456789abcdef"[(status >> shift) & 15];
-    *out++ = '\n';
-    *out = 0;
-    OutputDebugStringA(text);
-}
-#endif

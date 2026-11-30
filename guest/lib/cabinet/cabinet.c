@@ -592,13 +592,6 @@ static int inflate_block(INFLATE *z, const uint8_t *in, size_t in_size, uint8_t 
 #define LZX_MIN_MATCH 2
 #define FAST_BITS 10
 
-#ifdef CAB_DEBUG
-#include <stdio.h>
-#define FAIL(n) (fprintf(stderr, "lzx failure %d\n", n), 0)
-#else
-#define FAIL(n) 0
-#endif
-
 enum { BLOCK_NONE = 0, BLOCK_VERBATIM = 1, BLOCK_ALIGNED = 2, BLOCK_UNCOMPRESSED = 3 };
 
 typedef struct HUFFMAN {
@@ -767,15 +760,15 @@ static int read_lengths(LZX *z, uint8_t *lengths, unsigned first, unsigned last)
     for (unsigned i = 0; i < LZX_PRETREE_SYMBOLS; i++)
         pre[i] = (uint8_t)bits_read(&z->Bits, 4);
     if (huffman_build(&tree, pre, LZX_PRETREE_SYMBOLS))
-        return FAIL(7);
+        return 0;
     for (unsigned x = first; x < last;) {
         int symbol = huffman_decode(&tree, &z->Bits);
         if (symbol < 0)
-            return FAIL(8);
+            return 0;
         if (symbol == 17 || symbol == 18) {
             unsigned run = symbol == 17 ? bits_read(&z->Bits, 4) + 4 : bits_read(&z->Bits, 5) + 20;
             if (x + run > last)
-                return FAIL(9);
+                return 0;
             while (run--)
                 lengths[x++] = 0;
         } else if (symbol == 19) {
@@ -783,7 +776,7 @@ static int read_lengths(LZX *z, uint8_t *lengths, unsigned first, unsigned last)
             unsigned run = bits_read(&z->Bits, 1) + 4;
             int delta = huffman_decode(&tree, &z->Bits);
             if (delta < 0 || delta > 16 || x + run > last)
-                return FAIL(10);
+                return 0;
             uint8_t value = (uint8_t)((lengths[x] - delta + 17) % 17);
             while (run--)
                 lengths[x++] = value;
@@ -802,22 +795,22 @@ static int lzx_read_block_header(LZX *z)
     uint32_t high = bits_read(b, 16), low = bits_read(b, 8);
     uint32_t size = high << 8 | low;
     if (type < BLOCK_VERBATIM || type > BLOCK_UNCOMPRESSED || !size)
-        return FAIL(11);
+        return 0;
     if (type == BLOCK_ALIGNED) {
         uint8_t lengths[LZX_ALIGNED_SYMBOLS];
         for (unsigned i = 0; i < LZX_ALIGNED_SYMBOLS; i++)
             lengths[i] = (uint8_t)bits_read(b, 3);
         if (huffman_build(&z->Aligned, lengths, LZX_ALIGNED_SYMBOLS))
-            return FAIL(12);
+            return 0;
     }
     if (type == BLOCK_ALIGNED || type == BLOCK_VERBATIM) {
         unsigned main_symbols = LZX_NUM_CHARS + z->Slots * 8;
         if (!read_lengths(z, z->MainLengths, 0, LZX_NUM_CHARS) ||
             !read_lengths(z, z->MainLengths, LZX_NUM_CHARS, main_symbols) ||
             !read_lengths(z, z->LengthLengths, 0, LZX_LENGTH_SYMBOLS))
-            return FAIL(13);
+            return 0;
         if (huffman_build(&z->Main, z->MainLengths, main_symbols) || huffman_build(&z->Length, z->LengthLengths, LZX_LENGTH_SYMBOLS))
-            return FAIL(14);
+            return 0;
         /* once 0xE8, the x86 call opcode, can be coded, frames are translated from then on. */
         if (z->MainLengths[0xE8] && z->TranslationSize)
             z->Translated = 1;
@@ -829,12 +822,12 @@ static int lzx_read_block_header(LZX *z)
         bits_skip(b, padding);
         const uint8_t *p = bits_position(b);
         if (p + 12 > b->End)
-            return FAIL(15);
+            return 0;
         z->Repeat[0] = dword(p);
         z->Repeat[1] = dword(p + 4);
         z->Repeat[2] = dword(p + 8);
         if (!z->Repeat[0] || !z->Repeat[1] || !z->Repeat[2])
-            return FAIL(16);
+            return 0;
         b->Pointer = p + 12;
         b->Value = 0;
         b->Available = 0;
@@ -918,7 +911,7 @@ static int lzx_frame(LZX *z, const uint8_t *in, size_t in_size, size_t out_size,
     while (todo) {
         if (!z->BlockRemaining) {
             if (!lzx_read_block_header(z))
-                return FAIL(1);
+                return 0;
         }
         size_t run = z->BlockRemaining < todo ? z->BlockRemaining : todo;
         z->BlockRemaining -= (uint32_t)run;
@@ -926,7 +919,7 @@ static int lzx_frame(LZX *z, const uint8_t *in, size_t in_size, size_t out_size,
         if (z->BlockType == BLOCK_UNCOMPRESSED) {
             const uint8_t *p = b->Pointer;
             if (p + run > b->End)
-                return FAIL(2);
+                return 0;
             for (size_t i = 0; i < run; i++)
                 z->Window[z->Position++ & mask] = p[i];
             b->Pointer = p + run;
@@ -942,7 +935,7 @@ static int lzx_frame(LZX *z, const uint8_t *in, size_t in_size, size_t out_size,
         while (run) {
             int symbol = huffman_decode(&z->Main, b);
             if (symbol < 0)
-                return FAIL(3);
+                return 0;
             if (symbol < LZX_NUM_CHARS) {
                 z->Window[z->Position++ & mask] = (uint8_t)symbol;
                 run--;
@@ -953,7 +946,7 @@ static int lzx_frame(LZX *z, const uint8_t *in, size_t in_size, size_t out_size,
             if (length == 7) {
                 int footer = huffman_decode(&z->Length, b);
                 if (footer < 0)
-                    return FAIL(4);
+                    return 0;
                 length += (uint32_t)footer;
             }
             length += LZX_MIN_MATCH;
@@ -975,7 +968,7 @@ static int lzx_frame(LZX *z, const uint8_t *in, size_t in_size, size_t out_size,
                     more = extra > 3 ? bits_read(b, extra - 3) << 3 : 0;
                     int aligned = huffman_decode(&z->Aligned, b);
                     if (aligned < 0)
-                        return FAIL(5);
+                        return 0;
                     more += (uint32_t)aligned;
                 } else if (extra > 16) {
                     more = bits_read(b, extra - 16) << 16;
@@ -991,7 +984,7 @@ static int lzx_frame(LZX *z, const uint8_t *in, size_t in_size, size_t out_size,
             /* a match must stay in its block and frame and not reach back before the data starts. */
             uint64_t have = z->Produced + (out_size - todo - run);
             if (length > run || offset > z->WindowSize || offset > have)
-                return FAIL(6);
+                return 0;
             for (uint32_t i = 0; i < length; i++) {
                 z->Window[z->Position & mask] = z->Window[(z->Position - offset) & mask];
                 z->Position++;
@@ -1072,9 +1065,6 @@ int MimeCabFolderRead(MIME_CAB *cab, unsigned folder, MIME_CAB_SINK sink, void *
             uint32_t check = checksum(data, compressed, 0);
             check = checksum(header + 4, 4, check);
             if (check != sum) {
-#ifdef CAB_DEBUG
-                fprintf(stderr, "checksum folder %u block %u at %zu: %08x vs %08x\n", folder, block, at, check, sum);
-#endif
                 result = MIME_CAB_CORRUPT;
                 goto done;
             }

@@ -2,8 +2,7 @@
 #include "rtl.h"
 
 /*
- * the filter manager drivers import from fltmgr.sys. this first part registers filters and answers routine lookups,
- * logging what drivers ask for that it does not have yet.
+ * the filter manager drivers import from fltmgr.sys. this first part registers filters and answers routine lookups.
  */
 
 #define FLT_TAG 'tlFM'
@@ -39,23 +38,9 @@ static PVOID own_export(PCSTR name)
     return nullptr;
 }
 
-#ifdef MIME_FLTMGR_DISCOVER
-static ULONG_PTR NTAPI missing_routine(void)
-{
-    DbgPrint("fltmgr: a missing routine was called from %p\n", __builtin_return_address(0));
-    return 0;
-}
-#endif
-
 PVOID NTAPI FltGetRoutineAddress(PCSTR name)
 {
-    PVOID routine = name ? own_export(name) : nullptr;
-#ifdef MIME_FLTMGR_DISCOVER
-    if (!routine)
-        routine = (PVOID)missing_routine;
-#endif
-    DbgPrint("fltmgr: FltGetRoutineAddress(%s) = %p\n", name ? name : "(null)", routine);
-    return routine;
+    return name ? own_export(name) : nullptr;
 }
 
 NTSTATUS NTAPI FltRegisterFilter(PDRIVER_OBJECT driver, const void *registration, PFLT_FILTER *filter)
@@ -69,7 +54,6 @@ NTSTATUS NTAPI FltRegisterFilter(PDRIVER_OBJECT driver, const void *registration
     ExAcquireFastMutex(&g_lock);
     InsertTailList(&g_filters, &f->Links);
     ExReleaseFastMutex(&g_lock);
-    DbgPrint("fltmgr: %wZ registered filter %p\n", &driver->DriverName, f);
     *filter = f;
     return STATUS_SUCCESS;
 }
@@ -77,7 +61,6 @@ NTSTATUS NTAPI FltRegisterFilter(PDRIVER_OBJECT driver, const void *registration
 NTSTATUS NTAPI FltStartFiltering(PFLT_FILTER filter)
 {
     filter->Filtering = TRUE;
-    DbgPrint("fltmgr: filter %p started\n", filter);
     return STATUS_SUCCESS;
 }
 
@@ -86,7 +69,6 @@ void NTAPI FltUnregisterFilter(PFLT_FILTER filter)
     ExAcquireFastMutex(&g_lock);
     RemoveEntryList(&filter->Links);
     ExReleaseFastMutex(&g_lock);
-    DbgPrint("fltmgr: filter %p unregistered\n", filter);
     ExFreePool(filter);
 }
 

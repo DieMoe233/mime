@@ -96,13 +96,7 @@ typedef struct NDRC {
     NDR_QUEUE *Q;
 } NDRC;
 
-#ifdef NDR_TRACE
-/* reports where each status is raised. */
-void NdrpTraceRaise(ULONG status, const char *file, int line);
-#define NDR_RAISE(status) (NdrpTraceRaise((ULONG)(status), __FILE__, __LINE__), RpcRaiseException(status))
-#else
 #define NDR_RAISE(status) RpcRaiseException(status)
-#endif
 
 /* the referent goes at the cursor, rather than at an address in an object already copied. */
 #define NDR_WIRE_CURSOR ((uchar *)1)
