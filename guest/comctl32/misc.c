@@ -22,14 +22,15 @@ WINCOMMCTRLAPI HRESULT WINAPI DllGetVersion(DLLVERSIONINFO *info)
 {
     if (!info || (info->cbSize != sizeof(DLLVERSIONINFO) && info->cbSize != sizeof(DLLVERSIONINFO2)))
         return E_INVALIDARG;
+    /* measured on windows 11: version 6 answers 6.16.10586, whatever the build. */
     info->dwMajorVersion = 6;
-    info->dwMinorVersion = 10;
-    info->dwBuildNumber = 26300;
+    info->dwMinorVersion = 16;
+    info->dwBuildNumber = 10586;
     info->dwPlatformID = DLLVER_PLATFORM_NT;
     if (info->cbSize == sizeof(DLLVERSIONINFO2)) {
         DLLVERSIONINFO2 *info2 = (DLLVERSIONINFO2 *)info;
         info2->dwFlags = 0;
-        info2->ullVersion = MAKEDLLVERULL(6, 10, 26300, 0);
+        info2->ullVersion = MAKEDLLVERULL(6, 16, 10586, 9457);
     }
     return S_OK;
 }
