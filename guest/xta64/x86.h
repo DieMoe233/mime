@@ -11,8 +11,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define X86_TRACE_SIZE 64
-
 enum {
     X86_RAX, X86_RCX, X86_RDX, X86_RBX, X86_RSP, X86_RBP, X86_RSI, X86_RDI,
     X86_R8, X86_R9, X86_R10, X86_R11, X86_R12, X86_R13, X86_R14, X86_R15,
@@ -136,9 +134,6 @@ struct X86Cpu {
     uint64_t code_writes_seen;
     const X86CodeRange *code_ranges;     /* the range each epoch changed, or NULL. */
     uint32_t blocks_epoch;
-    uint64_t *trace;     /* when set, the start of the last X86_TRACE_SIZE blocks run. */
-    uint32_t *trace_pos;
-    uint64_t steps;      /* executed instructions, for statistics. */
     const void *jit_block; /* the translated block running, for faults in its code. */
     void *ras;             /* the return stack's top while translated code runs, see ras_call in jit.c. */
     uint32_t ras_top;      /* and where it is in the stack between runs. */

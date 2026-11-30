@@ -7,8 +7,6 @@
 #include "mime_svc_win32k.h"
 #include "wow32_layout.h"
 
-void Mx32Unsupported(ULONG number);
-
 ULONG64 MxCallService(ULONG number, const ULONG64 *arguments);
 
 static PVOID ptr32(ULONG value)
@@ -1093,7 +1091,6 @@ ULONG Mx32Win32kCall(ULONG number, const ULONG *a)
             v[i] = a[i];
         return (ULONG)MxCallService(number, v);
     default:
-        Mx32Unsupported(number);
         return 0;
     }
 }

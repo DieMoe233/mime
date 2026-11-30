@@ -53,10 +53,7 @@ typedef struct MX_THREAD {
     MX_FRAME *frame; /* innermost emulation of the thread. */
     void *blocks;    /* decoded block cache, shared by the thread's emulations. */
     PVOID teb32;
-    uint64_t trace[X86_TRACE_SIZE]; /* the last blocks run, for crash reports. */
-    uint32_t trace_pos;
-    uint64_t fault_trace[16];       /* the blocks before the last fault. */
-    MX_JUMP *conversion;            /* where a fault converting a 32-bit system call returns its status. */
+    MX_JUMP *conversion; /* where a fault converting a 32-bit system call returns its status. */
 } MX_THREAD;
 
 static struct {
@@ -150,17 +147,6 @@ void Mx32ApcRoutine(ULONG routine, ULONG context, PVOID *native, PVOID *argument
 {
     *native = (PVOID)(ULONG_PTR)routine;
     *argument = (PVOID)(ULONG_PTR)context;
-}
-
-void Mx32Unsupported(ULONG number)
-{
-    static ULONG reported[256];
-    if (number < 8192) {
-        ULONG bit = 1u << (number & 31);
-        if (__atomic_fetch_or(&reported[number / 32], bit, __ATOMIC_RELAXED) & bit)
-            return;
-    }
-    mx_print("xta64: unsupported x86 service %04x", number);
 }
 
 static DECLSPEC_NORETURN void mx_fatal(NTSTATUS status, const char *what)
@@ -302,8 +288,6 @@ static void init_frame(MX_FRAME *f, MX_THREAD *t)
     f->cpu.exit_rip = g_guest.is32 ? 0xFFFF0000u : MX_EXIT_ADDRESS;
     f->cpu.user = t;
     f->cpu.suspend_pending = &t->suspend.Pending;
-    f->cpu.trace = t->trace;
-    f->cpu.trace_pos = &t->trace_pos;
     f->outer = t->frame;
 }
 
@@ -412,7 +396,6 @@ static DECLSPEC_NORETURN void raise_in_x86(MX_FRAME *f, const MIME_EXCEPTION32 *
 
 static DECLSPEC_NORETURN void raise_from_cpu(MX_FRAME *f, EXCEPTION_RECORD *record)
 {
-    MX_THREAD *t = f->cpu.user;
     if (!f->cpu.mode64) {
         I386_CONTEXT ctx;
         cpu_to_context32(&f->cpu, &ctx);
@@ -422,8 +405,6 @@ static DECLSPEC_NORETURN void raise_from_cpu(MX_FRAME *f, EXCEPTION_RECORD *reco
             out.Information[i] = (ULONG)record->ExceptionInformation[i];
         raise_in_x86(f, &out, &ctx);
     }
-    for (ULONG i = 0; i < 16; i++)
-        t->fault_trace[i] = t->trace[(t->trace_pos - 16 + i) % X86_TRACE_SIZE];
     AMD64_CONTEXT ctx;
     cpu_to_context(&f->cpu, &ctx);
     record->ExceptionAddress = (PVOID)f->cpu.rip;
@@ -944,8 +925,6 @@ static void env_syscall(X86Cpu *c)
             NtCurrentTeb()->ExceptionCode = 0;
             raise_from_cpu(t->frame, &record);
         }
-        if (status == STATUS_NOT_IMPLEMENTED)
-            Mx32Unsupported(number);
         switch (number) {
         case MIME_SVC_NtFlushInstructionCache:
         case MIME_SVC_NtFreeVirtualMemory:
@@ -1005,9 +984,6 @@ static void env_syscall(X86Cpu *c)
                      record.ExceptionInformation[0] == 8 ? "execute" : "read", (PVOID)record.ExceptionInformation[1]);
         mx_print("  rax %p rbx %p rcx %p rdx %p", (PVOID)ctx.Rax, (PVOID)ctx.Rbx, (PVOID)ctx.Rcx, (PVOID)ctx.Rdx);
         mx_print("  rsi %p rdi %p rbp %p r8 %p", (PVOID)ctx.Rsi, (PVOID)ctx.Rdi, (PVOID)ctx.Rbp, (PVOID)ctx.R8);
-        mx_print("  blocks before the last processor fault:");
-        for (ULONG i = 0; i < 16; i++)
-            mx_print("    %p", (PVOID)t->fault_trace[i]);
         PNT_TIB tib = &NtCurrentTeb()->NtTib;
         for (ULONG64 p = ctx.Rsp & ~7ull, n = 0; p < (ULONG64)tib->StackBase && n < 24; p += 8, n++) {
             ULONG64 v = *(ULONG64 *)p;

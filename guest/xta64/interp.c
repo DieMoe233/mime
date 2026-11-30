@@ -2309,8 +2309,6 @@ void x86_run(X86Cpu *c)
             drops = ((X86BlockCache *)c->blocks)->drops;
             pending = nullptr;
         }
-        if (c->trace)
-            c->trace[(*c->trace_pos)++ % X86_TRACE_SIZE] = c->rip;
         const uint32_t *code;
         X86Block *b = lookup(c, c->rip, &code);
         /* a block whose translation the table holds runs without its header being read here. */
@@ -2318,10 +2316,8 @@ void x86_run(X86Cpu *c)
             if (b->native) {
                 pending = nullptr;
                 c->insn_rip = c->rip;
-                if (b->native(c)) {
-                    c->steps++;
+                if (b->native(c))
                     continue;
-                }
                 if (!b->fallback)
                     b->fallback = translate(c, block_cache(c), c->rip, 0);
                 b = b->fallback;
@@ -2365,11 +2361,10 @@ void x86_run(X86Cpu *c)
             b = (X86Block *)c->jit_block;
             c->jit_block = nullptr;
             c->ras_top = (uint32_t)((uintptr_t)c->ras & (X86_RAS_BYTES - 1));
-            c->steps += first;
             if (first == b->count)
                 pending = c->exit_slot;
         }
-        const X86Insn *i = b->insns + first, *end = b->insns + b->count, *start = i;
+        const X86Insn *i = b->insns + first, *end = b->insns + b->count;
         uint64_t expected = c->rip;
         for (; i < end; i++) {
             if (c->rip != expected)
@@ -2377,7 +2372,6 @@ void x86_run(X86Cpu *c)
             expected += i->len;
             exec(c, i);
         }
-        c->steps += (uint64_t)(i - start);
     }
 }
 
