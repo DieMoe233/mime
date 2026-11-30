@@ -150,6 +150,7 @@ void GdiInitializeStockObjects(void);
  * display device on windows: GetObject fails on it, no memory dc takes it and DeleteObject leaves it.
  */
 struct SURFACE *GdiDisplayBitmap(void);
+struct SURFACE *GdiStockBitmap(void);
 struct GDI_REGION *GdiCreateRegion(void);
 /* gdi/shared.c: the table gdi32 reads. */
 void GdiSharedSet(const GDI_OBJECT *object);
@@ -408,6 +409,7 @@ void DcResetState(DC *dc);
 void DcSelectDefaults(DC *dc);
 /* final clip in surface coordinates for drawing; returns FALSE when nothing is visible. */
 BOOLEAN DcGetClip(DC *dc, REGION *out);
+BOOLEAN DcHoldsStockBitmap(const DC *dc);
 void DcLogicalToDevice(DC *dc, LONG *x, LONG *y);
 void DcLogicalToSurface(DC *dc, LONG *x, LONG *y);
 LONG DcScaleToDevice(DC *dc, LONG v);

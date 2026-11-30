@@ -399,6 +399,15 @@ DC *DcCreate(ULONG flags)
     return dc;
 }
 
+/*
+ * a memory dc that holds the stock bitmap of one pixel. measured on windows 11: its clip box is that pixel, but
+ * nothing draws into it and nothing reads from it, the calls succeed all the same.
+ */
+BOOLEAN DcHoldsStockBitmap(const DC *dc)
+{
+    return (dc->Flags & DC_MEMORY) && dc->DefaultBitmap && dc->Surface == dc->DefaultBitmap;
+}
+
 void DcSetSurface(DC *dc, SURFACE *s)
 {
     if (dc->Surface == s)
@@ -1368,13 +1377,10 @@ HANDLE NTAPI NtGdiGetDCObject(HDC hdc, int type)
             h = dc->State.Font->Header.Handle;
             break;
         case OBJ_BITMAP:
-            if (dc->Surface && dc->Surface == dc->DefaultBitmap && (dc->Flags & DC_MEMORY)) {
-                /* a memory dc holds the stock bitmap until another is selected. */
-                if (!dc->DefaultBitmap->Header.Handle)
-                    GdiCreateHandle(&dc->DefaultBitmap->Header, GDI_TYPE_BITMAP);
-                dc->DefaultBitmap->Header.Flags |= GDI_FLAG_SYSTEM;
-            }
+            /* a memory dc holds the stock bitmap until another is selected, the same one in every dc. */
             h = dc->Surface && dc->Surface->Header.Handle ? dc->Surface->Header.Handle : nullptr;
+            if (DcHoldsStockBitmap(dc) && GdiStockBitmap())
+                h = GdiStockBitmap()->Header.Handle;
             if (!(dc->Flags & DC_MEMORY) && GdiDisplayBitmap())
                 h = GdiDisplayBitmap()->Header.Handle;
             break;
@@ -1395,6 +1401,8 @@ HBITMAP NTAPI NtGdiSelectBitmap(HDC hdc, HBITMAP bitmap)
     /* measured on windows 11: a bitmap that is no section is monochrome or as deep as the display, or it stays out. */
     if (s && !(s->Flags & SURF_USER_BITS) && s->Bpp != 1 && s->Bpp != 32)
         s = nullptr;
+    if (dc && s && s == GdiStockBitmap())
+        s = dc->DefaultBitmap;
     if (dc && s && (dc->Flags & DC_MEMORY)) {
         /* a bitmap can be selected into one dc at a time. */
         if (s->Header.SelectCount && dc->Surface != s) {
@@ -1402,13 +1410,8 @@ HBITMAP NTAPI NtGdiSelectBitmap(HDC hdc, HBITMAP bitmap)
             return nullptr;
         }
         old = dc->Surface && dc->Surface != dc->DefaultBitmap ? (HBITMAP)dc->Surface->Header.Handle : nullptr;
-        if (!old && dc->DefaultBitmap) {
-            /* windows hands back a stock 1x1 bitmap; the default one stands in for it. */
-            if (!dc->DefaultBitmap->Header.Handle)
-                GdiCreateHandle(&dc->DefaultBitmap->Header, GDI_TYPE_BITMAP);
-            dc->DefaultBitmap->Header.Flags |= GDI_FLAG_SYSTEM;
-            old = (HBITMAP)dc->DefaultBitmap->Header.Handle;
-        }
+        if (!old && dc->DefaultBitmap && GdiStockBitmap())
+            old = (HBITMAP)GdiStockBitmap()->Header.Handle;
         DcSetSurface(dc, s);
     }
     UserLeave();

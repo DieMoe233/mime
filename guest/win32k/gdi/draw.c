@@ -485,6 +485,8 @@ static BOOLEAN begin_draw(HDC hdc, DRAW_CONTEXT *ctx)
     RgnInit(&ctx->Clip);
     if (!ctx->Dc || !ctx->Dc->Surface)
         return FALSE;
+    if (DcHoldsStockBitmap(ctx->Dc))
+        return TRUE;
     return DcGetClip(ctx->Dc, &ctx->Clip);
 }
 
@@ -638,6 +640,8 @@ BOOL NTAPI NtGdiBitBlt(HDC hdst, int x, int y, int width, int height, HDC hsrc, 
         if (!uses_src) {
             r = logical_rect_to_surface(ctx.Dc, x, y, x + width, y + height);
             DrawBrushRect(ctx.Dc, &ctx.Clip, &r, ctx.Dc->State.Brush, rop);
+            ok = TRUE;
+        } else if (src && DcHoldsStockBitmap(src)) {
             ok = TRUE;
         } else if (src && src->Surface) {
             LONG dx = x, dy = y, sx = src_x, sy = src_y;
@@ -1665,7 +1669,9 @@ BOOL NTAPI NtGdiExtFloodFill(HDC hdc, int x, int y, COLORREF color, UINT kind)
     DRAW_CONTEXT ctx;
     BOOL ok = FALSE;
     RECT dirty = {0, 0, 0, 0};
-    if (begin_draw(hdc, &ctx)) {
+    if (begin_draw(hdc, &ctx) && DcHoldsStockBitmap(ctx.Dc)) {
+        ok = TRUE;
+    } else if (ctx.Dc && !RgnIsEmpty(&ctx.Clip)) {
         DC *dc = ctx.Dc;
         SURFACE *s = dc->Surface;
         LONG sx = x, sy = y;
@@ -1750,7 +1756,7 @@ COLORREF NTAPI NtGdiGetPixel(HDC hdc, int x, int y)
     UserEnter();
     DC *dc = DcLookup(hdc);
     COLORREF result = CLR_INVALID;
-    if (dc && dc->Surface) {
+    if (dc && dc->Surface && !DcHoldsStockBitmap(dc)) {
         LONG sx = x, sy = y;
         DcLogicalToSurface(dc, &sx, &sy);
         if (RgnPtIn(&dc->VisRgn, sx, sy) && sx < dc->Surface->Width && sy < dc->Surface->Height) {

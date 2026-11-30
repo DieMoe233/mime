@@ -433,6 +433,13 @@ SURFACE *GdiDisplayBitmap(void)
     return g_display_bitmap;
 }
 
+static SURFACE *g_stock_bitmap;
+
+SURFACE *GdiStockBitmap(void)
+{
+    return g_stock_bitmap;
+}
+
 void GdiInitializeStockObjects(void)
 {
     make_stock(WHITE_BRUSH, &new_brush(BS_SOLID, RGB(255, 255, 255), 0)->Header);
@@ -455,6 +462,7 @@ void GdiInitializeStockObjects(void)
         bitmap->Header.Handle = (HANDLE)((ULONG_PTR)bitmap->Header.Handle | GDI_HANDLE_STOCK);
         GdiSharedSet(&bitmap->Header);
         GdiSharedStock(21, bitmap->Header.Handle);
+        g_stock_bitmap = bitmap;
     }
     SURFACE *display = SurfaceCreate(1, 1, 32, 0);
     if (display && GdiCreateHandle(&display->Header, GDI_TYPE_BITMAP)) {

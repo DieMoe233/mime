@@ -681,8 +681,9 @@ HBITMAP NTAPI NtGdiCreateCompatibleBitmap(HDC hdc, int width, int height)
 {
     if (width < 0 || height < 0)
         return nullptr;
+    /* measured on windows 11: a size of 0 is the stock bitmap. */
     if (!width || !height)
-        return NtGdiCreateBitmap(1, 1, 1, 1, nullptr);
+        return GdiStockBitmap() ? (HBITMAP)GdiStockBitmap()->Header.Handle : nullptr;
     UserEnter();
     DC *dc = DcLookup(hdc);
     UCHAR bpp = 32;
