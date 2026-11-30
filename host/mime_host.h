@@ -15,6 +15,9 @@
 
 #define MIME_PATH_MAX 1024
 
+/* the name of mime's own directories, entries and ids wherever the host shares a namespace with other programs. */
+#define MIME_APP_ID "com.vexcited.mime"
+
 /* names the calling thread, as ps and debuggers show it. */
 #ifdef __APPLE__
 #define mime_set_thread_name(name) pthread_setname_np(name)
@@ -44,7 +47,7 @@ typedef struct MimePaths {
     char data[MIME_PATH_MAX];    /* $XDG_DATA_HOME/mime */
     char state[MIME_PATH_MAX];   /* $XDG_STATE_HOME/mime */
     char cache[MIME_PATH_MAX];   /* $XDG_CACHE_HOME/mime */
-    char runtime[MIME_PATH_MAX]; /* $XDG_RUNTIME_DIR/mime */
+    char runtime[MIME_PATH_MAX]; /* $XDG_RUNTIME_DIR/com.vexcited.mime */
     char drive_c[MIME_PATH_MAX]; /* data/drive_c */
     char socket[MIME_PATH_MAX];  /* runtime/mime.sock */
     char pidfile[MIME_PATH_MAX]; /* runtime/mime.pid */

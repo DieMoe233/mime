@@ -75,7 +75,7 @@ Every command is explained on [mime.vexcited.com/docs](https://mime.vexcited.com
 
 ## Configuration
 
-Mime reads `$XDG_CONFIG_HOME/mime/config.ini`, which defaults to `~/.config/mime/config.ini`.
+Mime reads `$XDG_CONFIG_HOME/com.vexcited.mime/config.ini`, which defaults to `~/.config/com.vexcited.mime/config.ini`.
 It is read when the machine starts, so run `mime down` after a change.
 
 ### Default Values

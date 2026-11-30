@@ -61,10 +61,12 @@ build/mime down
 
 `up` runs as root because it reads this machine's firmware tables from `/sys/firmware` for the guest, then drops back to you.
 
-| Path                              | Content                                |
-|-----------------------------------|----------------------------------------|
-| `~/.local/share/mime/drive_c`     | The C: drive seen by Windows programs. |
-| `~/.local/state/mime/vmm.log`     | Kernel and machine log.                |
+| Path                                       | Content                                |
+|--------------------------------------------|----------------------------------------|
+| `~/.local/share/com.vexcited.mime/drive_c` | The C: drive seen by Windows programs. |
+| `~/.local/state/com.vexcited.mime/vmm.log` | Kernel and machine log.                |
+
+Mime names its directories `com.vexcited.mime`. A start moves the ones named `mime` of an older build there.
 
 Each set of XDG directories gives a machine of its own, so machines started with another `XDG_*_HOME`/`XDG_RUNTIME_DIR` run side by side. Two starts on the same directories meet on the same lock, and one machine per set runs.
 

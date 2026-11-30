@@ -2,28 +2,58 @@
 
 #include <mime/abi.h>
 
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+/* the name mime's directories had before, which in the data directory is the shared mime-info database's. */
+#define LEGACY_NAME "mime"
+
 /* resolves an XDG base directory: env var if absolute, else $HOME/<fallback>. */
-static void xdg_dir(char *out, size_t size, const char *env, const char *fallback)
+static void xdg_dir(char *out, size_t size, const char *env, const char *fallback, const char *name)
 {
     const char *value = getenv(env);
     if (value && value[0] == '/') {
-        snprintf(out, size, "%s/mime", value);
+        snprintf(out, size, "%s/%s", value, name);
         return;
     }
     const char *home = getenv("HOME");
     if (!home || !home[0])
         home = "/tmp";
-    snprintf(out, size, "%s/%s/mime", home, fallback);
+    snprintf(out, size, "%s/%s/%s", home, fallback, name);
+}
+
+/*
+ * XDG requires runtime directory semantics when XDG_RUNTIME_DIR is unset. macOS TMPDIR is private to the
+ * user and cleared on reboot, so it qualifies.
+ */
+static void runtime_dir(char *out, size_t size, const char *name)
+{
+    const char *runtime = getenv("XDG_RUNTIME_DIR");
+    if (runtime && runtime[0] == '/') {
+        size_t len = strlen(runtime);
+        while (len > 1 && runtime[len - 1] == '/')
+            len--;
+        snprintf(out, size, "%.*s/%s", (int)len, runtime, name);
+        return;
+    }
+    const char *tmp = getenv("TMPDIR");
+    if (!tmp || tmp[0] != '/')
+        tmp = "/tmp";
+    size_t len = strlen(tmp);
+    while (len > 1 && tmp[len - 1] == '/')
+        len--;
+    snprintf(out, size, "%.*s/%s-%u", (int)len, tmp, name, (unsigned)getuid());
 }
 
 /*
@@ -38,30 +68,11 @@ static void lock_path(char *out, size_t size, const char *runtime)
 bool mime_paths_init(MimePaths *paths)
 {
     memset(paths, 0, sizeof(*paths));
-    xdg_dir(paths->config, sizeof(paths->config), "XDG_CONFIG_HOME", ".config");
-    xdg_dir(paths->data, sizeof(paths->data), "XDG_DATA_HOME", ".local/share");
-    xdg_dir(paths->state, sizeof(paths->state), "XDG_STATE_HOME", ".local/state");
-    xdg_dir(paths->cache, sizeof(paths->cache), "XDG_CACHE_HOME", ".cache");
-
-    /*
-     * XDG requires runtime directory semantics when XDG_RUNTIME_DIR is unset. macOS TMPDIR is private to the
-     * user and cleared on reboot, so it qualifies.
-     */
-    const char *runtime = getenv("XDG_RUNTIME_DIR");
-    if (runtime && runtime[0] == '/') {
-        size_t len = strlen(runtime);
-        while (len > 1 && runtime[len - 1] == '/')
-            len--;
-        snprintf(paths->runtime, sizeof(paths->runtime), "%.*s/mime", (int)len, runtime);
-    } else {
-        const char *tmp = getenv("TMPDIR");
-        if (!tmp || tmp[0] != '/')
-            tmp = "/tmp";
-        size_t len = strlen(tmp);
-        while (len > 1 && tmp[len - 1] == '/')
-            len--;
-        snprintf(paths->runtime, sizeof(paths->runtime), "%.*s/mime-%u", (int)len, tmp, (unsigned)getuid());
-    }
+    xdg_dir(paths->config, sizeof(paths->config), "XDG_CONFIG_HOME", ".config", MIME_APP_ID);
+    xdg_dir(paths->data, sizeof(paths->data), "XDG_DATA_HOME", ".local/share", MIME_APP_ID);
+    xdg_dir(paths->state, sizeof(paths->state), "XDG_STATE_HOME", ".local/state", MIME_APP_ID);
+    xdg_dir(paths->cache, sizeof(paths->cache), "XDG_CACHE_HOME", ".cache", MIME_APP_ID);
+    runtime_dir(paths->runtime, sizeof(paths->runtime), MIME_APP_ID);
 
     snprintf(paths->drive_c, sizeof(paths->drive_c), "%s/drive_c", paths->data);
     snprintf(paths->socket, sizeof(paths->socket), "%s/mime.sock", paths->runtime);
@@ -94,8 +105,80 @@ bool mime_paths_init(MimePaths *paths)
     return true;
 }
 
+/* what mime kept in the data directory it shared with the mime-info database, the rest is the database's. */
+static bool legacy_data_entry(const char *name)
+{
+    if (!strcmp(name, "drive_c") || !strcmp(name, "machine.ini") || !strcmp(name, "drives.ini"))
+        return true;
+    unsigned index;
+    char tail[8];
+    return !strcmp(name, "pagefile.sys") || (sscanf(name, "pagefile%u%7s", &index, tail) == 2 && !strcmp(tail, ".sys"));
+}
+
+/* moves what a directory of the old name holds into the new one, and the old one goes once empty. */
+static void move_legacy(const char *from, const char *to, bool data)
+{
+    DIR *dir = opendir(from);
+    if (!dir)
+        return;
+    if (!mime_mkdir_p(to, 0755)) {
+        closedir(dir);
+        return;
+    }
+    for (struct dirent *e; (e = readdir(dir));) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || (data && !legacy_data_entry(e->d_name)))
+            continue;
+        char source[MIME_PATH_MAX * 2], target[MIME_PATH_MAX * 2];
+        struct stat st;
+        snprintf(source, sizeof(source), "%s/%s", from, e->d_name);
+        snprintf(target, sizeof(target), "%s/%s", to, e->d_name);
+        if (lstat(target, &st) == 0)
+            mime_warn("%s stays where it is, %s is there already", source, target);
+        else if (rename(source, target) != 0)
+            mime_warn("cannot move %s to %s: %s", source, target, strerror(errno));
+    }
+    closedir(dir);
+    rmdir(from);
+}
+
+/*
+ * the directories were named mime, and the data directory was the shared mime-info database's: desktops look through
+ * all of it for changes, so every file the guest wrote rebuilt their caches. a machine of a build from before still
+ * runs on them and keeps them.
+ */
+static bool migrate_legacy(const MimePaths *paths)
+{
+    char runtime[MIME_PATH_MAX], lock[MIME_PATH_MAX + 16];
+    runtime_dir(runtime, sizeof(runtime), LEGACY_NAME);
+    lock_path(lock, sizeof(lock), runtime);
+    int fd = open(lock, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    bool running = fd >= 0 && flock(fd, LOCK_SH | LOCK_NB) != 0 && errno == EWOULDBLOCK;
+    if (fd >= 0)
+        close(fd);
+    if (running) {
+        mime_error("a machine of an older mime still runs, bring it down with that build first");
+        return false;
+    }
+    static const struct {
+        size_t offset;
+        const char *env, *fallback;
+    } dirs[] = {{offsetof(MimePaths, config), "XDG_CONFIG_HOME", ".config"},
+                {offsetof(MimePaths, data), "XDG_DATA_HOME", ".local/share"},
+                {offsetof(MimePaths, state), "XDG_STATE_HOME", ".local/state"},
+                {offsetof(MimePaths, cache), "XDG_CACHE_HOME", ".cache"}};
+    for (size_t i = 0; i < MIME_ARRAY_COUNT(dirs); i++) {
+        char legacy[MIME_PATH_MAX];
+        xdg_dir(legacy, sizeof(legacy), dirs[i].env, dirs[i].fallback, LEGACY_NAME);
+        if (mime_dir_exists(legacy))
+            move_legacy(legacy, (const char *)paths + dirs[i].offset, dirs[i].offset == offsetof(MimePaths, data));
+    }
+    return true;
+}
+
 bool mime_paths_ensure(const MimePaths *paths)
 {
+    if (!migrate_legacy(paths))
+        return false;
     const char *dirs[] = {paths->config, paths->data, paths->state, paths->cache};
     for (size_t i = 0; i < MIME_ARRAY_COUNT(dirs); i++) {
         if (!mime_mkdir_p(dirs[i], 0755)) {
