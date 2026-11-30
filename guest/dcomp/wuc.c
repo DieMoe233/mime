@@ -414,47 +414,10 @@ static BOOL finite(float v)
 
 /* ------------------------------------------------------------------ unimplemented slots */
 
-static const char *const g_kind_names[K_COUNT] = {
-    "controller", "compositor", "target",  "container",       "sprite",          "collection", "color brush",
-    "surface brush", "inset clip", "surface", "graphics device", "drawing surface", "handler",    "factory"};
-
-static HRESULT unimplemented(void *This, ULONG slot)
+static HRESULT STDMETHODCALLTYPE unimplemented(void *This)
 {
-    static volatile LONG logged;
-    if (InterlockedIncrement(&logged) < 400) {
-        char text[120];
-        WUC *object = wuc_of(This);
-        int at = (int)((FACE *)This - object->Faces);
-        int iface = g_kinds[object->Kind].Ifaces[at];
-        const IID *iid = g_interfaces[iface].Iid;
-        _snprintf(text, sizeof(text), "composition: %s %08lX slot %u is not implemented\n",
-                  g_kind_names[object->Kind], iid->Data1, slot);
-        OutputDebugStringA(text);
-    }
     return E_NOTIMPL;
 }
-
-#define ALL_SLOTS(X)                                                                                                   \
-    X(0) X(1) X(2) X(3) X(4) X(5) X(6) X(7) \
-    X(8) X(9) X(10) X(11) X(12) X(13) X(14) X(15) \
-    X(16) X(17) X(18) X(19) X(20) X(21) X(22) X(23) \
-    X(24) X(25) X(26) X(27) X(28) X(29) X(30) X(31) \
-    X(32) X(33) X(34) X(35) X(36) X(37) X(38) X(39) \
-    X(40) X(41) X(42) X(43) X(44) X(45) X(46) X(47) \
-    X(48) X(49) X(50) X(51) X(52) X(53) X(54) X(55) \
-    X(56) X(57) X(58) X(59) X(60) X(61) X(62) X(63)
-
-#define STUB(n)                                                                                                        \
-    static HRESULT STDMETHODCALLTYPE stub_##n(void *This)                                                              \
-    {                                                                                                                  \
-        return unimplemented(This, n);                                                                                 \
-    }
-ALL_SLOTS(STUB)
-#undef STUB
-
-#define STUB_ENTRY(n) [n] = (const void *)stub_##n,
-static const void *const g_stubs[MAX_SLOTS] = {ALL_SLOTS(STUB_ENTRY)};
-#undef STUB_ENTRY
 
 /* ------------------------------------------------------------------ the inspectable base */
 
@@ -1749,7 +1712,7 @@ static BOOL CALLBACK build_tables(PINIT_ONCE once, PVOID parameter, PVOID *conte
             first = 6;
         }
         for (ULONG s = first; s < g_interfaces[i].Slots; s++)
-            g_tables[i][s] = g_stubs[s];
+            g_tables[i][s] = (const void *)unimplemented;
     }
     FILL(I_CONTROLLER, 6, controller_get_compositor);
     FILL(I_CONTROLLER, 7, controller_commit);

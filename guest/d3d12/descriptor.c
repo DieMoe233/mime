@@ -485,8 +485,6 @@ HRESULT D12DescriptorsInit(D12Device *device)
     UINT stride = 0;
     for (UINT i = 0; i < RTL_NUMBER_OF(mutable_types); i++)
         stride = D12_MAX(stride, descriptor_size(device, mutable_types[i]));
-    if (layout_size && layout_size / count != stride)
-        D12Log("d3d12: mutable descriptors take %u bytes, not %u", (UINT)(layout_size / count), stride);
     if (layout_size)
         stride = (UINT)(layout_size / count);
     device->mutable_stride = stride;
@@ -979,8 +977,6 @@ void D12DescriptorsAddQueue(D12Queue *queue)
         device->stage_timelines[slot] = queue->timeline;
         __atomic_or_fetch(&device->stage_slots, 1u << slot, __ATOMIC_RELEASE);
         queue->stage_slot = slot;
-    } else {
-        D12Log("d3d12: more queues than staged descriptor heaps upload for");
     }
     ReleaseSRWLockExclusive(&device->staged_lock);
 }

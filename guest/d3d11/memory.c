@@ -96,13 +96,6 @@ static int system_type(D3dDevice *device, UINT allowed)
     return -1;
 }
 
-static void note_demotion(VkDeviceSize size)
-{
-    static volatile LONG told;
-    if (!InterlockedExchange(&told, 1))
-        D3dLog("d3d11: video memory is full, %llu bytes and what follows go to system memory", (unsigned long long)size);
-}
-
 static BOOL add_free(D3dBlock *block, VkDeviceSize offset, VkDeviceSize size)
 {
     if (block->free_count == block->free_capacity) {
@@ -323,10 +316,8 @@ HRESULT D3dAllocBuffer(D3dDevice *device, D3dMemoryKind kind, VkDeviceSize size,
     HRESULT hr = allocate(device, kind, FALSE, type, D3D_ALIGN(size, align), align, out);
     int other;
     if (FAILED(hr) && kind == D3D_MEMORY_DEVICE && (other = system_type(device, device->buffer_bits)) >= 0 &&
-        (UINT)other != type) {
-        note_demotion(size);
+        (UINT)other != type)
         hr = allocate(device, kind, FALSE, (UINT)other, D3D_ALIGN(size, align), align, out);
-    }
     return hr;
 }
 
@@ -340,10 +331,8 @@ HRESULT D3dAllocImage(D3dDevice *device, VkImage image, D3dAllocation *out)
         return E_OUTOFMEMORY;
     HRESULT hr = allocate(device, D3D_MEMORY_DEVICE, TRUE, (UINT)type, req.size, req.alignment, out);
     int other;
-    if (FAILED(hr) && (other = system_type(device, req.memoryTypeBits)) >= 0 && other != type) {
-        note_demotion(req.size);
+    if (FAILED(hr) && (other = system_type(device, req.memoryTypeBits)) >= 0 && other != type)
         hr = allocate(device, D3D_MEMORY_DEVICE, TRUE, (UINT)other, req.size, req.alignment, out);
-    }
     if (FAILED(hr))
         return hr;
     if (vk->vkBindImageMemory(vk->device, image, out->memory, out->offset) != VK_SUCCESS) {

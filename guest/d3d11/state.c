@@ -613,7 +613,6 @@ static HRESULT STDMETHODCALLTYPE linkage_create_class_instance(void *iface, LPCS
 {
     if (instance)
         *instance = nullptr;
-    D3dLog("d3d11: class instances are not implemented");
     return E_NOTIMPL;
 }
 

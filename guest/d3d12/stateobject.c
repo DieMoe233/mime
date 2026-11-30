@@ -391,9 +391,6 @@ static HRESULT gather(D12StateObject *so, const D3D12_STATE_OBJECT_DESC *desc)
             so->pipeline_config = *(const D3D12_RAYTRACING_PIPELINE_CONFIG1 *)s->pDesc;
             so->has_pipeline_config = TRUE;
             break;
-        case D3D12_STATE_SUBOBJECT_TYPE_DXIL_SUBOBJECT_TO_EXPORTS_ASSOCIATION:
-            D12Log("d3d12: subobjects of dxil libraries are not supported");
-            break;
         default: break;
         }
     }

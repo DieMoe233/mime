@@ -5,50 +5,6 @@
 
 static DwFactory *g_shared;
 
-/* logs unsupported interfaces: a program that wants a newer factory only says so by failing. */
-static void log_missing(const char *what, REFIID riid, void *caller)
-{
-    /* once per interface, since programs probe for newer ones at every font. */
-    static GUID seen[16];
-    static LONG seen_count;
-    LONG count = seen_count;
-    for (LONG i = 0; i < count && i < 16; i++)
-        if (IsEqualGUID(&seen[i], riid))
-            return;
-    LONG slot = InterlockedIncrement(&seen_count) - 1;
-    if (slot < 16)
-        seen[slot] = *riid;
-
-    static const char hex[] = "0123456789abcdef";
-    char text[96] = "dwrite: no interface {";
-    int n = (int)strlen(text);
-    const unsigned char *b = (const unsigned char *)riid;
-    /* the first three fields are in machine order, then eight plain bytes. */
-    static const char order[16] = {3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15};
-    for (int i = 0; i < 16; i++) {
-        if (i == 4 || i == 6 || i == 8 || i == 10)
-            text[n++] = '-';
-        text[n++] = hex[b[(int)order[i]] >> 4];
-        text[n++] = hex[b[(int)order[i]] & 15];
-    }
-    text[n++] = '}';
-    for (const char *w = what; *w && n < (int)sizeof(text) - 3; w++)
-        text[n++] = *w;
-    /* the caller, as an offset in its module. */
-    HMODULE module = nullptr;
-    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, caller,
-                           &module) && module && n < (int)sizeof(text) - 20) {
-        unsigned long long off = (unsigned long long)((char *)caller - (char *)module);
-        text[n++] = ' ';
-        text[n++] = '+';
-        for (int shift = 36; shift >= 0; shift -= 4)
-            text[n++] = hex[(off >> shift) & 15];
-    }
-    text[n++] = '\n';
-    text[n] = 0;
-    OutputDebugStringA(text);
-}
-
 static HRESULT WINAPI factory_query(IDWriteFactory2 *This, REFIID riid, void **out)
 {
     if (!out)
@@ -63,7 +19,6 @@ static HRESULT WINAPI factory_query(IDWriteFactory2 *This, REFIID riid, void **o
         return S_OK;
     }
     *out = nullptr;
-    log_missing(" of the factory", riid, __builtin_return_address(0));
     return E_NOINTERFACE;
 }
 

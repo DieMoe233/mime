@@ -93,12 +93,8 @@ D3D11API HRESULT WINAPI D3D11CreateDevice(IDXGIAdapter *adapter, D3D_DRIVER_TYPE
         return device ? S_OK : S_FALSE;
     }
     D3dDevice *object;
-    ULONGLONG began = GetTickCount64();
     hr = D3dCreateDevice(adapter, flags, levels, count, &object);
     adapter->lpVtbl->Release(adapter);
-    /* each device is a host driver connection, and browsers make several before their first frame. */
-    if (GetTickCount64() - began >= 20)
-        D3dLog("d3d11: a device took %lu ms", (unsigned long)(GetTickCount64() - began));
     if (FAILED(hr)) {
         D3dLog("d3d11: no device, %08lx, driver type %u, flags %x, %u feature levels from %x", (unsigned long)hr,
                (unsigned)type, flags, count, count ? (unsigned)levels[0] : 0u);

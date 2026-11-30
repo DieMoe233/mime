@@ -388,8 +388,6 @@ static void destroy_device(D3dDevice *device)
 
 /* ------------------------------------------------------------------ IUnknown */
 
-static const GUID IID_ID3D11Debug = {0x79CF2233, 0x7536, 0x4948, {0x9D, 0x36, 0x1E, 0x46, 0x92, 0xDC, 0x57, 0x60}};
-
 static HRESULT STDMETHODCALLTYPE device_query(ID3D11Device5 *iface, REFIID riid, void **out)
 {
     if (!out)
@@ -415,11 +413,8 @@ static HRESULT STDMETHODCALLTYPE device_query(ID3D11Device5 *iface, REFIID riid,
         ;
     else
         *out = D3d10DeviceInterface(device, riid);
-    if (!*out) {
-        if (!IsEqualGUID(riid, &IID_ID3D11Debug))
-            D3dLog("d3d11: no device interface {%08x-%04x-%04x}", riid->Data1, riid->Data2, riid->Data3);
+    if (!*out)
         return E_NOINTERFACE;
-    }
     InterlockedIncrement(&device->refs);
     return S_OK;
 }
@@ -1114,7 +1109,6 @@ static HRESULT STDMETHODCALLTYPE device_check_feature_support(ID3D11Device5 *ifa
         D3dFormatSupportProbed(device, out->InFormat, &out->OutFormatSupport2);
         return S_OK;
     }
-    D3dLog("d3d11: CheckFeatureSupport %u is unknown", feature);
     return E_INVALIDARG;
 }
 
@@ -1274,14 +1268,12 @@ static void STDMETHODCALLTYPE device_write_to_subresource(ID3D11Device5 *iface, 
                                                           const D3D11_BOX *box, const void *data, UINT row_pitch,
                                                           UINT depth_pitch)
 {
-    D3dLog("d3d11: WriteToSubresource needs mappable default resources, which the device does not report");
 }
 
 static void STDMETHODCALLTYPE device_read_from_subresource(ID3D11Device5 *iface, void *data, UINT row_pitch,
                                                            UINT depth_pitch, ID3D11Resource *src, UINT src_sub,
                                                            const D3D11_BOX *box)
 {
-    D3dLog("d3d11: ReadFromSubresource needs mappable default resources, which the device does not report");
 }
 
 /* the event is set when the device is lost, at once if it was already. */

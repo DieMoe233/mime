@@ -1341,10 +1341,8 @@ static void code_feedback(D12CommandList *list, D12Resource *d, UINT dst_sub, D1
     D12Resource *map = decode ? s : d, *bytes = decode ? d : s;
     if (!list->open || !map->image || !bytes->image)
         return;
-    if (map->desc.Format != DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE) {
-        D12Log("d3d12: mip region used feedback maps are not decoded");
+    if (map->desc.Format != DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE)
         return;
-    }
     end_rendering(list);
     VkExtent2D e = D12FeedbackExtent(&map->desc);
     VkImageSubresourceLayers map_layers = {VK_IMAGE_ASPECT_COLOR_BIT, 0, (decode ? src_sub : dst_sub) % map->layers, 1};
@@ -2474,10 +2472,8 @@ static void STDMETHODCALLTYPE list_execute_indirect(ID3D12GraphicsCommandList10 
         generated_commands(list, signature, args, arguments_offset, max_count, counts, count_offset);
         return;
     }
-    if (signature->arg_count != 1) {
-        D12Log("d3d12: command signatures changing state per command are not supported without generated commands");
+    if (signature->arg_count != 1)
         return;
-    }
     VkDeviceSize offset = args->offset + arguments_offset;
     switch (last->Type) {
     case D3D12_INDIRECT_ARGUMENT_TYPE_DRAW:
@@ -2539,9 +2535,7 @@ static void STDMETHODCALLTYPE list_execute_indirect(ID3D12GraphicsCommandList10 
             vk->vkCmdTraceRaysIndirect2KHR(list->cmd, at + i * stride);
         break;
     }
-    default:
-        D12Log("d3d12: indirect argument type %u is not supported", last->Type);
-        break;
+    default: break;
     }
 }
 

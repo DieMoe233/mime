@@ -377,9 +377,7 @@ void D12CopyAccelerationStructure(D12Device *device, VkCommandBuffer cmd, D3D12_
             vk->vkCmdCopyMemoryToAccelerationStructureKHR(cmd, &info);
         break;
     }
-    default:
-        D12Log("d3d12: acceleration structure copy mode %u not supported", mode);
-        break;
+    default: break;
     }
 }
 

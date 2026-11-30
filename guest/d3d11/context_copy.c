@@ -893,8 +893,6 @@ void D3dCtxBlit(D3dContext *c, ID3D11Resource *dst, UINT dst_sub, const RECT *ds
                             {{dr.left, dr.top, 0}, {dr.right, dr.bottom, 1}}};
         vk->vkCmdBlitImage(cmd, s->tex.image, VK_IMAGE_LAYOUT_GENERAL, d->tex.image, VK_IMAGE_LAYOUT_GENERAL, 1, &blit,
                            linear && aspect == VK_IMAGE_ASPECT_COLOR_BIT ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
-    } else {
-        D3dLog("d3d11: no blit between multisampled images of other sizes");
     }
     c->pending_barrier = TRUE;
     D3dContextUse(c, s);

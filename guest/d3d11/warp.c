@@ -241,11 +241,8 @@ static HRESULT create_texture(WarpDevice *device, const D3D11_TEXTURE2D_DESC *de
     if (!desc->Width || !desc->Height || desc->Width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
         desc->Height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)
         return E_INVALIDARG;
-    if (desc->MipLevels > 1 || desc->ArraySize > 1 || desc->SampleDesc.Count > 1 || !supported_format(desc->Format)) {
-        D3dLog("d3d11: the software device has no %ux%u texture of format %u, %u levels, %u layers, %u samples",
-               desc->Width, desc->Height, desc->Format, desc->MipLevels, desc->ArraySize, desc->SampleDesc.Count);
+    if (desc->MipLevels > 1 || desc->ArraySize > 1 || desc->SampleDesc.Count > 1 || !supported_format(desc->Format))
         return E_NOTIMPL;
-    }
     WarpTexture *t = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*t));
     if (!t)
         return E_OUTOFMEMORY;
@@ -938,7 +935,6 @@ static HRESULT STDMETHODCALLTYPE presenter_create_swap_chain(IMimeDXGIPresenter 
                                                              const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen,
                                                              IDXGIOutput *restrict_to, IDXGISwapChain1 **swapchain)
 {
-    D3dLog("d3d11: the software device has no window swap chains");
     return DXGI_ERROR_UNSUPPORTED;
 }
 
@@ -949,10 +945,8 @@ static HRESULT STDMETHODCALLTYPE presenter_create_composition_swap_chain(IMimeDX
                                                                          IDXGISwapChain1 **swapchain)
 {
     WarpDevice *device = presenter_impl(iface);
-    if (surface) {
-        D3dLog("d3d11: the software device has no swap chains for composition surface handles");
+    if (surface)
         return DXGI_ERROR_UNSUPPORTED;
-    }
     if (!desc->Width || !desc->Height || !supported_format(desc->Format) || desc->SampleDesc.Count != 1 ||
         desc->BufferCount < 2 || desc->BufferCount > DXGI_MAX_SWAP_CHAIN_BUFFERS || desc->Stereo ||
         desc->AlphaMode == DXGI_ALPHA_MODE_STRAIGHT || desc->AlphaMode > DXGI_ALPHA_MODE_IGNORE ||
@@ -1016,9 +1010,6 @@ HRESULT D3dCreateSoftwareDevice(UINT flags, const D3D_FEATURE_LEVEL *levels, UIN
     d->flags = flags;
     d->level = chosen;
     InitializeCriticalSection(&d->lock);
-    static LONG logged;
-    if (!InterlockedExchange(&logged, 1))
-        D3dLog("d3d11: no gpu, warp is the software device");
     *out = &d->iface;
     if (level)
         *level = chosen;

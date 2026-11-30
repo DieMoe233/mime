@@ -487,10 +487,8 @@ static BOOL define(GlContext *ctx, GlTexture *t, GLint level, GLenum internal, G
         gl_error(ctx, gl_pixel_transfer_error(mtl, format, type));
         return FALSE;
     }
-    if (!mtl) {
-        gl_log("unsupported internal format %#x", internal);
+    if (!mtl)
         mtl = 70;
-    }
     uint32_t bw = level ? w << level : w, bh = level ? h << level : h, bd = level && t->target == GL_TEXTURE_3D ? d << level : d;
     if (t->target == GL_TEXTURE_1D)
         bh = 1;

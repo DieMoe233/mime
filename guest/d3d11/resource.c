@@ -540,7 +540,6 @@ static HRESULT STDMETHODCALLTYPE surface_unmap(IDXGISurface2 *iface)
 
 static HRESULT STDMETHODCALLTYPE surface_get_dc(IDXGISurface2 *iface, BOOL discard, HDC *dc)
 {
-    D3dLog("d3d11: GetDC on surfaces is not implemented");
     return DXGI_ERROR_INVALID_CALL;
 }
 

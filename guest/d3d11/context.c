@@ -2215,10 +2215,8 @@ static void STDMETHODCALLTYPE execute_command_list(ID3D11DeviceContext4 *iface, 
     if (!iface_list)
         return;
     D3dCommandList *list = list_impl(iface_list);
-    if (c->type != D3D11_DEVICE_CONTEXT_IMMEDIATE) {
-        D3dLog("d3d11: command lists executed by deferred contexts are not implemented");
+    if (c->type != D3D11_DEVICE_CONTEXT_IMMEDIATE)
         return;
-    }
     D3dContextFlush(c);
     UINT64 serial = D3dSubmit(c->child.device, list->cmd, nullptr, nullptr);
     list->last_serial = serial;
