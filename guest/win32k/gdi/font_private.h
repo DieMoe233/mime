@@ -92,12 +92,30 @@ typedef struct FONT_FACE {
 extern const MimeAllocator FontAllocator;
 
 /*
- * measured on windows 11: a simulated bold is a pixel thicker up to 100 pixels to the em and about a fiftieth of the
- * em above, while the advance is always one pixel more.
+ * fontdrvhost draws a simulated bold glyph a fiftieth smaller past 50 pixels, adjustTrans, then bSetXform and
+ * scl_InitializeScaling embolden it by (em * 20 - 10) / 1000 pixels up and one more across. gives the size drawn.
  */
-static inline float FontBoldPixels(LONG em_pixels)
+static inline LONG FontBoldSize(LONG em, int *bold_x, int *bold_y)
 {
-    return em_pixels <= 100 ? 1.0f : (float)(em_pixels / 50);
+    *bold_y = em > 0 ? (int)((em * 20 - 10) / 1000) : 0;
+    *bold_x = *bold_y + 1;
+    return em > 50 ? em - (LONG)((1310 * (int64_t)em) >> 16) : em;
+}
+
+/* the outline emboldening of a simulated bold, for parameters without a matrix. */
+static inline void FontBoldParams(const FONT_INSTANCE *fi, MimeTtfRenderParams *p)
+{
+    if (!fi->SimBold)
+        return;
+    p->bold_x = fi->BoldX;
+    p->bold_y = fi->BoldY;
+    p->bold_alloc = &FontAllocator;
+}
+
+/* how much smaller than the size the outlines are drawn. */
+static inline float FontGlyphShrink(const FONT_INSTANCE *fi)
+{
+    return fi->EmPixels > 0 ? (float)fi->GlyphPixels / (float)fi->EmPixels : 1.0f;
 }
 
 FONT_FACE *FontMatchFace(const LOGFONTW *lf);

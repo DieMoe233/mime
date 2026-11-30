@@ -1455,6 +1455,7 @@ static FONT_INSTANCE *realize_raster(FONT_FACE *face, const LOGFONTW *lf)
         return nullptr;
     fi->Face = face;
     fi->EmPixels = em;
+    fi->GlyphPixels = em;
     fi->Smooth = FONT_SMOOTH_ALIASED;
     fi->Width = lf->lfWidth;
     fi->Weight = weight;
@@ -1634,6 +1635,7 @@ static FONT_INSTANCE *realize_face(FONT_FACE *face, const LOGFONTW *lf, UINT dpi
     fi->SimBold = sim_bold;
     fi->SimItalic = sim_italic;
     fi->CharSet = charset;
+    fi->GlyphPixels = sim_bold ? FontBoldSize(em, &fi->BoldX, &fi->BoldY) : em;
     static ULONG next_id;
     fi->Id = ++next_id;
     fi->ScaleY = (float)em / (float)m->units_per_em;
@@ -1804,8 +1806,8 @@ MimeTtfHinter *FontHinter(FONT_INSTANCE *fi)
         return nullptr;
     if (!fi->HinterTried) {
         fi->HinterTried = TRUE;
-        if (fi->ScaleX == fi->ScaleY && fi->EmPixels >= 1 && fi->EmPixels <= 1024 && mime_ttf_has_outlines(&fi->Face->Ttf))
-            fi->Hinter = mime_ttf_hinter_new(&fi->Face->Ttf, &FontAllocator, fi->EmPixels, fi->EmPixels,
+        if (fi->ScaleX == fi->ScaleY && fi->GlyphPixels >= 1 && fi->GlyphPixels <= 1024 && mime_ttf_has_outlines(&fi->Face->Ttf))
+            fi->Hinter = mime_ttf_hinter_new(&fi->Face->Ttf, &FontAllocator, fi->GlyphPixels, fi->GlyphPixels,
                                              MIME_TTF_HINT_GRAY | MIME_TTF_HINT_KEEP_CVT);
     }
     return fi->Hinter;
@@ -1818,7 +1820,7 @@ MimeTtfHinter *FontHinterAliased(FONT_INSTANCE *fi)
     if (!fi->HinterAliasedTried) {
         fi->HinterAliasedTried = TRUE;
         if (FontHinter(fi))
-            fi->HinterAliased = mime_ttf_hinter_new(&fi->Face->Ttf, &FontAllocator, fi->EmPixels, fi->EmPixels,
+            fi->HinterAliased = mime_ttf_hinter_new(&fi->Face->Ttf, &FontAllocator, fi->GlyphPixels, fi->GlyphPixels,
                                                     MIME_TTF_HINT_KEEP_CVT);
     }
     return fi->HinterAliased;
@@ -1845,11 +1847,11 @@ MimeTtfHinter *FontHinterClearType(FONT_INSTANCE *fi)
     if (!fi->HinterCtTried) {
         fi->HinterCtTried = TRUE;
         fi->CtVertical = smooths_down(fi);
-        if (fi->ScaleX == fi->ScaleY && fi->EmPixels >= 1 && fi->EmPixels <= 1024 && mime_ttf_has_outlines(&fi->Face->Ttf)) {
+        if (fi->ScaleX == fi->ScaleY && fi->GlyphPixels >= 1 && fi->GlyphPixels <= 1024 && mime_ttf_has_outlines(&fi->Face->Ttf)) {
             uint32_t flags = MIME_TTF_HINT_CLEARTYPE | MIME_TTF_HINT_KEEP_CVT;
             if (fi->Smooth != FONT_SMOOTH_NATURAL)
                 flags |= MIME_TTF_HINT_COMPAT_WIDTHS;
-            fi->HinterCt = mime_ttf_hinter_new(&fi->Face->Ttf, &FontAllocator, fi->EmPixels, fi->EmPixels, flags);
+            fi->HinterCt = mime_ttf_hinter_new(&fi->Face->Ttf, &FontAllocator, fi->GlyphPixels, fi->GlyphPixels, flags);
         }
     }
     return fi->HinterCt;
@@ -1925,7 +1927,7 @@ static void render_clear_type(FONT_INSTANCE *fi, USHORT index, GLYPH *g)
         params.scale_y = fi->ScaleY;
     }
     params.oblique = fi->SimItalic ? 0.2f : 0.0f;
-    MimeTtfScan scan = {0, 0, (int)fi->EmPixels, false, false};
+    MimeTtfScan scan = {0, 0, (int)fi->GlyphPixels, false, false};
     if (params.hinter)
         mime_ttf_hinter_scan(params.hinter, &scan.control, &scan.type);
     MimeTtfBitmap bm;
@@ -1953,17 +1955,21 @@ static BOOLEAN render_aliased(FONT_INSTANCE *fi, USHORT index, GLYPH *g)
     MimeTtfRenderParams params = {0};
     params.hinter = FontHinterAliased(fi);
     if (!params.hinter) {
-        params.scale_x = fi->ScaleX;
-        params.scale_y = fi->ScaleY;
+        params.scale_x = fi->ScaleX * FontGlyphShrink(fi);
+        params.scale_y = fi->ScaleY * FontGlyphShrink(fi);
     }
     params.oblique = fi->SimItalic ? 0.2f : 0.0f;
-    params.embolden = fi->SimBold ? FontBoldPixels(fi->EmPixels) : 0.0f;
-    MimeTtfScan scan = {0, 0, (int)fi->EmPixels, false, false};
+    MimeTtfScan scan = {0, 0, (int)fi->GlyphPixels, false, false};
     if (params.hinter)
         mime_ttf_hinter_scan(params.hinter, &scan.control, &scan.type);
     MimeTtfBitmap bm;
     if (!mime_ttf_scan_bitmap(&face->Ttf, &FontAllocator, index, &params, &scan, &bm))
         return FALSE;
+    /* a simulated bold bitmap is the plain one emboldened, not the emboldened outline scanned. */
+    if (fi->SimBold && !mime_ttf_bitmap_embolden(&FontAllocator, &bm, fi->BoldX, fi->BoldY)) {
+        mime_ttf_bitmap_free(&FontAllocator, &bm);
+        return FALSE;
+    }
     LONG w = bm.x1 - bm.x0, h = bm.y1 - bm.y0;
     if (!bm.data || w <= 0 || h <= 0 || w > 4096 || h > 4096) {
         mime_ttf_bitmap_free(&FontAllocator, &bm);
@@ -2037,8 +2043,9 @@ static BOOLEAN render_glyph(FONT_INSTANCE *fi, USHORT index, GLYPH *g)
     if (fi->Face->Raster)
         return render_raster(fi, index, g);
     FONT_FACE *face = fi->Face;
-    MimeTtfRenderParams params = {fi->ScaleX, fi->ScaleY, 0, 0, fi->SimItalic ? 0.2f : 0.0f,
-                                  fi->SimBold ? FontBoldPixels(fi->EmPixels) : 0.0f};
+    MimeTtfRenderParams params = {fi->ScaleX * FontGlyphShrink(fi), fi->ScaleY * FontGlyphShrink(fi), 0, 0,
+                                  fi->SimItalic ? 0.2f : 0.0f};
+    FontBoldParams(fi, &params);
     params.hinter = FontHinter(fi);
     g->Index = index;
     g->Advance = (SHORT)(FontGlyphAdvance(fi, index) + (fi->SimBold ? 1 : 0));

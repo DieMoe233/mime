@@ -97,6 +97,12 @@ typedef struct MimeTtfRenderParams {
     const struct MimeTtfHinter *hinter;
     /* samples per pixel across and down for the scan converter, below 2 means one. shifts are in samples. */
     int over_x, over_y;
+    /*
+     * the simulated bold of windows, strengths in pixels across and up, done on the outline after hinting. without a
+     * hinter the outline goes through the allocator, and the matrix is not emboldened.
+     */
+    int bold_x, bold_y;
+    const MimeAllocator *bold_alloc;
 } MimeTtfRenderParams;
 
 /* number of faces in a font file, 1 for a plain ttf, 0 if unrecognized. */
@@ -218,6 +224,12 @@ typedef struct MimeTtfBitmap {
 } MimeTtfBitmap;
 
 void mime_ttf_bitmap_free(const MimeAllocator *alloc, MimeTtfBitmap *bitmap);
+
+/*
+ * the simulated bold windows gives the bitmaps it scans, sbit_Embolden: each sample also turns on the dx to its right
+ * and the dy above it, and the box grows by as much.
+ */
+bool mime_ttf_bitmap_embolden(const MimeAllocator *alloc, MimeTtfBitmap *bitmap, int dx, int dy);
 
 /* the scan converted samples, 1 for on, in the tight box of the samples that are on. an empty glyph has an empty box. */
 bool mime_ttf_scan_bitmap(const MimeTtfFont *font, const MimeAllocator *alloc, uint16_t glyph,

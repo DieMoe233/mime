@@ -3029,11 +3029,20 @@ bool mime_ttf_hint_advance(const MimeTtfHinter *h, uint16_t glyph, int32_t *adva
     return true;
 }
 
-bool mime_ttf_hint_walk(const MimeTtfHinter *h, uint16_t glyph, const MimeTtfSink *sink)
+bool mime_ttf_hint_walk(const MimeTtfHinter *h, uint16_t glyph, int bold_x, int bold_y, const MimeTtfSink *sink)
 {
     HGlyph g;
     if (!h || !sink || !load_hglyph(h, glyph, 0, phase_ratio(h, glyph), true, &g))
         return false;
+    if ((bold_x > 0 || bold_y > 0) && g.contours) {
+        uint8_t *flags = mime_alloc(&h->alloc, g.contours);
+        if (!flags) {
+            hglyph_free(h, &g);
+            return false;
+        }
+        mime_ttf_embolden(&g.pts[0].x, g.ends, g.contours, bold_x, bold_y, true, flags);
+        mime_free(&h->alloc, flags);
+    }
     int32_t shift = g.pts[g.n].x;
     uint32_t first = 0;
     for (uint32_t c = 0; c < g.contours; c++) {

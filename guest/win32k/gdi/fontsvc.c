@@ -554,15 +554,20 @@ static BOOLEAN outline_load_ex(FONT_INSTANCE *fi, USHORT glyph, BOOLEAN hinted, 
         return FALSE;
     MimeTtfSink sink = {outline_point, outline_end, o};
     MimeTtfHinter *h = hinted ? FontHinter(fi) : nullptr;
+    int bx = fi->SimBold ? fi->BoldX : 0, by = fi->SimBold ? fi->BoldY : 0;
     if (h) {
-        if (mime_ttf_hint_walk(h, glyph, &sink) && !o->Failed) {
+        if (mime_ttf_hint_walk(h, glyph, bx, by, &sink) && !o->Failed) {
             o->Pixels = TRUE;
             return TRUE;
         }
         outline_free(o);
         memset(o, 0, sizeof(*o));
     }
-    if (!mime_ttf_walk_outline(&fi->Face->Ttf, glyph, &sink) || o->Failed) {
+    float shrink = FontGlyphShrink(fi);
+    BOOLEAN walked = fi->SimBold ? mime_ttf_walk_bold(&fi->Face->Ttf, &FontAllocator, glyph, fi->ScaleX * shrink,
+                                                      fi->ScaleY * shrink, fi->ScaleX, fi->ScaleY, bx, by, &sink)
+                                 : mime_ttf_walk_outline(&fi->Face->Ttf, glyph, &sink);
+    if (!walked || o->Failed) {
         outline_free(o);
         return FALSE;
     }
@@ -854,6 +859,18 @@ static void rasterize_outline(const OUTLINE *o, const GLYPH_XFORM *t, LONG left,
     W32Free(row);
 }
 
+/* a simulated bold drawn through a vertical scale, emboldened for the size it becomes. */
+static void bold_scaled(const FONT_INSTANCE *fi, float scale, MimeTtfRenderParams *p)
+{
+    LONG em = (LONG)((float)fi->EmPixels * scale + 0.5f);
+    if (!fi->SimBold || em <= 0)
+        return;
+    float shrink = (float)FontBoldSize(em, &p->bold_x, &p->bold_y) / (float)em;
+    p->scale_x *= shrink;
+    p->scale_y *= shrink;
+    p->bold_alloc = &FontAllocator;
+}
+
 /*
  * renders a glyph through the 2x2 part of a world transform, which maps y down logical pixels to y down device
  * pixels. returns pool coverage and its offset from the glyph origin, or NULL for an empty glyph.
@@ -868,8 +885,8 @@ UCHAR *FontRenderTransformed(FONT_INSTANCE *fi, USHORT index, const XFORM *m, LO
     if (fi->Face->Raster)
         return nullptr;
     if (a12 == 0 && a11 > 0 && a22 > 0) {
-        MimeTtfRenderParams params = {sx * a11, sy * a22, 0, 0, (shear * a11 + a21) / a22,
-                                      fi->SimBold ? FontBoldPixels(fi->EmPixels) : 0.0f};
+        MimeTtfRenderParams params = {sx * a11, sy * a22, 0, 0, (shear * a11 + a21) / a22};
+        bold_scaled(fi, a22, &params);
         int x0, y0, x1, y1;
         if (!mime_ttf_glyph_box_ex(&fi->Face->Ttf, index, &params, &x0, &y0, &x1, &y1) || x1 <= x0 || y1 <= y0)
             return nullptr;
@@ -970,8 +987,8 @@ ULONG NTAPI NtGdiGetGlyphOutline(HDC hdc, WCHAR ch, UINT format, LPGLYPHMETRICS 
     gm.gmCellIncY = (short)round_f(advance * m12);
     LONG bx0 = 0, by0 = 0, bx1 = 0, by1 = 0; /* bitmap box, y down. */
     /* without rotation the rasterizer takes the matrix as scales and a shear: oblique = (shear m11 + m21) / m22. */
-    MimeTtfRenderParams params = {sx * m11, sy * m22, 0, 0, m22 ? (shear * m11 + m21) / m22 : 0,
-                                  fi->SimBold ? FontBoldPixels(fi->EmPixels) : 0.0f};
+    MimeTtfRenderParams params = {sx * m11, sy * m22, 0, 0, m22 ? (shear * m11 + m21) / m22 : 0};
+    bold_scaled(fi, m22 < 0 ? -m22 : m22, &params);
     OUTLINE o;
     BOOLEAN have_outline = outline_load_ex(fi, index, identity && !rotated && !(format & GGO_UNHINTED), &o);
     if (have_outline && o.Pixels) {
@@ -1012,13 +1029,14 @@ ULONG NTAPI NtGdiGetGlyphOutline(HDC hdc, WCHAR ch, UINT format, LPGLYPHMETRICS 
     }
     /* a bilevel bitmap is scan converted from the outline hinted for it, with the dropout control of the font. */
     UCHAR *bilevel = nullptr;
-    if (kind == GGO_BITMAP && !rotated && identity && !(format & GGO_UNHINTED) && FontHinterAliased(fi) && !fi->SimBold) {
+    if (kind == GGO_BITMAP && !rotated && identity && !(format & GGO_UNHINTED) && FontHinterAliased(fi)) {
         MimeTtfRenderParams ap = {sx, sy, 0, 0, shear, 0};
         ap.hinter = FontHinterAliased(fi);
-        MimeTtfScan scan = {0, 0, (int)fi->EmPixels, false, false};
+        MimeTtfScan scan = {0, 0, (int)fi->GlyphPixels, false, false};
         mime_ttf_hinter_scan(ap.hinter, &scan.control, &scan.type);
         MimeTtfBitmap bm;
-        if (mime_ttf_scan_bitmap(&fi->Face->Ttf, &FontAllocator, index, &ap, &scan, &bm) && bm.data) {
+        if (mime_ttf_scan_bitmap(&fi->Face->Ttf, &FontAllocator, index, &ap, &scan, &bm) && bm.data &&
+            (!fi->SimBold || mime_ttf_bitmap_embolden(&FontAllocator, &bm, fi->BoldX, fi->BoldY))) {
             /* the black box is the ink, runs too short for a sample do not count. */
             LONG gw = bm.x1 - bm.x0, gh = bm.y1 - bm.y0;
             LONG tx0 = gw, ty0 = gh, tx1 = 0, ty1 = 0;

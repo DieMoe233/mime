@@ -43,7 +43,22 @@ int mime_ttf_var_advance(const MimeTtfFont *font, uint16_t glyph);
  */
 int32_t *mime_ttf_var_composite(const MimeTtfFont *font, uint16_t glyph, MimeTtfTable g, uint32_t *count);
 
-/* walks the hinted outline: points in pixels, y up, relative to the glyph origin. false when hinting failed. */
-bool mime_ttf_hint_walk(const MimeTtfHinter *hinter, uint16_t glyph, const MimeTtfSink *sink);
+/*
+ * walks the hinted outline: points in pixels, y up, relative to the glyph origin. false when hinting failed. bold_x and
+ * bold_y embolden it as mime_ttf_embolden does, 0 for neither.
+ */
+bool mime_ttf_hint_walk(const MimeTtfHinter *hinter, uint16_t glyph, int bold_x, int bold_y, const MimeTtfSink *sink);
+
+/*
+ * the simulated bold of windows on an outline in 26.6 pixels, y up: xy holds x then y of each point, ends the last
+ * point of each contour. the strengths are in pixels across and up, an unhinted outline grows half of them each way
+ * and a hinted one keeps its left and bottom edges. flags has a byte for each contour.
+ */
+void mime_ttf_embolden(int32_t *xy, const uint16_t *ends, uint32_t contours, int bold_x, int bold_y, bool hinted,
+                       uint8_t *flags);
+
+/* walks the outline scaled to 26.6 pixels and emboldened unhinted, giving the points back divided by the units. */
+bool mime_ttf_walk_bold(const MimeTtfFont *font, const MimeAllocator *alloc, uint16_t glyph, float scale_x,
+                        float scale_y, float unit_x, float unit_y, int bold_x, int bold_y, const MimeTtfSink *sink);
 
 #endif

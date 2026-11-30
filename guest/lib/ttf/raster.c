@@ -291,8 +291,12 @@ static bool params_ok(const MimeTtfRenderParams *r)
 
 static bool walk(const MimeTtfFont *font, const MimeTtfRenderParams *r, uint16_t glyph, const MimeTtfSink *sink)
 {
+    int bx = r->bold_x > 0 ? r->bold_x : 0, by = r->bold_y > 0 ? r->bold_y : 0;
     if (r->hinter)
-        return mime_ttf_hint_walk(r->hinter, glyph, sink);
+        return mime_ttf_hint_walk(r->hinter, glyph, bx, by, sink);
+    if ((bx || by) && !r->use_matrix && r->bold_alloc)
+        return mime_ttf_walk_bold(font, r->bold_alloc, glyph, r->scale_x, r->scale_y, r->scale_x, r->scale_y, bx, by,
+                                  sink);
     return mime_ttf_walk_outline(font, glyph, sink);
 }
 

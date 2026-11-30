@@ -511,6 +511,8 @@ typedef struct FONT_INSTANCE {
     LIST_ENTRY Links;
     struct FONT_FACE *Face;
     LONG EmPixels;   /* requested character height. */
+    LONG GlyphPixels; /* the size the outlines are drawn at, smaller for a simulated bold. */
+    int BoldX, BoldY; /* the strengths of a simulated bold in pixels, across and up. */
     LONG Width;      /* lfWidth, 0 for the natural width. */
     LONG Weight;
     BOOLEAN Italic;
