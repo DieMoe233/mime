@@ -72,6 +72,11 @@ uint64_t mime_memory_room(void)
     return UINT64_MAX >> 1;
 }
 
+uint64_t mime_memory_pageable_room(void)
+{
+    return UINT64_MAX >> 1;
+}
+
 void mime_memory_publish(MimeVm *vm)
 {
     vm->shared->memory_grantable = UINT64_MAX >> 1;

@@ -223,6 +223,16 @@ uint64_t mime_memory_room(void)
     return avail;
 }
 
+uint64_t mime_memory_pageable_room(void)
+{
+    pthread_mutex_lock(&g_grant_lock);
+    uint64_t swap = 0, avail = available_bytes(&swap) + swap / 2;
+    avail = avail > g_floor ? avail - g_floor : 0;
+    avail = MIME_MIN(avail, cgroup_room());
+    pthread_mutex_unlock(&g_grant_lock);
+    return avail;
+}
+
 void mime_memory_publish(MimeVm *vm)
 {
     pthread_mutex_lock(&g_grant_lock);

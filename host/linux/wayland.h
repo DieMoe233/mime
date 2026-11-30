@@ -185,6 +185,12 @@ void mime_wl_window_content(MimeWlWindow *w, int width, int height);
 void mime_wl_window_get_told(const MimeWlWindow *w, int *width, int *height);
 bool mime_wl_window_frame(MimeWlWindow *w, const MimeRect *damage, MimeWlFrame *frame);
 void mime_wl_window_commit(MimeWlWindow *w, const MimeWlFrame *frame, const MimeRect *damage);
+/*
+ * what of the frame hides what is behind the window, in its pixels: inside less the cuts, nothing when inside is null.
+ * it lands with the next commit. a compositor draws nothing under it, and blurs nothing for it.
+ */
+void mime_wl_window_opaque(MimeWlWindow *w, const MimeWlFrame *frame, const MimeRect *inside, const MimeRect *cuts,
+                           int cut_count);
 /* whether the surface holds a buffer of the size the window has now. */
 bool mime_wl_window_attached(const MimeWlWindow *w);
 /* nothing of the buffers holds the frame before: the next one is drawn whole. */

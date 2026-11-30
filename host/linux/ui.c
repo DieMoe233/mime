@@ -79,6 +79,8 @@ typedef struct UiWindow {
     bool used;
     MimeWlWindow *window;
     uint64_t draw_key; /* what the frame on screen was laid out by, see draw. */
+    uint64_t opaque_key; /* what the opaque region of the surface was made of, 0 with none. */
+    bool clear_drawn; /* a pixel drawn since the last whole frame shows what is behind the window. */
     MimeWinConfig config;
     bool configured;
     bool shown;
@@ -1361,6 +1363,21 @@ static int disk_cover(int x, int y, double cx, double cy, double r)
     return n;
 }
 
+/* whether every pixel of part inside r hides what is behind it. */
+static bool solid(const MimeWlFrame *f, MimeRect r, MimeRect part)
+{
+    r = rect_and(r, part);
+    for (int y = r.top; y < r.bottom; y++) {
+        const uint32_t *row = (const uint32_t *)(const void *)(f->pixels + (size_t)y * f->stride);
+        uint32_t all = 0xFF000000;
+        for (int x = r.left; x < r.right; x++)
+            all &= row[x];
+        if (all != 0xFF000000)
+            return false;
+    }
+    return true;
+}
+
 /*
  * the corners of r rounded by radius: what lies out of the round is clear, and the border, premultiplied, is the ring
  * of a pixel along it.
@@ -1479,6 +1496,9 @@ static void draw(UiWindow *w)
         /* a window the guest draws nothing in, such as a popup its GPU process fills, is clear, not black. */
         if (!mime_wl_window_attached(w->window) && mime_wl_window_frame(w->window, nullptr, &frame)) {
             memset(frame.pixels, 0, (size_t)frame.stride * (size_t)frame.height);
+            if (w->opaque_key)
+                mime_wl_window_opaque(w->window, &frame, nullptr, nullptr, 0);
+            w->opaque_key = 0;
             mime_wl_window_commit(w->window, &frame, nullptr);
         } else {
             mime_wl_window_commit_state(w->window);
@@ -1559,13 +1579,19 @@ static void draw(UiWindow *w)
     w->has_dirty = false;
     blit(&b, &frame, part);
     pthread_mutex_unlock(&w->lock);
+    /* the pixels of the guest may show what is behind them anywhere, a layered window's do. */
+    bool clear = !solid(&frame, b.dst, part);
+    w->clear_drawn = clear || (!all && w->clear_drawn);
     /* clear where a layer under the window shows. */
+    MimeRect cuts[MAX_HOLES + 4];
+    int cut_count = 0;
     for (int i = 0; i < hole_count; i++) {
         MimeRect hole = {(int32_t)round(fit.x + (holes[i].left - host.left) * fit.scale),
                          (int32_t)round(fit.y + (holes[i].top - host.top) * fit.scale),
                          (int32_t)round(fit.x + (holes[i].right - host.left) * fit.scale),
                          (int32_t)round(fit.y + (holes[i].bottom - host.top) * fit.scale)};
         fill(&frame, hole, part, 0);
+        cuts[cut_count++] = hole;
     }
     /* the corners of a window of windows 11 are round, its border follows them. */
     int radius = w->fullscreen ? 0 : (int)lround(w->config.corner_radius * fit.scale);
@@ -1580,6 +1606,20 @@ static void draw(UiWindow *w)
     }
     if (radius > 0)
         round_corners(&frame, r, part, radius, border);
+    for (int k = 0; radius > 0 && k < 4; k++)
+        cuts[cut_count++] = (MimeRect){k & 1 ? r.right - radius : r.left, k & 2 ? r.bottom - radius : r.top,
+                                       k & 1 ? r.right : r.left + radius, k & 2 ? r.bottom : r.top + radius};
+    /* a border that is not solid lets the edge show through. */
+    MimeRect inside = border && border >> 24 != 0xFF ? (MimeRect){r.left + 1, r.top + 1, r.right - 1, r.bottom - 1} : r;
+    uint64_t opaque_key = 0;
+    if (!w->clear_drawn) {
+        opaque_key = mix(1469598103934665603ull, &inside, sizeof(inside));
+        opaque_key = mix(opaque_key, cuts, (size_t)cut_count * sizeof(MimeRect));
+        opaque_key = mix(opaque_key, &whole, sizeof(whole)) | 1;
+    }
+    if (opaque_key != w->opaque_key)
+        mime_wl_window_opaque(w->window, &frame, opaque_key ? &inside : nullptr, cuts, cut_count);
+    w->opaque_key = opaque_key;
     mime_wl_window_commit(w->window, &frame, all ? nullptr : &damage);
     if (w->vk)
         layers_drawn(w);

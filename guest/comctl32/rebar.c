@@ -632,6 +632,10 @@ LRESULT CALLBACK RebarProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
         return 0;
     case WM_NOTIFYFORMAT:
         return CcNotifyFormat(&r->Notify, (HWND)wparam, lparam);
+    case WM_COMMAND:
+    case WM_NOTIFY:
+        /* what the windows of the bands tell their parent goes on to the bar's own. */
+        return r->Notify.Parent ? SendMessageW(r->Notify.Parent, msg, wparam, lparam) : 0;
     case WM_LBUTTONDBLCLK: {
         if (!(r->Style & RBS_DBLCLKTOGGLE))
             break;

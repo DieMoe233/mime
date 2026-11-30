@@ -348,7 +348,7 @@ static void keep_window(REGION *out, const WND *w)
  * only that out of the windows behind it and only that from the windows it holds. a transparent window, such as the
  * legacy window of a browser, hides nothing. the clip styles are for the drawing of the program and do not change that.
  */
-static void layer_area(const WND *top, const WND *window, BOOLEAN children, REGION *out)
+static void layer_area(const WND *top, const WND *window, REGION *out)
 {
     RgnInit(out);
     RgnSetRect(out, &window->ClientRect);
@@ -360,7 +360,7 @@ static void layer_area(const WND *top, const WND *window, BOOLEAN children, REGI
         RgnCombineRect(out, out, &n->Parent->ClientRect, RGN_AND);
         keep_window(out, n->Parent);
     }
-    for (const WND *c = children ? window->FirstChild : nullptr; c; c = c->Next)
+    for (const WND *c = window->FirstChild; c; c = c->Next)
         if ((c->Style & WS_VISIBLE) && !(c->ExStyle & WS_EX_TRANSPARENT))
             cut_window(out, c);
 }
@@ -464,7 +464,7 @@ static void compose_layer(const COMPOSE *cx, WND *window)
     if (c.right <= c.left || c.bottom <= c.top)
         return;
     REGION area, shown;
-    layer_area(top, window, TRUE, &area);
+    layer_area(top, window, &area);
     RgnInit(&shown);
     for (ULONG i = 0; i < area.Count; i++) {
         RECT r = area.Rects[i];
@@ -1462,7 +1462,7 @@ void ScreenLayer(WND *w, MIME_PRESENT_LAYER *out)
         HostConfigure(top, FALSE);
     }
     REGION area;
-    layer_area(top, w, FALSE, &area);
+    layer_area(top, w, &area);
     if (!RgnIsEmpty(&area)) {
         RECT bounds = area.Rects[0];
         for (ULONG i = 1; i < area.Count; i++) {
@@ -1488,7 +1488,7 @@ static ULONG layer_hidden(WND *w, MimeRect *out)
     if (!top || top == WndDesktop() || !WndIsVisible(w) || (top->Style & WS_MINIMIZE))
         return 0;
     REGION area, rest;
-    layer_area(top, w, FALSE, &area);
+    layer_area(top, w, &area);
     ULONG count = 0;
     if (area.Count > 1) {
         RgnInit(&rest);

@@ -247,6 +247,8 @@ uint64_t mime_memory_grant(MimeVm *vm, uint64_t want);
 void mime_memory_publish(MimeVm *vm);
 /* what the host process itself may still allocate before the desktop's floor or its cgroup's limit. */
 uint64_t mime_memory_room(void);
+/* the same for memory the kernel may swap out, which takes half of the free swap as guest RAM does. */
+uint64_t mime_memory_pageable_room(void);
 void mime_vm_queue_ctrl(MimeVm *vm, const void *msg, uint32_t size);
 void mime_vm_queue_input(MimeVm *vm, const MimeInputEvent *ev);
 

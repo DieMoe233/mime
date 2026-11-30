@@ -602,9 +602,9 @@ static void map_point(const OutlineState *s, float fx, float fy, D2D1_POINT_2F *
     out->y = s->yx * fx + s->yy * fy + s->ty;
 }
 
-static void outline_point(void *ctx, float x, float y, bool on)
+/* kinds of points: 0 the control of a quadratic curve, 1 a point on the outline, 2 one of the two controls of a cubic. */
+static void push_point(OutlineState *s, float x, float y, BOOL kind)
 {
-    OutlineState *s = ctx;
     Contour *c = &s->contour;
     if (c->failed)
         return;
@@ -630,8 +630,17 @@ static void outline_point(void *ctx, float x, float y, bool on)
     }
     c->points[c->count][0] = x;
     c->points[c->count][1] = y;
-    c->on[c->count] = on;
+    c->on[c->count] = kind;
     c->count++;
+}
+
+static void outline_point(void *ctx, float x, float y, bool on) { push_point(ctx, x, y, on); }
+
+static void outline_cubic(void *ctx, float x1, float y1, float x2, float y2, float x3, float y3)
+{
+    push_point(ctx, x1, y1, 2);
+    push_point(ctx, x2, y2, 2);
+    push_point(ctx, x3, y3, 1);
 }
 
 static D2D1_BEZIER_SEGMENT cubic_of(D2D1_POINT_2F p0, D2D1_POINT_2F c, D2D1_POINT_2F p1)
@@ -645,7 +654,7 @@ static D2D1_BEZIER_SEGMENT cubic_of(D2D1_POINT_2F p0, D2D1_POINT_2F c, D2D1_POIN
     return b;
 }
 
-/* on curve points are corners, off curve ones quadratic controls. */
+/* on curve points are corners, off curve ones quadratic controls, and a postscript outline brings its cubics whole. */
 static void outline_end(void *ctx)
 {
     OutlineState *s = ctx;
@@ -657,7 +666,7 @@ static void outline_end(void *ctx)
     IDWriteGeometrySink *sink = s->sink;
     /* the first on curve point starts the figure, or the middle of two off curve ones. */
     UINT32 first = 0;
-    while (first < n && !c->on[first])
+    while (first < n && c->on[first] != 1)
         first++;
     D2D1_POINT_2F start, current;
     UINT32 begin;
@@ -677,8 +686,10 @@ static void outline_end(void *ctx)
     sink->lpVtbl->BeginFigure(sink, start, D2D1_FIGURE_BEGIN_FILLED);
     BOOL pending = FALSE;
     D2D1_POINT_2F control = {};
+    D2D1_BEZIER_SEGMENT whole = {};
+    UINT32 whole_controls = 0;
     /* walk once around the contour, ending back on the start. */
-    UINT32 total = first < n && c->on[first] ? n : n + 1;
+    UINT32 total = first < n && c->on[first] == 1 ? n : n + 1;
     for (UINT32 k = 0; k < total; k++) {
         UINT32 i = (begin + k) % n;
         BOOL last = k + 1 == total;
@@ -691,14 +702,27 @@ static void outline_end(void *ctx)
             map_point(s, c->points[i][0], c->points[i][1], &p);
             on = c->on[i];
         }
+        if (on == 2) {
+            if (whole_controls == 0)
+                whole.point1 = p;
+            else
+                whole.point2 = p;
+            whole_controls++;
+            continue;
+        }
         if (on) {
-            if (pending) {
+            if (whole_controls == 2) {
+                whole.point3 = p;
+                sink->lpVtbl->AddBeziers(sink, &whole, 1);
+            } else if (pending) {
                 D2D1_BEZIER_SEGMENT b = cubic_of(current, control, p);
                 sink->lpVtbl->AddBeziers(sink, &b, 1);
                 pending = FALSE;
-            } else {
+            } else if (!last || p.x != current.x || p.y != current.y) {
+                /* a postscript contour may end where it began, and then nothing closes it. */
                 sink->lpVtbl->AddLines(sink, &p, 1);
             }
+            whole_controls = 0;
             current = p;
         } else {
             if (pending) {
@@ -728,7 +752,7 @@ HRESULT DwGlyphRunOutline(DwFace *face, FLOAT em_size, const UINT16 *glyphs, con
     if (face->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE)
         state.xy = scale * OBLIQUE_SHEAR;
     sink->lpVtbl->SetFillMode(sink, D2D1_FILL_MODE_WINDING);
-    MimeTtfSink walker = {outline_point, outline_end, &state};
+    MimeTtfSink walker = {outline_point, outline_end, &state, outline_cubic};
     float pen = 0;
     HRESULT hr = S_OK;
     for (UINT32 i = 0; i < count; i++) {

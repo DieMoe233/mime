@@ -20,6 +20,7 @@
 #include <xkbcommon/xkbcommon.h>
 
 #include "cursor-shape-v1.h"
+#include "ext-background-effect-v1.h"
 #include "fractional-scale-v1.h"
 #include "pointer-constraints-unstable-v1.h"
 #include "relative-pointer-unstable-v1.h"
@@ -71,6 +72,7 @@ struct MimeWlWindow {
     struct xdg_popup *popup;
     struct wp_viewport *viewport;
     struct wp_fractional_scale_v1 *fractional;
+    struct ext_background_effect_surface_v1 *effect;
     MimeWlWindow *parent;
     int x, y;
     int width, height;         /* in surface coordinates. */
@@ -142,6 +144,7 @@ static struct {
     struct xdg_wm_base *base;
     struct wp_viewporter *viewporter;
     struct wp_fractional_scale_manager_v1 *fractional;
+    struct ext_background_effect_manager_v1 *effects;
     struct zwp_text_input_manager_v3 *text_manager;
     struct zwp_pointer_constraints_v1 *constraints;
     struct zwp_relative_pointer_manager_v1 *relative_manager;
@@ -716,6 +719,28 @@ void mime_wl_window_commit(MimeWlWindow *w, const MimeWlFrame *frame, const Mime
     wl_display_flush(g.display);
 }
 
+void mime_wl_window_opaque(MimeWlWindow *w, const MimeWlFrame *frame, const MimeRect *inside, const MimeRect *cuts,
+                           int cut_count)
+{
+    struct wl_region *region = wl_compositor_create_region(g.compositor);
+    /* the region is in surface coordinates: a pixel the surface shows a part of is taken whole by a cut, not by inside. */
+    double scale = drawn_w(w) > 0 ? (double)frame->width / drawn_w(w) : 1.0;
+    if (inside) {
+        int left = (int)ceil(inside->left / scale), top = (int)ceil(inside->top / scale);
+        int right = (int)floor(inside->right / scale), bottom = (int)floor(inside->bottom / scale);
+        if (right > left && bottom > top)
+            wl_region_add(region, left, top, right - left, bottom - top);
+        for (int i = 0; i < cut_count; i++) {
+            left = (int)floor(cuts[i].left / scale), top = (int)floor(cuts[i].top / scale);
+            right = (int)ceil(cuts[i].right / scale), bottom = (int)ceil(cuts[i].bottom / scale);
+            if (right > left && bottom > top)
+                wl_region_subtract(region, left, top, right - left, bottom - top);
+        }
+    }
+    wl_surface_set_opaque_region(w->surface, region);
+    wl_region_destroy(region);
+}
+
 bool mime_wl_window_attached(const MimeWlWindow *w)
 {
     int width, height;
@@ -874,6 +899,13 @@ MimeWlWindow *mime_wl_window_create(MimeWlKind kind, MimeWlWindow *parent, int x
     wl_surface_add_listener(w->surface, &surface_listener, w);
     if (g.viewporter)
         w->viewport = wp_viewporter_get_viewport(g.viewporter, w->surface);
+    /*
+     * what shows through a window of windows is what lies behind it, as it is: blur behind is something a program asks
+     * the desktop window manager for. an effect with no region says so to a compositor that blurs behind every window
+     * with clear pixels, which every window with round corners is, and that blur is a third of an integrated gpu.
+     */
+    if (g.effects)
+        w->effect = ext_background_effect_manager_v1_get_background_effect(g.effects, w->surface);
     if (g.fractional && w->viewport) {
         w->fractional = wp_fractional_scale_manager_v1_get_fractional_scale(g.fractional, w->surface);
         wp_fractional_scale_v1_add_listener(w->fractional, &fractional_listener, w);
@@ -1239,6 +1271,8 @@ void mime_wl_window_destroy(MimeWlWindow *w)
     free(w->icon_pixels);
     if (w->fractional)
         wp_fractional_scale_v1_destroy(w->fractional);
+    if (w->effect)
+        ext_background_effect_surface_v1_destroy(w->effect);
     if (w->viewport)
         wp_viewport_destroy(w->viewport);
     wl_surface_destroy(w->surface);
@@ -2196,6 +2230,8 @@ static void registry_global(void *data, struct wl_registry *registry, uint32_t n
         g.viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
     } else if (!strcmp(interface, wp_fractional_scale_manager_v1_interface.name)) {
         g.fractional = wl_registry_bind(registry, name, &wp_fractional_scale_manager_v1_interface, 1);
+    } else if (!strcmp(interface, ext_background_effect_manager_v1_interface.name)) {
+        g.effects = wl_registry_bind(registry, name, &ext_background_effect_manager_v1_interface, 1);
     } else if (!strcmp(interface, zwp_text_input_manager_v3_interface.name)) {
         g.text_manager = wl_registry_bind(registry, name, &zwp_text_input_manager_v3_interface, 1);
     } else if (!strcmp(interface, zwp_pointer_constraints_v1_interface.name)) {

@@ -1104,6 +1104,18 @@ static VkBlendFactor blend_factor(D3D11_BLEND b, BOOL alpha)
     }
 }
 
+static BOOL second_source(D3D11_BLEND b) { return b >= D3D11_BLEND_SRC1_COLOR && b <= D3D11_BLEND_INV_SRC1_ALPHA; }
+
+/* the first target blends with the pixel shader's second output, which vulkan takes at location 0 and index 1. */
+static BOOL dual_source(const D3dContext *c)
+{
+    if (!c->blend)
+        return FALSE;
+    const D3D11_RENDER_TARGET_BLEND_DESC1 *b = &c->blend->desc.RenderTarget[0];
+    return b->BlendEnable && (second_source(b->SrcBlend) || second_source(b->DestBlend) ||
+                              second_source(b->SrcBlendAlpha) || second_source(b->DestBlendAlpha));
+}
+
 static VkStencilOp stencil_op(D3D11_STENCIL_OP op)
 {
     static const VkStencilOp OPS[] = {VK_STENCIL_OP_KEEP,
@@ -1438,6 +1450,9 @@ static UINT table_value(D3dContext *c, D3dStage stage, UINT entry, D3dResource *
         *resource = v->resource;
         /* a view of the wrong kind for the shader's declaration reads as null. */
         UINT kind = info->srv_kind[i] == DXBC_SLOT_BUFFER ? D3D_HEAP_UNIFORM_TEXEL : D3D_HEAP_SAMPLED_IMAGE;
+        /* a texture that got no image reads as none. */
+        if (kind == D3D_HEAP_SAMPLED_IMAGE && !v->image_view)
+            return 0;
         return v->heap_kind == kind ? v->heap_index : 0;
     }
     D3dView *const *uavs = stage == D3D_CS ? s->uav : c->om_uav;
@@ -1738,7 +1753,9 @@ static BOOL prepare_draw(D3dContext *c)
         return FALSE;
     D3dShader *gs = c->stages[D3D_GS].shader;
     VkShaderEXT gs_shader = gs ? D3dShaderVariant(gs, input_primitive(c)) : VK_NULL_HANDLE;
-    if (gs_shader != c->bound_gs)
+    D3dShader *ps = c->stages[D3D_PS].shader;
+    VkShaderEXT ps_shader = !ps ? VK_NULL_HANDLE : dual_source(c) ? D3dShaderDual(ps) : ps->shader;
+    if (gs_shader != c->bound_gs || ps_shader != c->bound_ps)
         c->shaders_dirty = TRUE;
     if (c->shaders_dirty || c->compute_bound) {
         VkShaderStageFlagBits stages[7] = {VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT,
@@ -1746,7 +1763,7 @@ static BOOL prepare_draw(D3dContext *c)
                                            VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, VK_SHADER_STAGE_TASK_BIT_EXT,
                                            VK_SHADER_STAGE_MESH_BIT_EXT};
         VkShaderEXT shaders[7] = {c->stages[D3D_VS].shader->shader,
-                                  c->stages[D3D_PS].shader ? c->stages[D3D_PS].shader->shader : VK_NULL_HANDLE,
+                                  ps_shader,
                                   gs_shader,
                                   c->stages[D3D_HS].shader ? c->stages[D3D_HS].shader->shader : VK_NULL_HANDLE,
                                   c->stages[D3D_DS].shader ? c->stages[D3D_DS].shader->shader : VK_NULL_HANDLE};
@@ -1767,6 +1784,7 @@ static BOOL prepare_draw(D3dContext *c)
         }
         vk->vkCmdBindShadersEXT(cmd, count, stages, shaders);
         c->bound_gs = gs_shader;
+        c->bound_ps = ps_shader;
         c->shaders_dirty = FALSE;
         c->compute_bound = FALSE;
     }

@@ -1768,12 +1768,14 @@ int WSAAPI WSAIoctl(SOCKET s, DWORD code, LPVOID in, DWORD in_size, LPVOID out, 
         size = sizeof(u_long);
         break;
     case SIO_UDP_CONNRESET:
-        if (!in || in_size < sizeof(BOOL))
+    case SIO_UDP_NETRESET:
+        /* read from WSPIoctl of mswsock 26300: one byte of input is enough, and only the first is read. */
+        if (!in || !in_size)
             error = WSAEFAULT;
         else if (sock->type != SOCK_DGRAM)
             error = WSAEINVAL;
-        else
-            sock->connreset = *(BOOL *)in != 0;
+        else if (code == SIO_UDP_CONNRESET)
+            sock->connreset = *(const BYTE *)in != 0;
         break;
     case SIO_KEEPALIVE_VALS: {
         if (!in || in_size < sizeof(struct tcp_keepalive)) {
@@ -1788,7 +1790,6 @@ int WSAAPI WSAIoctl(SOCKET s, DWORD code, LPVOID in, DWORD in_size, LPVOID out, 
         }
         break;
     }
-    case SIO_UDP_NETRESET:
     case SIO_LOOPBACK_FAST_PATH:
         if (!in || in_size < sizeof(BOOL))
             error = WSAEFAULT;
