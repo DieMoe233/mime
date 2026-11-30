@@ -127,9 +127,13 @@ static BYTE *lcs_profile(LOGCOLORSPACEW *lcs, DWORD *size)
  * from the logical color space to the destination, through the target as a proof when there is one: the target is
  * left with absolute colorimetric, or relative when asked.
  */
+#define LCS_SIGNATURE 0x50534F43
+
 HANDLE WINAPI CreateColorTransformW(LOGCOLORSPACEW *lcs, HANDLE dest, HANDLE target, DWORD flags)
 {
-    if (!lcs || (dest && !ProfileOf(dest)) || (target && !ProfileOf(target))) {
+    /* measured on windows 11: a transform needs a destination, and a color space signed PSOC that is not calibrated. */
+    if (!lcs || !dest || !ProfileOf(dest) || (target && !ProfileOf(target)) || lcs->lcsSignature != LCS_SIGNATURE ||
+        !lcs->lcsCSType) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return nullptr;
     }
