@@ -82,6 +82,7 @@ enum {
     CMD_NEW_FOLDER,
     CMD_ASCENDING,
     CMD_DESCENDING,
+    CMD_HIDDEN_ITEMS,
     CMD_VIEW = 100,
     CMD_SORT = 200,
 };
@@ -846,6 +847,25 @@ static UINT add_entry(FILEDLG *dialog, UINT *capacity, const FD_ENTRY *entry)
     return dialog->EntryCount++;
 }
 
+/* hidden items follow explorer's settings, protected system files need their own one too. */
+static BOOL item_shown(FILEDLG *dialog, DWORD attributes)
+{
+    if (!(attributes & FILE_ATTRIBUTE_HIDDEN) || (dialog->Options & FOS_FORCESHOWHIDDEN))
+        return TRUE;
+    SHELLSTATEW state = {0};
+    SHGetSetSettings(&state, SSF_SHOWALLOBJECTS | SSF_SHOWSUPERHIDDEN, FALSE);
+    if (attributes & FILE_ATTRIBUTE_SYSTEM)
+        return state.fShowAllObjects && state.fShowSuperHidden;
+    return state.fShowAllObjects;
+}
+
+static BOOL hidden_shown(void)
+{
+    SHELLSTATEW state = {0};
+    SHGetSetSettings(&state, SSF_SHOWALLOBJECTS, FALSE);
+    return state.fShowAllObjects;
+}
+
 /* the shell names a file without the extension of a known type. it is asked once for each extension. */
 static BOOL extension_hidden(FILEDLG *dialog, LPCWSTR name)
 {
@@ -911,12 +931,11 @@ static void read_entries(FILEDLG *dialog)
                                      FIND_FIRST_EX_LARGE_FETCH);
     if (handle == INVALID_HANDLE_VALUE)
         return;
-    BOOL hidden_too = (dialog->Options & FOS_FORCESHOWHIDDEN) != 0;
     BOOL folders_only = (dialog->Options & FOS_PICKFOLDERS) != 0;
     do {
         if (!wcscmp(find.cFileName, L".") || !wcscmp(find.cFileName, L".."))
             continue;
-        if (!hidden_too && (find.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))
+        if (!item_shown(dialog, find.dwFileAttributes))
             continue;
         BOOL folder = (find.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         if (!folder && (folders_only || !name_wanted(dialog, find.cFileName)))
@@ -1218,6 +1237,10 @@ static void list_fill(FILEDLG *dialog)
         item.pszText = (LPWSTR)shown;
         item.iImage = large ? large_icon(dialog, entry) : entry->Icon;
         item.lParam = (LPARAM)index[i];
+        if (entry->Attributes & FILE_ATTRIBUTE_HIDDEN) {
+            item.mask |= LVIF_STATE;
+            item.stateMask = item.state = LVIS_CUT;
+        }
         SendMessageW(dialog->List, LVM_INSERTITEMW, 0, (LPARAM)&item);
         item.mask = LVIF_TEXT;
         item.iItem = row++;
@@ -1750,12 +1773,11 @@ static BOOL names_subfolders(FILEDLG *dialog, LPCWSTR path, NAMES *names)
                                      FIND_FIRST_EX_LARGE_FETCH);
     if (handle == INVALID_HANDLE_VALUE)
         return FALSE;
-    BOOL hidden_too = (dialog->Options & FOS_FORCESHOWHIDDEN) != 0;
     do {
         if (!(find.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !wcscmp(find.cFileName, L".") ||
             !wcscmp(find.cFileName, L".."))
             continue;
-        if (!hidden_too && (find.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)))
+        if (!item_shown(dialog, find.dwFileAttributes))
             continue;
         if (names->Count == names->Capacity) {
             UINT grown = names->Capacity ? names->Capacity * 2 : 32;
@@ -3714,6 +3736,14 @@ static void run_command(FILEDLG *dialog, int command)
     case CMD_SELECT_ALL:
         select_all(dialog);
         break;
+    case CMD_HIDDEN_ITEMS: {
+        SHELLSTATEW state = {0};
+        state.fShowAllObjects = !hidden_shown();
+        SHGetSetSettings(&state, SSF_SHOWALLOBJECTS, TRUE);
+        forget_tree_children(dialog);
+        refresh(dialog);
+        break;
+    }
     case CMD_TREE_PANE:
         dialog->TreeHidden = !dialog->TreeHidden;
         layout(dialog);
@@ -3762,8 +3792,11 @@ static HMENU view_items(FILEDLG *dialog)
     HMENU menu = CreatePopupMenu();
     for (UINT i = 0; menu && i < VIEW_COUNT; i++)
         AppendMenuW(menu, MF_STRING, CMD_VIEW + i, g_views[i].Name);
-    if (menu)
-        CheckMenuRadioItem(menu, CMD_VIEW, CMD_VIEW + VIEW_COUNT - 1, CMD_VIEW + dialog->View, MF_BYCOMMAND);
+    if (!menu)
+        return nullptr;
+    CheckMenuRadioItem(menu, CMD_VIEW, CMD_VIEW + VIEW_COUNT - 1, CMD_VIEW + dialog->View, MF_BYCOMMAND);
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (hidden_shown() ? MF_CHECKED : 0), CMD_HIDDEN_ITEMS, L"&Hidden items");
     return menu;
 }
 
