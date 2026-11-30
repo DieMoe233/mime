@@ -1850,7 +1850,7 @@ MimeTtfHinter *FontHinterClearType(FONT_INSTANCE *fi)
         if (fi->ScaleX == fi->ScaleY && fi->GlyphPixels >= 1 && fi->GlyphPixels <= 1024 && mime_ttf_has_outlines(&fi->Face->Ttf)) {
             uint32_t flags = MIME_TTF_HINT_CLEARTYPE | MIME_TTF_HINT_KEEP_CVT;
             if (fi->Smooth != FONT_SMOOTH_NATURAL)
-                flags |= MIME_TTF_HINT_COMPAT_WIDTHS;
+                flags |= MIME_TTF_HINT_COMPAT_WIDTHS | (fi->SimBold ? MIME_TTF_HINT_BOLD : 0);
             fi->HinterCt = mime_ttf_hinter_new(&fi->Face->Ttf, &FontAllocator, fi->GlyphPixels, fi->GlyphPixels, flags);
         }
     }
@@ -1917,16 +1917,15 @@ LONG FontGlyphAdvance(FONT_INSTANCE *fi, USHORT index)
 /* the levels of a glyph for ClearType, fine to leave out. */
 static void render_clear_type(FONT_INSTANCE *fi, USHORT index, GLYPH *g)
 {
-    if (fi->SimBold)
-        return;
     FONT_FACE *face = fi->Face;
     MimeTtfRenderParams params = {0};
     params.hinter = FontHinterClearType(fi);
     if (!params.hinter) {
-        params.scale_x = fi->ScaleX;
-        params.scale_y = fi->ScaleY;
+        params.scale_x = fi->ScaleX * FontGlyphShrink(fi);
+        params.scale_y = fi->ScaleY * FontGlyphShrink(fi);
     }
     params.oblique = fi->SimItalic ? 0.2f : 0.0f;
+    FontBoldParams(fi, &params);
     MimeTtfScan scan = {0, 0, (int)fi->GlyphPixels, false, false};
     if (params.hinter)
         mime_ttf_hinter_scan(params.hinter, &scan.control, &scan.type);

@@ -3007,6 +3007,11 @@ static int32_t phase_ratio(const MimeTtfHinter *h, uint16_t glyph)
     int32_t fitted;
     if (adv_fu == 0 || !mime_ttf_hint_advance(h->plain, glyph, &fitted) || fitted == 0)
         return 0x10000;
+    /* fs__Contour: a simulated bold is fitted a pixel wider, against an advance a fiftieth of the em wider. */
+    if (h->flags & MIME_TTF_HINT_BOLD) {
+        fitted += 64;
+        adv_fu += (2 * (int)h->font->units_per_em - 1) / 100;
+    }
     int32_t scaled = scale_apply(&h->sx, adv_fu);
     if (scaled == 0)
         return 0x10000;

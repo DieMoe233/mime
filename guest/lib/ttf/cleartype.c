@@ -28,11 +28,18 @@ bool mime_ttf_cleartype_bitmap(const MimeTtfFont *font, const MimeAllocator *all
     p.over_y = over_y;
     p.shift_x = params->shift_x * (float)OVER;
     p.shift_y = params->shift_y * (float)over_y;
+    p.bold_x = p.bold_y = 0;
+    /* measured: a simulated bold spreads its samples the strength across in pixels, and up in rows of samples. */
+    int bold_x = params->bold_x > 0 ? params->bold_x * OVER : 0, bold_y = params->bold_y > 0 ? params->bold_y : 0;
     MimeTtfBitmap s;
     if (!mime_ttf_scan_bitmap(font, alloc, glyph, &p, scan, &s))
         return false;
     if (!s.data)
         return true;
+    if (!mime_ttf_bitmap_embolden(alloc, &s, bold_x, bold_y)) {
+        mime_ttf_bitmap_free(alloc, &s);
+        return false;
+    }
     if (mime_ttf_thin(font)) {
         int nw = (s.x1 - s.x0) + 1;
         int oh = s.y1 - s.y0;
@@ -64,7 +71,7 @@ bool mime_ttf_cleartype_bitmap(const MimeTtfFont *font, const MimeAllocator *all
     /* the pixels are those a quarter of a pixel around the points touch, the closed intervals. */
     float lo, hi;
     if (mime_ttf_glyph_control_extent(font, glyph, &p, &lo, &hi)) {
-        float m = (lo - 1.5f) / 6.0f, e = (hi + 1.5f) / 6.0f;
+        float m = (lo - 1.5f) / 6.0f, e = (hi + (float)bold_x + 1.5f) / 6.0f;
         int fm = (int)m;
         if ((float)fm > m)
             fm--;

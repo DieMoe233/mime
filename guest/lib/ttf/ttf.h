@@ -260,6 +260,7 @@ enum {
     MIME_TTF_HINT_SYMMETRIC = 16,
     MIME_TTF_HINT_GRAY_CLEARTYPE = 32,
     MIME_TTF_HINT_KEEP_CVT = 64, /* a control value a glyph program writes stays for the glyphs after it. */
+    MIME_TTF_HINT_BOLD = 128,    /* the compatible widths are those of a simulated bold. */
 };
 
 /* GETINFO version override in the upper bits of the flags, 0 for the default. */
