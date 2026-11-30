@@ -67,6 +67,7 @@
 #define WND_TEXT 0xc0
 #define WND_EXTRA_SIZE 0xc8
 #define WND_USER_DATA 0xd8
+#define WND_ACTCTX 0xe0 /* read from user32 of 26300: what DispatchMessage makes current around the procedure. */
 #define WND_CLASS_BLOCK 0x80
 #define WND_UPDATE 0x88
 #define WND_SCROLL 0x90
@@ -552,6 +553,7 @@ static void write_window(WND *w)
     *(PULONG64)(image + WND_TEXT) = text;
     *(PULONG64)(image + WND_EXTRA_SIZE) = w->ExtraSize;
     *(PULONG64)(image + WND_USER_DATA) = (ULONG64)w->UserData;
+    *(PULONG64)(image + WND_ACTCTX) = (ULONG64)(ULONG_PTR)w->ActCtx;
     /* GetDpiForWindow reads the dpi the program knows, the one it last heard of while its changes wait. */
     *(PULONG)(image + WND_DPI) = w->DeferredDpi ? w->DeferredDpi : w->Dpi ? w->Dpi : 96;
     *(PUSHORT)(image + WND_CONTROL_DPI) = w->ControlDpi;

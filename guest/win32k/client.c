@@ -194,6 +194,7 @@ static NTSTATUS call_client(WND *w, ULONG index, PVOID message, ULONG length, CA
     if (w) {
         now.Hwnd = (ULONG64)(ULONG_PTR)WndHandle(w);
         now.Pwnd = DeskUserWindow(w);
+        now.ActCtx = (ULONG64)(ULONG_PTR)w->ActCtx;
         UserReference(&w->Header);
     }
     if (t)

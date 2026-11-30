@@ -3076,7 +3076,7 @@ static BOOLEAN cbt_create(WND *w, LPVOID param, HWND parent, int placed[4], PCWS
 /* the strings are the kernel's. awareness is the one the window has whatever its thread, or -1 for the thread's. */
 static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR version_name, ATOM version_atom, PWSTR name,
                           SIZE_T name_chars, DWORD style, int x, int y, int cx, int cy, HWND parent_h, HMENU menu,
-                          HINSTANCE instance, LPVOID param, LONG awareness)
+                          HINSTANCE instance, LPVOID param, LONG awareness, PVOID actctx)
 {
     HWND result = nullptr;
     BOOLEAN ansi_creator = (ex_style & 0x80000000u) != 0;
@@ -3160,6 +3160,7 @@ static HWND create_window(DWORD ex_style, PWSTR class_name, ATOM atom, PWSTR ver
         }
     }
     *WndEdit(w, Instance) = instance;
+    *WndEdit(w, ActCtx) = actctx;
     *WndEdit(w, Owner) = owner;
     /*
      * a child works in the pixels of its parent, unless the parent was made by a thread that hosts windows of any
@@ -3380,7 +3381,7 @@ HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, const void *user_class, const vo
     PWSTR class_name = nullptr, version_name = nullptr, name = nullptr;
     ATOM atom, version_atom;
     SIZE_T name_chars = 0;
-    (void)band, (void)unknown, (void)actctx, (void)flags;
+    (void)band, (void)unknown, (void)flags;
     if (!NT_SUCCESS(capture_large_string(user_class, &class_name, nullptr, &atom)) ||
         !NT_SUCCESS(capture_large_string(user_version ? user_version : user_class, &version_name, nullptr,
                                          &version_atom))) {
@@ -3401,7 +3402,7 @@ HWND NTAPI NtUserCreateWindowEx(DWORD ex_style, const void *user_class, const vo
         FontAskFor(caption.lfFaceName);
     }
     HWND result = create_window(ex_style, class_name, atom, version_name, version_atom, name, name_chars, style, x, y, cx,
-                                cy, parent_h, menu, instance, param, -1);
+                                cy, parent_h, menu, instance, param, -1, actctx);
     W32Free(version_name);
     W32Free(class_name);
     W32Free(name);
@@ -3418,7 +3419,7 @@ WND *WndCreateMenuWindow(HWND owner, BOOLEAN rtl)
 {
     HWND h = create_window(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_WINDOWEDGE | (rtl ? WS_EX_LAYOUTRTL : 0),
                            nullptr, 0x8000, nullptr, 0x8000, nullptr, 0, WS_POPUP | WS_BORDER, 0, 0, 0, 0, owner, nullptr,
-                           nullptr, nullptr, DPI_AWARE_PER_MONITOR_V2);
+                           nullptr, nullptr, DPI_AWARE_PER_MONITOR_V2, nullptr);
     WND *w = h ? WndLookup(h) : nullptr;
     return w && !w->Header.Destroyed ? w : nullptr;
 }

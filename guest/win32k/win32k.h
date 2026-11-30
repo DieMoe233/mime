@@ -1140,6 +1140,9 @@ typedef struct WND {
     const HINSTANCE Instance;
     const UINT_PTR Id; /* control id or menu. */
     const LONG_PTR UserData;
+    /* the activation context that was current when the window was made, a pointer of its process. user32 makes it
+       current around every call of the procedure of the window. */
+    const PVOID ActCtx;
     PUCHAR Extra;
     const ULONG ExtraSize;
     const PUCHAR UserExtra; /* the copy of the extra bytes user32 reads, in the memory of the process of the window. */
