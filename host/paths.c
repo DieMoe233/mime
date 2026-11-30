@@ -19,6 +19,10 @@
 /* the name mime's directories had before, which in the data directory is the shared mime-info database's. */
 #define LEGACY_NAME "mime"
 
+static_assert(MIME_VERSION_MAJOR < 1, "1.0.0 no longer moves the directories of the old name, remove migrate_legacy");
+
+static bool migrate_legacy(const MimePaths *paths, bool required);
+
 /* resolves an XDG base directory: env var if absolute, else $HOME/<fallback>. */
 static void xdg_dir(char *out, size_t size, const char *env, const char *fallback, const char *name)
 {
@@ -102,6 +106,9 @@ bool mime_paths_init(MimePaths *paths)
         mime_error("socket path too long: %s", paths->socket);
         return false;
     }
+    /* root would own what it made, so up moves them once it runs as the user, in mime_paths_ensure. */
+    if (geteuid() != 0)
+        migrate_legacy(paths, false);
     return true;
 }
 
@@ -115,9 +122,30 @@ static bool legacy_data_entry(const char *name)
     return !strcmp(name, "pagefile.sys") || (sscanf(name, "pagefile%u%7s", &index, tail) == 2 && !strcmp(tail, ".sys"));
 }
 
-/* moves what a directory of the old name holds into the new one, and the old one goes once empty. */
+/* a directory of the old name that holds nothing but mime's moves whole, a link or a mount with it. */
+static bool only_mime(const char *from, bool data)
+{
+    if (!data)
+        return true;
+    DIR *dir = opendir(from);
+    if (!dir)
+        return false;
+    bool only = true;
+    for (struct dirent *e; only && (e = readdir(dir));)
+        only = !strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || legacy_data_entry(e->d_name);
+    closedir(dir);
+    return only;
+}
+
+/*
+ * moves what a directory of the old name holds into the new one, and the old one goes once empty. what cannot move,
+ * as it lies on another disk, is linked from the new place so the drive is never left behind.
+ */
 static void move_legacy(const char *from, const char *to, bool data)
 {
+    struct stat st;
+    if (lstat(to, &st) != 0 && only_mime(from, data) && rename(from, to) == 0)
+        return;
     DIR *dir = opendir(from);
     if (!dir)
         return;
@@ -129,13 +157,18 @@ static void move_legacy(const char *from, const char *to, bool data)
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || (data && !legacy_data_entry(e->d_name)))
             continue;
         char source[MIME_PATH_MAX * 2], target[MIME_PATH_MAX * 2];
-        struct stat st;
         snprintf(source, sizeof(source), "%s/%s", from, e->d_name);
         snprintf(target, sizeof(target), "%s/%s", to, e->d_name);
-        if (lstat(target, &st) == 0)
+        if (lstat(target, &st) == 0) {
             mime_warn("%s stays where it is, %s is there already", source, target);
-        else if (rename(source, target) != 0)
+            continue;
+        }
+        if (rename(source, target) == 0)
+            continue;
+        char *real = errno == EXDEV ? realpath(source, nullptr) : nullptr;
+        if (!real || symlink(real, target) != 0)
             mime_warn("cannot move %s to %s: %s", source, target, strerror(errno));
+        free(real);
     }
     closedir(dir);
     rmdir(from);
@@ -146,7 +179,7 @@ static void move_legacy(const char *from, const char *to, bool data)
  * all of it for changes, so every file the guest wrote rebuilt their caches. a machine of a build from before still
  * runs on them and keeps them.
  */
-static bool migrate_legacy(const MimePaths *paths)
+static bool migrate_legacy(const MimePaths *paths, bool required)
 {
     char runtime[MIME_PATH_MAX], lock[MIME_PATH_MAX + 16];
     runtime_dir(runtime, sizeof(runtime), LEGACY_NAME);
@@ -156,7 +189,8 @@ static bool migrate_legacy(const MimePaths *paths)
     if (fd >= 0)
         close(fd);
     if (running) {
-        mime_error("a machine of an older mime still runs, bring it down with that build first");
+        if (required)
+            mime_error("a machine of an older mime still runs, bring it down with that build first");
         return false;
     }
     static const struct {
@@ -177,7 +211,7 @@ static bool migrate_legacy(const MimePaths *paths)
 
 bool mime_paths_ensure(const MimePaths *paths)
 {
-    if (!migrate_legacy(paths))
+    if (!migrate_legacy(paths, true))
         return false;
     const char *dirs[] = {paths->config, paths->data, paths->state, paths->cache};
     for (size_t i = 0; i < MIME_ARRAY_COUNT(dirs); i++) {

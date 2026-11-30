@@ -2105,6 +2105,7 @@ endif()
 
 target_include_directories(mime PRIVATE include ${MIME_GEN})
 set_source_files_properties(host/main.c PROPERTIES COMPILE_DEFINITIONS MIME_VERSION_STRING="${PROJECT_VERSION}")
+set_source_files_properties(host/paths.c PROPERTIES COMPILE_DEFINITIONS MIME_VERSION_MAJOR=${PROJECT_VERSION_MAJOR})
 target_compile_options(mime PRIVATE $<$<COMPILE_LANGUAGE:C,OBJC>:${host_warnings}>)
 target_compile_options(mime PRIVATE $<$<COMPILE_LANGUAGE:OBJC>:-fobjc-arc>)
 set_target_properties(mime PROPERTIES C_STANDARD 23 C_STANDARD_REQUIRED ON C_EXTENSIONS ${host_gnu}

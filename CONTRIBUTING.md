@@ -66,7 +66,7 @@ build/mime down
 | `~/.local/share/com.vexcited.mime/drive_c` | The C: drive seen by Windows programs. |
 | `~/.local/state/com.vexcited.mime/vmm.log` | Kernel and machine log.                |
 
-Mime names its directories `com.vexcited.mime`. A start moves the ones named `mime` of an older build there.
+Mime names its directories `com.vexcited.mime`. Until 1.0.0, any command moves the ones named `mime` of an older build there, and links what lies on another disk.
 
 Each set of XDG directories gives a machine of its own, so machines started with another `XDG_*_HOME`/`XDG_RUNTIME_DIR` run side by side. Two starts on the same directories meet on the same lock, and one machine per set runs.
 
