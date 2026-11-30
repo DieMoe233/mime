@@ -1603,11 +1603,11 @@ static FONT_INSTANCE *realize_face(FONT_FACE *face, const LOGFONTW *lf, UINT dpi
     /*
      * the gasp table of the font can turn the smoothing off, measured on windows: gray text is black and white at the
      * sizes without the gray flag, and ClearType only for a font that asks for no smoothing at any size, which is
-     * marlett.
+     * marlett. a font without the table is gray up to 8 pixels and from 18.
      */
     if (smooth == FONT_SMOOTH_GRAY) {
         unsigned gasp = mime_ttf_gasp(&face->Ttf, (int)em);
-        if (gasp != 0xffff && !(gasp & 2))
+        if (gasp != 0xffff ? !(gasp & 2) : em >= 9 && em <= 17)
             smooth = FONT_SMOOTH_ALIASED;
     } else if (smooth != FONT_SMOOTH_ALIASED && !mime_ttf_gasp_any(&face->Ttf, 2 | 4 | 8)) {
         smooth = FONT_SMOOTH_ALIASED;
@@ -1993,6 +1993,52 @@ static BOOLEAN render_aliased(FONT_INSTANCE *fi, USHORT index, GLYPH *g)
 }
 
 /*
+ * gray text: four samples across and down a pixel, and a count of 1 draws nothing, so the 4 bit levels GDI blends with
+ * are the count less one.
+ */
+static BOOLEAN render_gray(FONT_INSTANCE *fi, USHORT index, GLYPH *g)
+{
+    MimeTtfRenderParams params = {0};
+    params.hinter = FontHinter(fi);
+    if (!params.hinter) {
+        params.scale_x = fi->ScaleX * FontGlyphShrink(fi);
+        params.scale_y = fi->ScaleY * FontGlyphShrink(fi);
+    }
+    params.oblique = fi->SimItalic ? 0.2f : 0.0f;
+    FontBoldParams(fi, &params);
+    MimeTtfScan scan = {0, 0, (int)fi->GlyphPixels, false, false};
+    if (params.hinter)
+        mime_ttf_hinter_scan(params.hinter, &scan.control, &scan.type);
+    MimeTtfBitmap bm;
+    if (!mime_ttf_gray_bitmap(&fi->Face->Ttf, &FontAllocator, index, &params, 4, &scan, &bm))
+        return FALSE;
+    LONG w = bm.x1 - bm.x0, h = bm.y1 - bm.y0;
+    if (!bm.data || w <= 0 || h <= 0 || w > 4096 || h > 4096) {
+        mime_ttf_bitmap_free(&FontAllocator, &bm);
+        g->Width = g->Height = 0;
+        return TRUE;
+    }
+    UCHAR *levels = W32Alloc((SIZE_T)w * (SIZE_T)h);
+    if (!levels) {
+        mime_ttf_bitmap_free(&FontAllocator, &bm);
+        return FALSE;
+    }
+    for (LONG y = 0; y < h; y++)
+        for (LONG x = 0; x < w; x++) {
+            UCHAR n = bm.data[y * bm.stride + x];
+            levels[y * w + x] = n > 1 ? (UCHAR)(n - 1) : 0;
+        }
+    g->Left = (SHORT)bm.x0;
+    g->Top = (SHORT)bm.y0;
+    mime_ttf_bitmap_free(&FontAllocator, &bm);
+    g->Width = (USHORT)w;
+    g->Height = (USHORT)h;
+    g->Coverage = levels;
+    g->Gray = 1;
+    return TRUE;
+}
+
+/*
  * a character of a raster face, its whole cell: each pixel stretched by the factors, a simulated bold is the bitmap
  * over itself a pixel to the right and a simulated italic moves row r of a cell of height h by (h - r) / 2 to the
  * right, as windows 11 draws them.
@@ -2052,6 +2098,8 @@ static BOOLEAN render_glyph(FONT_INSTANCE *fi, USHORT index, GLYPH *g)
         render_clear_type(fi, index, g);
     if (fi->Smooth == FONT_SMOOTH_ALIASED)
         return render_aliased(fi, index, g);
+    if (fi->Smooth == FONT_SMOOTH_GRAY && render_gray(fi, index, g))
+        return TRUE;
     int x0, y0, x1, y1;
     if (params.hinter && !mime_ttf_glyph_box_ex(&face->Ttf, index, &params, &x0, &y0, &x1, &y1))
         params.hinter = nullptr;

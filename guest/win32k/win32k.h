@@ -488,6 +488,7 @@ typedef struct GLYPH {
     USHORT Width;
     USHORT Height;
     UCHAR Ready;     /* rendered. */
+    UCHAR Gray;      /* the coverage holds the gray levels of GDI, 0 to 15, not 0 to 255. */
     UCHAR *Coverage;
     /* ClearType levels from 0 to 6, three for each pixel from left to right, with a box of their own. */
     UCHAR *Subpixel;

@@ -236,6 +236,13 @@ bool mime_ttf_scan_bitmap(const MimeTtfFont *font, const MimeAllocator *alloc, u
                           const MimeTtfRenderParams *params, const MimeTtfScan *scan, MimeTtfBitmap *out);
 
 /*
+ * gray glyphs as GDI makes them: the outline is scanned over samples across and down a pixel, and each pixel is the
+ * count of its samples that are on. a simulated bold adds up the counts of its neighbors. the box is in pixels.
+ */
+bool mime_ttf_gray_bitmap(const MimeTtfFont *font, const MimeAllocator *alloc, uint16_t glyph,
+                          const MimeTtfRenderParams *params, int over, const MimeTtfScan *scan, MimeTtfBitmap *out);
+
+/*
  * ClearType glyphs: the outline is scanned six samples across a pixel, and one or five down, then each of the three
  * stripes of a pixel is the count of the six samples around its centre, from 0 to 6, with the rows of five blended
  * 4, 9, 10, 9, 4 over 36. shifts of the parameters are in pixels. the box is in whole pixels and the data holds three

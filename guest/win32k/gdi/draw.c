@@ -462,10 +462,53 @@ static void draw_subpixel(SURFACE *s, const REGION *clip, LONG x, LONG y, const 
     }
 }
 
+/*
+ * gray text, vSrcTranCopyS4D32: a level from 0 to 15 moves each channel toward the color by a fraction of a table,
+ * one for channels that grow lighter and one for those that grow darker.
+ */
+static void draw_gray(SURFACE *s, const REGION *clip, LONG x, LONG y, const UCHAR *levels, LONG width, LONG height,
+                      ULONG pixel)
+{
+    static const LONG lighter[16] = {0,     26846, 31949, 36148, 39781, 43019, 45961, 48672,
+                                     51196, 53564, 55800, 57923, 59948, 61885, 63745, 65536};
+    static const LONG darker[16] = {0,     3650,  5587,  7612,  9735,  11971, 14339, 16863,
+                                    19574, 22516, 25754, 29387, 33586, 38689, 45597, 65536};
+    RECT box = {x, y, x + width, y + height};
+    for (ULONG i = 0; i < clip->Count; i++) {
+        RECT r;
+        if (!RectIntersect(&r, &clip->Rects[i], &box))
+            continue;
+        for (LONG yy = r.top; yy < r.bottom; yy++) {
+            const UCHAR *row = levels + (SIZE_T)(yy - y) * (SIZE_T)width;
+            for (LONG xx = r.left; xx < r.right; xx++) {
+                UCHAR k = row[xx - x];
+                if (!k)
+                    continue;
+                ULONG d = SurfaceGetPixel(s, xx, yy);
+                if (k >= 15) {
+                    SurfacePutPixel(s, xx, yy, (d & 0xFF000000u) | (pixel & 0xFFFFFF));
+                    continue;
+                }
+                ULONG out = d & 0xFF000000u;
+                for (int shift = 0; shift < 24; shift += 8) {
+                    LONG b = (LONG)((d >> shift) & 0xFF), f = (LONG)((pixel >> shift) & 0xFF);
+                    LONG v = ((b << 16) + (f >= b ? lighter[k] : darker[k]) * (f - b)) >> 16;
+                    out |= (ULONG)v << shift;
+                }
+                SurfacePutPixel(s, xx, yy, out);
+            }
+        }
+    }
+}
+
 void DrawGlyph(SURFACE *s, const REGION *clip, LONG x, LONG y, const GLYPH *g, ULONG pixel)
 {
     if (g->Subpixel && g->SubWidth && g->SubHeight && surface_takes_clear_type(s)) {
         draw_subpixel(s, clip, x + g->SubLeft, y + g->SubTop, g->Subpixel, g->SubWidth, g->SubHeight, pixel);
+        return;
+    }
+    if (g->Gray && g->Coverage && g->Width && g->Height) {
+        draw_gray(s, clip, x + g->Left, y + g->Top, g->Coverage, g->Width, g->Height, pixel);
         return;
     }
     if (g->Coverage && g->Width && g->Height)

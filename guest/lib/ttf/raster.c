@@ -971,3 +971,86 @@ bool mime_ttf_scan_bitmap(const MimeTtfFont *font, const MimeAllocator *alloc, u
     out->data = tight;
     return true;
 }
+
+static int floor_div(int a, int b)
+{
+    int q = a / b;
+    return (a % b != 0 && (a < 0) != (b < 0)) ? q - 1 : q;
+}
+
+/*
+ * sbit_EmboldenGray: a simulated bold adds to each pixel the levels of the dx pixels left of it, then of the dy below
+ * it, up to the full level, and the box grows right and up.
+ */
+static bool gray_embolden(const MimeAllocator *alloc, MimeTtfBitmap *bm, int dx, int dy, int full)
+{
+    dx = dx > 0 ? dx : 0;
+    dy = dy > 0 ? dy : 0;
+    if (!dx && !dy)
+        return true;
+    int w = bm->x1 - bm->x0, h = bm->y1 - bm->y0, nw = w + dx, nh = h + dy;
+    uint8_t *out = mime_alloc(alloc, (size_t)nw * (size_t)nh);
+    if (!out)
+        return false;
+    __builtin_memset(out, 0, (size_t)nw * (size_t)nh);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < nw; x++) {
+            int v = 0;
+            for (int i = 0; i <= dx; i++)
+                if (x - i >= 0 && x - i < w)
+                    v += bm->data[(size_t)y * (size_t)bm->stride + (size_t)(x - i)];
+            out[(size_t)(y + dy) * (size_t)nw + (size_t)x] = (uint8_t)(v < full ? v : full);
+        }
+    for (int y = 0; y < nh; y++)
+        for (int x = 0; x < nw; x++) {
+            int v = 0;
+            for (int j = 0; j <= dy && y + j < nh; j++)
+                v += out[(size_t)(y + j) * (size_t)nw + (size_t)x];
+            out[(size_t)y * (size_t)nw + (size_t)x] = (uint8_t)(v < full ? v : full);
+        }
+    mime_free(alloc, bm->data);
+    bm->data = out;
+    bm->stride = nw;
+    bm->x1 += dx;
+    bm->y0 -= dy;
+    return true;
+}
+
+bool mime_ttf_gray_bitmap(const MimeTtfFont *font, const MimeAllocator *alloc, uint16_t glyph,
+                          const MimeTtfRenderParams *params, int over, const MimeTtfScan *scan, MimeTtfBitmap *out)
+{
+    __builtin_memset(out, 0, sizeof(*out));
+    if (over < 1 || over > 8)
+        return false;
+    MimeTtfRenderParams p = *params;
+    p.over_x = p.over_y = over;
+    p.shift_x = params->shift_x * (float)over;
+    p.shift_y = params->shift_y * (float)over;
+    p.bold_x = p.bold_y = 0;
+    MimeTtfBitmap s;
+    if (!mime_ttf_scan_bitmap(font, alloc, glyph, &p, scan, &s))
+        return false;
+    if (!s.data)
+        return true;
+    int px0 = floor_div(s.x0, over), py0 = floor_div(s.y0, over);
+    int px1 = floor_div(s.x1 - 1, over) + 1, py1 = floor_div(s.y1 - 1, over) + 1;
+    int w = px1 - px0, h = py1 - py0;
+    uint8_t *counts = mime_alloc(alloc, (size_t)w * (size_t)h);
+    if (!counts) {
+        mime_ttf_bitmap_free(alloc, &s);
+        return false;
+    }
+    __builtin_memset(counts, 0, (size_t)w * (size_t)h);
+    for (int y = s.y0; y < s.y1; y++)
+        for (int x = s.x0; x < s.x1; x++)
+            if (s.data[(size_t)(y - s.y0) * (size_t)s.stride + (size_t)(x - s.x0)])
+                counts[(size_t)(floor_div(y, over) - py0) * (size_t)w + (size_t)(floor_div(x, over) - px0)]++;
+    mime_ttf_bitmap_free(alloc, &s);
+    out->x0 = px0;
+    out->y0 = py0;
+    out->x1 = px1;
+    out->y1 = py1;
+    out->stride = w;
+    out->data = counts;
+    return gray_embolden(alloc, out, params->bold_x, params->bold_y, over * over);
+}

@@ -1063,6 +1063,30 @@ ULONG NTAPI NtGdiGetGlyphOutline(HDC hdc, WCHAR ch, UINT format, LPGLYPHMETRICS 
         }
         mime_ttf_bitmap_free(&FontAllocator, &bm);
     }
+    /* gray bitmaps count the samples on in each pixel, two, four or eight across and down. */
+    UCHAR *counts = nullptr;
+    if (kind >= GGO_GRAY2_BITMAP && !rotated && identity && !(format & GGO_UNHINTED)) {
+        MimeTtfRenderParams gp = {sx * FontGlyphShrink(fi), sy * FontGlyphShrink(fi), 0, 0, shear};
+        gp.hinter = FontHinter(fi);
+        FontBoldParams(fi, &gp);
+        MimeTtfScan scan = {0, 0, (int)fi->GlyphPixels, false, false};
+        if (gp.hinter)
+            mime_ttf_hinter_scan(gp.hinter, &scan.control, &scan.type);
+        int over = kind == GGO_GRAY2_BITMAP ? 2 : kind == GGO_GRAY4_BITMAP ? 4 : 8;
+        MimeTtfBitmap bm;
+        if (mime_ttf_gray_bitmap(&fi->Face->Ttf, &FontAllocator, index, &gp, over, &scan, &bm) && bm.data) {
+            LONG gw = bm.x1 - bm.x0, gh = bm.y1 - bm.y0;
+            if (gw > 0 && gh > 0 && (counts = W32Alloc((SIZE_T)gw * gh)) != nullptr) {
+                for (LONG y = 0; y < gh; y++)
+                    memcpy(counts + y * gw, bm.data + y * bm.stride, (SIZE_T)gw);
+                bx0 = bm.x0;
+                bx1 = bm.x1;
+                by0 = bm.y0;
+                by1 = bm.y1;
+            }
+        }
+        mime_ttf_bitmap_free(&FontAllocator, &bm);
+    }
     BOOLEAN empty = bx1 <= bx0 || by1 <= by0;
     gm.gmBlackBoxX = empty ? 1 : (UINT)(bx1 - bx0);
     gm.gmBlackBoxY = empty ? 1 : (UINT)(by1 - by0);
@@ -1099,7 +1123,10 @@ ULONG NTAPI NtGdiGetGlyphOutline(HDC hdc, WCHAR ch, UINT format, LPGLYPHMETRICS 
                         rasterize_outline(&o, &t, bx0, -by0, w, h, cov);
                 } else if (bilevel) {
                     memcpy(cov, bilevel, (SIZE_T)w * h);
-                } else if (identity && cached && cached->Coverage && cached->Width == w && cached->Height == h) {
+                } else if (counts) {
+                    memcpy(cov, counts, (SIZE_T)w * h);
+                } else if (identity && cached && cached->Coverage && !cached->Gray && cached->Width == w &&
+                           cached->Height == h) {
                     memcpy(cov, cached->Coverage, (SIZE_T)w * h);
                 } else {
                     params.shift_x = 0;
@@ -1119,7 +1146,7 @@ ULONG NTAPI NtGdiGetGlyphOutline(HDC hdc, WCHAR ch, UINT format, LPGLYPHMETRICS 
                             if (src[x] >= 128)
                                 dst[x >> 3] |= (UCHAR)(0x80 >> (x & 7));
                         } else {
-                            dst[x] = (UCHAR)((src[x] * levels + 127) / 255);
+                            dst[x] = counts ? src[x] : (UCHAR)((src[x] * levels + 127) / 255);
                         }
                     }
                 }
@@ -1130,6 +1157,7 @@ ULONG NTAPI NtGdiGetGlyphOutline(HDC hdc, WCHAR ch, UINT format, LPGLYPHMETRICS 
         }
     }
     W32Free(bilevel);
+    W32Free(counts);
     if (have_outline)
         outline_free(&o);
     UserLeave();
