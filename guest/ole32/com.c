@@ -808,16 +808,7 @@ static HRESULT get_class_object(REFCLSID clsid, DWORD context, REFIID riid, void
 
 WINOLEAPI HRESULT WINAPI CoGetClassObject(REFCLSID clsid, DWORD context, void *server, REFIID riid, void **object)
 {
-    HRESULT hr = get_class_object(clsid, context, riid, object);
-    /* log missing classes, to see what programs want next. */
-    if (hr == REGDB_E_CLASSNOTREG) {
-        WCHAR name[39];
-        OleFormatGuid(clsid, name);
-        char text[80];
-        if (_snprintf(text, sizeof(text), "ole32: no class %ls\n", name) > 0)
-            OutputDebugStringA(text);
-    }
-    return hr;
+    return get_class_object(clsid, context, riid, object);
 }
 
 void OleLocalServersResume(void)

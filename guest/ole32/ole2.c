@@ -3,7 +3,6 @@
  * persistence helpers.
  */
 #include "ole32_private.h"
-#include <mime/stub.h>
 
 /* ------------------------------------------------------------------ running objects */
 

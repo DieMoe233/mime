@@ -5,7 +5,6 @@
 #define MIME_BUILD_WINDOWSCODECS
 #include <mime/win32/winbase.h>
 #include <mime/win32/wincodec.h>
-#include <mime/stub.h>
 #include <alloc.h>
 
 #define VTBL_FN(f) ((void *)(f))

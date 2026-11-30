@@ -4,7 +4,6 @@
  * missing, and a pointer moniker cannot be marshaled.
  */
 #include "ole32_private.h"
-#include <mime/stub.h>
 
 #define MKSYS_GENERICCOMPOSITE 1
 #define MKSYS_FILEMONIKER 2

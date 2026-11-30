@@ -3,49 +3,41 @@
 
 __declspec(dllexport) ULONG_PTR WINAPI SystemFunction001(void)
 {
-    DbgPrint("MISSING cryptbase %s\n", "SystemFunction001");
     return 0;
 }
 
 __declspec(dllexport) ULONG_PTR WINAPI SystemFunction002(void)
 {
-    DbgPrint("MISSING cryptbase %s\n", "SystemFunction002");
     return 0;
 }
 
 __declspec(dllexport) ULONG_PTR WINAPI SystemFunction003(void)
 {
-    DbgPrint("MISSING cryptbase %s\n", "SystemFunction003");
     return 0;
 }
 
 __declspec(dllexport) ULONG_PTR WINAPI SystemFunction004(void)
 {
-    DbgPrint("MISSING cryptbase %s\n", "SystemFunction004");
     return 0;
 }
 
 __declspec(dllexport) ULONG_PTR WINAPI SystemFunction005(void)
 {
-    DbgPrint("MISSING cryptbase %s\n", "SystemFunction005");
     return 0;
 }
 
 __declspec(dllexport) ULONG_PTR WINAPI SystemFunction028(void)
 {
-    DbgPrint("MISSING cryptbase %s\n", "SystemFunction028");
     return 0;
 }
 
 __declspec(dllexport) ULONG_PTR WINAPI SystemFunction029(void)
 {
-    DbgPrint("MISSING cryptbase %s\n", "SystemFunction029");
     return 0;
 }
 
 __declspec(dllexport) ULONG_PTR WINAPI SystemFunction034(void)
 {
-    DbgPrint("MISSING cryptbase %s\n", "SystemFunction034");
     return 0;
 }
 

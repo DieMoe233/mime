@@ -1,9 +1,9 @@
 /*
  * unimplemented exports, declared with the argument count of windows' x86 build so stdcall callers stay balanced.
- * each logs once and returns the failure its caller would see.
+ * each returns the failure its caller would see.
  */
 #pragma once
-#include <mime/stub.h>
+#include <mime/win32/winbase.h>
 
 #define MIME_STUB_ARGS_0 void
 #define MIME_STUB_ARGS_1 ULONG_PTR a1
@@ -27,17 +27,15 @@
 #define MIME_STUB_RETURN(dll, type, name, args, value)                                                                 \
     DECLSPEC_EXPORT type WINAPI name(MIME_STUB_ARGS_##args)                                                            \
     {                                                                                                                  \
-        MIME_STUB(dll);                                                                                                \
         return value;                                                                                                  \
     }
 
 #define MIME_STUB_ERROR(dll, type, name, args, error, value)                                                           \
     DECLSPEC_EXPORT type WINAPI name(MIME_STUB_ARGS_##args)                                                            \
     {                                                                                                                  \
-        MIME_STUB(dll);                                                                                                \
         SetLastError(error);                                                                                           \
         return value;                                                                                                  \
     }
 
 #define MIME_STUB_VOID(dll, name, args)                                                                                \
-    DECLSPEC_EXPORT void WINAPI name(MIME_STUB_ARGS_##args) { MIME_STUB(dll); }
+    DECLSPEC_EXPORT void WINAPI name(MIME_STUB_ARGS_##args) {}

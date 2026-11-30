@@ -3,7 +3,6 @@
  * documents themselves are in docfile.c.
  */
 #include "ole32_private.h"
-#include <mime/stub.h>
 
 static constexpr BYTE g_signature[8] = {0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1};
 

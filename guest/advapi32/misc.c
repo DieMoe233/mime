@@ -3,7 +3,6 @@
  * the debug output. the service control manager is in scm.c.
  */
 #include "advapi32_private.h"
-#include <mime/stub.h>
 
 /* ---------------------------------------------------------------- event log */
 

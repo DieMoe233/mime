@@ -9,7 +9,6 @@
 #include <rtl.h>
 
 /* stubs like mime/stubexport.h, but exported through the def file. */
-#include <mime/stub.h>
 #define SHLWAPI_STUB_ARGS_0 void
 #define SHLWAPI_STUB_ARGS_1 ULONG_PTR a1
 #define SHLWAPI_STUB_ARGS_2 SHLWAPI_STUB_ARGS_1, ULONG_PTR a2
@@ -25,12 +24,11 @@
     type WINAPI name(SHLWAPI_STUB_ARGS_##args);                                                                        \
     type WINAPI name(SHLWAPI_STUB_ARGS_##args)                                                                         \
     {                                                                                                                  \
-        MIME_STUB("shlwapi");                                                                                          \
         return value;                                                                                                  \
     }
 #define SHLWAPI_STUB_VOID(name, args)                                                                                  \
     void WINAPI name(SHLWAPI_STUB_ARGS_##args);                                                                        \
-    void WINAPI name(SHLWAPI_STUB_ARGS_##args) { MIME_STUB("shlwapi"); }
+    void WINAPI name(SHLWAPI_STUB_ARGS_##args) {}
 
 /* loads the dll on first use. */
 FARPROC ShlProc(LPCWSTR dll, LPCSTR name);

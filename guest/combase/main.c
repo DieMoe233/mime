@@ -4,7 +4,6 @@
  */
 #include "combase_private.h"
 #include "xmldom.h"
-#include <mime/stub.h>
 
 /* the compiler references this symbol from code that uses floating point. */
 int _fltused = 0x9875;
@@ -79,15 +78,7 @@ ROAPI HRESULT WINAPI RoGetActivationFactory(HSTRING class_id, REFIID riid, void 
     HRESULT registered = CbRegisteredFactory(class_id, riid, factory);
     if (registered != REGDB_E_CLASSNOTREG)
         return registered;
-    registered = CbRegistryFactory(class_id, riid, factory);
-    if (registered != REGDB_E_CLASSNOTREG)
-        return registered;
-    /* log missing classes, to see what programs want next. */
-    char text[200];
-    int n = _snprintf(text, sizeof(text), "combase: no runtime class %.*ls\n", (int)(length < 120 ? length : 120), name);
-    if (n > 0)
-        OutputDebugStringA(text);
-    return REGDB_E_CLASSNOTREG;
+    return CbRegistryFactory(class_id, riid, factory);
 }
 
 /* the marshaler that carries a Windows.Storage.Streams buffer between apartments is not here. */

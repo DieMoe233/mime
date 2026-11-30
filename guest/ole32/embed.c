@@ -4,7 +4,6 @@
  * the ones made from data, from a file or as a link need the data cache and the link object that are not here either.
  */
 #include "ole32_private.h"
-#include <mime/stub.h>
 
 #define SLOT(object, index) ((*(void ***)(object))[index])
 #define CALL(type, object, index, ...) ((type)SLOT(object, index))(object __VA_OPT__(, ) __VA_ARGS__)

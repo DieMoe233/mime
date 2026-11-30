@@ -13,7 +13,6 @@
 #define MIME_BUILD_GDIPLUS
 #include <mime/win32/gdiplus.h>
 #include <mime/win32/winuser.h>
-#include <mime/stub.h>
 #include <vector/vector.h>
 
 /* ------------------------------------------------------------------ objects */
