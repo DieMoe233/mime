@@ -376,6 +376,7 @@ typedef struct DC {
     GDI_OBJECT *ColorSpace; /* selected, null for the stock one. */
     ULONG AttrCharSet; /* what NtGdiGetCharSet answered, for the attributes at the next flush; 0 when none. */
     LONG MirrorWidth;  /* of the area of a window dc, which LAYOUT_RTL mirrors. */
+    LONG LayoutWidth;  /* SetLayoutWidth: the width plus one that the dc is mirrored across, 0 for its own. */
 } DC;
 
 BOOL GdiPatBltDc(DC *dc, int x, int y, int width, int height, DWORD rop, BRUSH *brush);
@@ -414,6 +415,7 @@ BOOLEAN DcHoldsStockBitmap(const DC *dc);
 LONG DcMirrorWidth(const DC *dc);
 RECT DcRectToSurface(DC *dc, LONG left, LONG top, LONG right, LONG bottom);
 void DcMirrorRegion(const DC *dc, REGION *r);
+void DcAttrDirty(DC *dc);
 void DcLogicalToDevice(DC *dc, LONG *x, LONG *y);
 void DcLogicalToSurface(DC *dc, LONG *x, LONG *y);
 LONG DcScaleToDevice(DC *dc, LONG v);

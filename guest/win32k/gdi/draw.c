@@ -704,9 +704,9 @@ static BOOL stretch_blt(HDC hdst, int x, int y, int width, int height, HDC hsrc,
         DcLogicalToSurface(ctx.Dc, &x1, &y1);
         /*
          * measured on windows 11: a mirrored dc shows the bits mirrored over the mirror of the rectangle, and with
-         * LAYOUT_BITMAPORIENTATIONPRESERVED as they are, one pixel to the left of it.
+         * LAYOUT_BITMAPORIENTATIONPRESERVED or NOMIRRORBITMAP as they are, one pixel to the left of it.
          */
-        if (DcMirrorWidth(ctx.Dc) && (ctx.Dc->State.Layout & LAYOUT_BITMAPORIENTATIONPRESERVED)) {
+        if (DcMirrorWidth(ctx.Dc) && ((ctx.Dc->State.Layout & LAYOUT_BITMAPORIENTATIONPRESERVED) || (rop & NOMIRRORBITMAP))) {
             LONG t = x0;
             x0 = x1;
             x1 = t;

@@ -189,9 +189,11 @@ static void attr_image(const DC *dc, UCHAR *block)
     A64(block, 0x128) = (ULONG64)(ULONG_PTR)s->Font->Header.Handle;
     A32(block, 0x130) = A32(block, 0x134) = (ULONG)s->WindowOrg.x;
     A32(block, 0x138) = (ULONG)s->WindowOrg.y;
-    A32(block, 0x13c) = (ULONG)s->WindowExt.cx;
+    /* DC::dwSetLayout: a mirrored dc keeps the extent of its window and the origin of its viewport negated in x. */
+    LONG flip = (s->Layout & LAYOUT_RTL) ? -1 : 1;
+    A32(block, 0x13c) = (ULONG)(flip * s->WindowExt.cx);
     A32(block, 0x140) = (ULONG)s->WindowExt.cy;
-    A32(block, 0x144) = (ULONG)s->ViewportOrg.x;
+    A32(block, 0x144) = (ULONG)(flip * s->ViewportOrg.x);
     A32(block, 0x148) = (ULONG)s->ViewportOrg.y;
     A32(block, 0x14c) = (ULONG)s->ViewportExt.cx;
     A32(block, 0x150) = (ULONG)s->ViewportExt.cy;
@@ -299,6 +301,11 @@ static void attr_pull(DC *dc)
         s->WindowOrg = (POINT){(LONG)A32(now, 0x130), (LONG)A32(now, 0x138)};
         s->WindowExt = (SIZE){(LONG)A32(now, 0x13c), (LONG)A32(now, 0x140)};
         s->ViewportOrg = (POINT){(LONG)A32(now, 0x144), (LONG)A32(now, 0x148)};
+        /* negated as the layout the attributes carry says, which the kernel may have changed since. */
+        if (A32(now, 0x6c) & LAYOUT_RTL) {
+            s->WindowExt.cx = -s->WindowExt.cx;
+            s->ViewportOrg.x = -s->ViewportOrg.x;
+        }
         s->ViewportExt = (SIZE){(LONG)A32(now, 0x14c), (LONG)A32(now, 0x150)};
         if (!s->WindowExt.cx || !s->WindowExt.cy || !s->ViewportExt.cx || !s->ViewportExt.cy) {
             s->WindowExt = (SIZE){1, 1};
@@ -332,6 +339,15 @@ void DcAttrFlush(void)
     }
     g_attr_touched_count = 0;
     GdiObjectAttrFlush();
+}
+
+/* the state changed outside a call that named the dc: its attributes are written again as the lock is let go. */
+void DcAttrDirty(DC *dc)
+{
+    if (dc->Attr && !dc->AttrTouched && g_attr_touched_count < RTL_NUMBER_OF(g_attr_touched)) {
+        dc->AttrTouched = TRUE;
+        g_attr_touched[g_attr_touched_count++] = dc;
+    }
 }
 
 /* a new context of a program of gdi32 gets its attributes in the memory of that program. */
@@ -589,6 +605,8 @@ LONG DcMirrorWidth(const DC *dc)
 {
     if (!(dc->State.Layout & LAYOUT_RTL))
         return 0;
+    if (dc->LayoutWidth)
+        return dc->LayoutWidth;
     if (dc->Window)
         return dc->MirrorWidth;
     return dc->Surface ? dc->Surface->Width : 0;
@@ -691,6 +709,12 @@ HDC NTAPI NtGdiCreateCompatibleDC(HDC hdc)
         if (ref) {
             dc->Dpi = ref->Dpi;
             dc->Awareness = ref->Awareness;
+            /* measured on windows 11: a memory dc made for a mirrored one is mirrored too. */
+            if (ref->State.Layout & LAYOUT_RTL) {
+                dc->State.Layout = ref->State.Layout;
+                dc->State.TextAlign ^= TA_RIGHT;
+                DcAttrDirty(dc);
+            }
         }
         /* memory dcs start with a 1x1 monochrome bitmap. */
         dc->DefaultBitmap = SurfaceCreate(1, 1, 1, 0);
@@ -1178,12 +1202,13 @@ DWORD NTAPI NtGdiSetLayout(HDC hdc, LONG width, DWORD layout)
     if (dc) {
         old = dc->State.Layout;
         dc->State.Layout = layout;
+        /* measured on windows 11: SetLayoutWidth mirrors a point x to the width less x. */
+        dc->LayoutWidth = width >= 0 ? width + 1 : 0;
         /* DC::dwSetLayout: a change of direction reverses the alignment the kernel uses, unless it is TA_CENTER. */
         if (((old ^ layout) & LAYOUT_RTL) && (dc->State.TextAlign & 6) != 6)
             dc->State.TextAlign ^= TA_RIGHT;
     }
     UserLeave();
-    (void)width;
     return old;
 }
 

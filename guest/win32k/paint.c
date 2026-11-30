@@ -690,6 +690,7 @@ static HDC app_dc(WND *w, HDC hdc)
     if (dc && !(dc->State.Layout & LAYOUT_RTL)) {
         dc->State.Layout |= LAYOUT_RTL;
         dc->State.TextAlign ^= TA_RIGHT;
+        DcAttrDirty(dc);
     }
     return hdc;
 }

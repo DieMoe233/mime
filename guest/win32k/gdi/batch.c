@@ -62,6 +62,9 @@ static void put_colors(DC *dc, BATCH_SAVED *saved, ULONG text, ULONG bk, ULONG b
     s->BkColor = bk & 0xFFFFFF;
     s->BrushColor = brush & 0xFFFFFF;
     s->ViewportOrg = (POINT){(LONG)R32(viewport, 0), (LONG)R32(viewport, 4)};
+    /* the record has the origin as the attributes keep it, negated in x for a mirrored dc. */
+    if (s->Layout & LAYOUT_RTL)
+        s->ViewportOrg.x = -s->ViewportOrg.x;
 }
 
 static void take_colors(DC *dc, const BATCH_SAVED *saved)
