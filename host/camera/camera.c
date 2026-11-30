@@ -170,7 +170,6 @@ static bool rescan(unsigned dirty)
             n->info.id = g_next_id++;
             n->info.generation = 1;
             changed = true;
-            mime_info("camera: %s (%s) plugged in", n->info.name, n->key);
         }
         n->info.formats = n->format_count;
     }
@@ -178,10 +177,8 @@ static bool rescan(unsigned dirty)
         bool there = false;
         for (uint32_t i = 0; i < list.count; i++)
             there |= !strcmp(g_cameras.source[k].key, list.source[i].key);
-        if (!there) {
+        if (!there)
             changed = true;
-            mime_info("camera: %s unplugged", g_cameras.source[k].info.name);
-        }
     }
     CameraList old = g_cameras;
     g_cameras = list;

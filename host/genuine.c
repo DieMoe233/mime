@@ -565,7 +565,6 @@ bool mime_genuine_open_all(MimeVm *vm)
         }
         g_fds[i] = fd;
     }
-    mime_info("genuine: %u Windows system files of build %s", g_genuine_count, g_genuine_build);
     return true;
 }
 

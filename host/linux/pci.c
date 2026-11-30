@@ -168,7 +168,5 @@ bool mime_pci_capture(MimePciCapture **out, size_t *size)
     qsort(capture->functions, capture->count, sizeof(MimePciHostFunction), by_address);
     *out = capture;
     *size = sizeof(*capture) + capture->count * sizeof(MimePciHostFunction);
-    mime_info("pci: %u functions of this machine, %s", capture->count,
-              capture->functions[0].length > 64 ? "whole configuration spaces" : "their headers only");
     return true;
 }

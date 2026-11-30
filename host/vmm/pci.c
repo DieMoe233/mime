@@ -462,10 +462,6 @@ bool mime_pci_init(MimeVm *vm)
     pthread_mutex_init(&b->lock, nullptr);
     find_ecam(vm, b);
     vm->pci = b;
-    if (b->ecam_end)
-        mime_info("pci: %u functions, ecam at %#llx", b->count, (unsigned long long)b->ecam_start);
-    else
-        mime_info("pci: %u functions", b->count);
 #else
     (void)vm;
 #endif

@@ -173,8 +173,6 @@ bool mime_firmware_build(MimeFirmware **out, size_t *size)
         mime_error("cannot read this machine's %s, so the machine does not start", missing);
         return false;
     }
-    mime_info("firmware: %u acpi tables, smbios %u bytes, edid %u of this machine", f->count, f->smbios_length,
-              f->edid_length);
     *out = f;
     *size = at;
     return true;

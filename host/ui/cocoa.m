@@ -2852,7 +2852,6 @@ static void screens_changed(void)
     mime_ui_get_display(&info);
     if (!memcmp(&old, &info, sizeof(info)))
         return;
-    mime_info("display changed to %ux%u, scale %.2f", info.width, info.height, g_scale);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     for (unsigned i = 0; i < MAX_WINDOWS; i++) {

@@ -1621,7 +1621,6 @@ void mime_net_set_offline(bool offline)
     pthread_mutex_unlock(&g_lock);
     if (raise)
         mime_vm_raise_irq(g_vm, MIME_IRQ_NET);
-    mime_info("the machine is %s", offline ? "offline" : "online");
 }
 
 void mime_net_close_all(void)

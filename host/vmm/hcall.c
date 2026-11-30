@@ -238,7 +238,6 @@ void mime_hcall_dispatch(MimeVcpu *vcpu, uint64_t regs[8])
         break;
     }
     case MIME_HC_HALT:
-        mime_info("guest powered off (code %llu)%s", (unsigned long long)regs[1], regs[2] ? ", to start again" : "");
         if (regs[2]) {
             memcpy(vm->restart_by, &regs[3], 16);
             vm->restart_by[16] = 0;

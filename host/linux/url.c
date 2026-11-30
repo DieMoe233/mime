@@ -100,7 +100,6 @@ uint64_t mime_ui_url(const MimeShellUrl *url)
         free(text);
         return MIME_HC_STATUS_INVALID;
     }
-    mime_info("url: %.120s%s goes to the browser of the desktop", text, strlen(text) > 120 ? "..." : "");
     pthread_t thread;
     if (pthread_create(&thread, nullptr, open_thread, text) != 0) {
         free(text);
@@ -218,8 +217,6 @@ static void *protocols_thread(void *arg)
                 continue;
             char path[MIME_PATH_MAX * 2];
             snprintf(path, sizeof(path), "%s/" ENTRY_PREFIX "%s.desktop", dir, p->scheme[i]);
-            if (access(path, F_OK) != 0)
-                mime_info("url: %s:// addresses of the desktop open in the machine", p->scheme[i]);
             changed |= write_entry(path, exe, p->scheme[i], p->name[i]);
             if (hidden != i)
                 memcpy(p->scheme[hidden], p->scheme[i], sizeof(p->scheme[0]));
@@ -240,10 +237,8 @@ static void *protocols_thread(void *arg)
             snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
             size_t length;
             char *text = mime_read_file(path, &length);
-            if (text && strstr(text, ENTRY_MARK) && unlink(path) == 0) {
-                mime_info("url: the hidden entry of %s:// is gone", scheme);
+            if (text && strstr(text, ENTRY_MARK) && unlink(path) == 0)
                 changed = true;
-            }
             free(text);
         }
         if (d)

@@ -258,8 +258,6 @@ static void device_done(void *data, struct wl_proxy *proxy)
     pthread_mutex_lock(&g_lock);
     bool shown = d->hdr && (d->capabilities & DEVICE_CAPABILITY_HDR);
     bool changed = d->done && shown != d->shown;
-    if (!d->done || changed)
-        mime_info("color: kwin runs %s in %s", d->name, shown ? "hdr" : "sdr");
     d->shown = shown;
     d->done = true;
     pthread_mutex_unlock(&g_lock);
@@ -458,11 +456,6 @@ static void finish(Query *q, bool ok)
         MimeMonitorColor color;
         told(o, &hdr, &color);
         changed = o->answered && (hdr != was_hdr || memcmp(&color, &was, sizeof(color)));
-        if (!o->answered || changed)
-            mime_info("color: output %s %s, %u to %u nits, %u a frame, primaries %u %u, %u %u, %u %u", o->name,
-                      hdr ? "hdr" : "sdr", color.min_nits / 10000, color.max_nits / 10000,
-                      color.max_frame_nits / 10000, color.red_x, color.red_y, color.green_x, color.green_y,
-                      color.blue_x, color.blue_y);
         o->answered = true;
         pthread_cond_broadcast(&g_cond);
     }

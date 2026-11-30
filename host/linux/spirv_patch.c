@@ -285,8 +285,6 @@ typedef struct Target {
     uint32_t gl_type, elements, bytes, align;
 } Target;
 
-static uint32_t g_measure_failed;
-
 static bool find_target(const Module *m, const char *want, Target *out)
 {
     for (uint32_t id = 1; id <= m->bound; id++) {
@@ -325,10 +323,7 @@ static bool find_target(const Module *m, const char *want, Target *out)
         if (m->name[id] && name_matches(want, m->name[id])) {
             out->id = id;
             out->is_member = false;
-            bool ok = measure(m, type, &out->bytes, &out->gl_type, &out->elements, &out->align);
-            if (!ok)
-                g_measure_failed = t ? (t[0] & 0xFFFF) : 1;
-            return ok;
+            return measure(m, type, &out->bytes, &out->gl_type, &out->elements, &out->align);
         }
     }
     return false;
@@ -402,14 +397,7 @@ bool spirv_feedback(const uint32_t *w, size_t n, const char *names, size_t names
         }
         Target t;
         if (!find_target(&m, name, &t)) {
-            char have[100] = "";
-            for (uint32_t id = 1; id <= m.bound; id++) {
-                const uint32_t *v = m.inst[id];
-                if (v && (v[0] & 0xFFFF) == OpVariable && v[3] == 3 && m.name[id] && strlen(have) + strlen(m.name[id]) < 90)
-                    snprintf(have + strlen(have), sizeof(have) - strlen(have), " %s", m.name[id]);
-            }
-            snprintf(error, error_size, "transform feedback varying %s is not an output of the last stage (%u), which has:%s", name,
-                     g_measure_failed, have);
+            snprintf(error, error_size, "transform feedback varying %s is not an output of the last stage", name);
             ok = false;
             break;
         }

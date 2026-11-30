@@ -522,7 +522,6 @@ static void drop_entry(Entry *e)
             *link = e->next;
             break;
         }
-    mime_info("desktop: removed %s", e->desktop_file);
     free(e);
 }
 
@@ -668,7 +667,6 @@ static void process_link(const char *lnk_host)
         e = next;
     }
     Entry *e = find_entry(id);
-    bool created = !e;
     if (!e) {
         e = mime_xcalloc(1, sizeof(*e));
         mime_strlcpy(e->id, id, sizeof(e->id));
@@ -706,8 +704,6 @@ static void process_link(const char *lnk_host)
     e->icon_file[0] = 0;
     make_icon(&link, program_host, id, e->icon_file, sizeof(e->icon_file));
     write_entry(e);
-    if (created)
-        mime_info("desktop: %s for %s", e->desktop_file, lnk_host);
 }
 
 /* ------------------------------------------------------------------ watching */
@@ -870,7 +866,6 @@ static void reconcile(void)
                 snprintf(icon, sizeof(icon), "%s/icons/hicolor/%ux%u/apps/%s.png", g_data, sizes[i], sizes[i], id);
                 unlink(icon);
             }
-            mime_info("desktop: removed %s, its shortcut is gone", path);
         }
     }
     closedir(d);
@@ -898,7 +893,6 @@ static void *watch_main(void *arg)
     run_pending();
     reconcile();
     pthread_mutex_unlock(&g_lock);
-    mime_info("desktop: shortcuts of the guest are entries of %s/applications", g_data);
     char buffer[8192] __attribute__((aligned(__alignof__(struct inotify_event))));
     for (;;) {
         int timeout = -1;

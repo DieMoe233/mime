@@ -782,8 +782,6 @@ static void update_layout(void)
         return;
     g_layout = l;
     g_layout_known = true;
-    mime_info("keyboard layout %04x, the key at the place of W types %c", l.language,
-              c[0x11][0] < 0x80 ? (char)c[0x11][0] : '?');
     MimeInputEvent ev = {.type = MIME_INPUT_KEYMAP};
     emit(&ev);
 }
@@ -1023,8 +1021,6 @@ static void update_pixel_size(UiWindow *w)
         mime_wl_window_get_size(w->window, &logical_width, &logical_height);
     }
     bool bogus = !sane_size(width, height);
-    if (bogus && !w->bogus_size)
-        mime_info("window %u: the compositor sized it %dx%d, which no display shows, ignored", w->id, width, height);
     w->bogus_size = bogus;
     if (bogus)
         return;

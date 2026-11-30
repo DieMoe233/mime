@@ -316,11 +316,6 @@ static void *monitor_main(void *arg)
         /* the guest has nothing to give while this process holds little, but its programs still hear about the level. */
         if (want != MIME_MEMORY_NORMAL && (changed || resident_mb() >= 256))
             drop_window_mappings(vm);
-        if (changed)
-            mime_info("memory: host %s, %llu of %llu MB available, pressure %.1f%%, process holds %llu MB",
-                      want == MIME_MEMORY_CRITICAL ? "critically short" : want == MIME_MEMORY_LOW ? "short" : "has memory again",
-                      (unsigned long long)m.available_mb, (unsigned long long)m.total_mb, m.some,
-                      (unsigned long long)resident_mb());
         level = want;
         asked_ms = now;
         __atomic_store_n(&vm->shared->memory_pressure, level, __ATOMIC_RELEASE);
